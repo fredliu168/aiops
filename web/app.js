@@ -112,16 +112,18 @@ if (typeof document !== "undefined") {
   }
   renderHistory();
   function progress(phase,name,done,total){
-    const bar=$("transfer-bar");
-    $("transfer").hidden=false;
+    const downloading=phase==="下载";
+    const bar=$(downloading?"download-bar":"transfer-bar");
+    const label=$(downloading?"download-text":"transfer-text");
+    $(downloading?"download-popup":"transfer").hidden=false;
     if(total==null){
       bar.removeAttribute("value");
-      $("transfer-text").textContent=phase+" · "+name;
+      label.textContent=phase+" · "+name;
       return;
     }
     const percent=total ? Math.floor(done*100/total) : 100;
     bar.value=percent;
-    $("transfer-text").textContent=phase+" · "+name+" · "+percent+"%（"+formatFileSize(done)+" / "+formatFileSize(total)+"）";
+    label.textContent=phase+" · "+name+" · "+percent+"%（"+formatFileSize(done)+" / "+formatFileSize(total)+"）";
   }
   async function run(action) {
     if (busy) return;
@@ -129,7 +131,7 @@ if (typeof document !== "undefined") {
     $("status").textContent = "处理中…";
     try { await action(); $("status").textContent = "已连接"; }
     catch (e) { $("status").textContent = e.message; }
-    finally { busy = false; $("transfer").hidden=true; }
+    finally { busy = false; $("transfer").hidden=true; $("download-popup").hidden=true; }
   }
   let editing, cursor, home=true, workspace=null;
   const tree=new Map(), expanded=new Set([""]);
@@ -256,6 +258,7 @@ if (typeof document !== "undefined") {
       if(!confirm("删除选中的 "+chosen.length+" 项（"+names+(chosen.length>5?"…":"")+"）？选中的文件夹及其内容也会被删除。")) return;
     }else{
       if(!window.showDirectoryPicker) throw Error("批量下载需要支持目录选择器的浏览器");
+      progress("下载","已选 "+chosen.length+" 项",0,null);
       dest=await showDirectoryPicker({mode:"readwrite"});
       const names=new Set(chosen.map(b=>b.value));
       for await(const name of dest.keys()) if(names.has(name)) throw Error("保存目录已有同名项目："+name);
@@ -432,17 +435,32 @@ if (typeof document !== "undefined") {
     };
   }
   async function downloadFile(path,name,directory){
+          progress("下载",name,0,null);
           const handle = directory ? await directory.getFileHandle(name,{create:true}) : window.showSaveFilePicker && await showSaveFilePicker({suggestedName:name});
           const direct=await openTransfer({direction:"download",path});
           const info=await direct(0,null,true);
           const total=Number(info.headers.get("x-total")), version=info.headers.get("x-version");
+          progress("下载",name,0,total);
           const rid=crypto.randomUUID();
           const saveDownload=(offset,state)=>journal({rid,direction:"下载",path,name,total,offset,state,id:""});
           await saveDownload(0,"传输中");
           async function read(offset){
             const response=await direct(offset);
             if(response.headers.get("x-version")!==version) throw Error("源文件已更改");
-            return new Uint8Array(await response.arrayBuffer());
+            const reader=response.body.getReader();
+            const chunk=new Uint8Array(Math.min(4*1024*1024,total-offset));
+            let received=0;
+            try {
+              while(true){
+                const {done,value}=await reader.read();
+                if(done) break;
+                chunk.set(value,received);
+                received+=value.length;
+                progress("下载",name,offset+received,total);
+              }
+            } finally { reader.releaseLock(); }
+            if(received!==chunk.length) throw Error("下载分块长度错误");
+            return chunk;
           }
           if (!directory && !window.showSaveFilePicker) {
             if(total>4*1024**2) throw Error("大文件下载需要支持保存选择器的浏览器");
@@ -451,12 +469,10 @@ if (typeof document !== "undefined") {
             setTimeout(()=>URL.revokeObjectURL(url),30000);await saveDownload(total,"已完成");return;
           }
 
-          progress("下载",name,0,null);
           const cache = await navigator.storage.getDirectory();
           let offset=0, stream;
           try {
 
-            progress("下载",name,0,total);
             const cacheName=await digest(encoder.encode(JSON.stringify([location.origin,path,version,total])));
             const parts=await cache.getDirectoryHandle(cacheName,{create:true});
             stream=await handle.createWritable();
@@ -484,6 +500,7 @@ if (typeof document !== "undefined") {
   }
   async function downloadFolder(path,name,destination){
     if(!window.showDirectoryPicker) throw Error("请使用支持目录选择器的桌面浏览器下载文件夹");
+    progress("下载",name,0,null);
     const parent=destination ?? await showDirectoryPicker({mode:"readwrite"});
     for await(const existing of parent.keys()) if(existing===name) throw Error("目标已存在，请选择其他保存目录");
     async function copy(source,dest){
@@ -852,7 +869,7 @@ if (typeof document !== "undefined") {
       if(busy) throw Error("当前有文件操作正在进行");
       busy=true;
       try { return await (isDirectory?downloadFolder(playgroundPath(path),name):downloadFile(playgroundPath(path),name)); }
-      finally { busy=false; $("transfer").hidden=true; }
+      finally { busy=false; $("transfer").hidden=true; $("download-popup").hidden=true; }
     },
     edit:path=>editTextFile(playgroundPath(path)),
     remove:(path,recursive)=>call(key,{op:"delete",path:playgroundPath(path),recursive}),
@@ -861,7 +878,7 @@ if (typeof document !== "undefined") {
       if(busy) throw Error("当前有文件操作正在进行");
       busy=true;
       try { return await uploadFile(file,playgroundPath(path).split("/"),undefined,onProgress); }
-      finally { busy=false; $("transfer").hidden=true; }
+      finally { busy=false; $("transfer").hidden=true; $("download-popup").hidden=true; }
     },
   }});
   let saved;
