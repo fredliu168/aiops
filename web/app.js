@@ -579,6 +579,12 @@ if (typeof document !== "undefined") {
   let dockerView = "containers", dashboardRevision = 0, changingDocker = false;
   let dockerRows = [], dockerPage = 0;
   const dockerPageSize = 50;
+  let stateSort = 0;
+  const stateOrder = ["running","restarting","paused","created","removing","exited","dead"];
+  function stateRank(item) {
+    const rank = stateOrder.indexOf(item.State);
+    return rank < 0 ? stateOrder.length : rank;
+  }
   async function refreshDashboard() {
     const server = location.hash === "#server";
     const version = ++dashboardRevision;
@@ -617,6 +623,9 @@ if (typeof document !== "undefined") {
     const query=$("docker-search").value.trim().toLowerCase();
     const fields=containers?["Names","Image","Status","Ports","ID"]:["Repository","Tag","ID"];
     const rows=dockerRows.filter(item=>fields.some(field=>String(item[field]||"").toLowerCase().includes(query)));
+    if (containers && stateSort) {
+      rows.sort((a,b)=>stateSort*(stateRank(a)-stateRank(b)) || a.Names.localeCompare(b.Names));
+    }
     const pages=Math.max(1,Math.ceil(rows.length/dockerPageSize));
     dockerPage=Math.min(dockerPage,pages-1);
     $("docker-count").textContent=rows.length+" 条 · 第 "+(dockerPage+1)+" / "+pages+" 页";
@@ -624,7 +633,25 @@ if (typeof document !== "undefined") {
     $("docker-next").disabled=dockerPage>=pages-1;
     const columns=containers?["名称","镜像","状态","端口","操作"]:["仓库","标签","镜像 ID","大小","操作"];
     const header=document.createElement("tr");
-    columns.forEach(label=>{const th=document.createElement("th");th.textContent=label;header.append(th);});
+    for (const label of columns) {
+      const th=document.createElement("th");
+      if (containers && label==="状态") {
+        th.setAttribute("aria-sort",stateSort===1?"ascending":stateSort===-1?"descending":"none");
+        const sort=document.createElement("button");
+        sort.type="button";
+        sort.id="docker-state-sort";
+        sort.title=stateSort===1?"反向排列容器状态":"按状态排列，运行中优先";
+        sort.textContent="状态 "+(stateSort===1?"↑":stateSort===-1?"↓":"↕");
+        sort.onclick=()=>{
+          stateSort=stateSort===1?-1:1;
+          dockerPage=0;
+          renderDocker();
+          $("docker-state-sort").focus({preventScroll:true});
+        };
+        th.append(sort);
+      } else th.textContent=label;
+      header.append(th);
+    }
     $("docker-head").replaceChildren(header);
     const body=$("docker-body");body.replaceChildren();
     for(const item of rows.slice(dockerPage*dockerPageSize,(dockerPage+1)*dockerPageSize)){
