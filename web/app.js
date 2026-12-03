@@ -329,13 +329,12 @@ if (typeof document !== "undefined") {
       const rename=control("重命名",async()=>{
         const name=prompt("输入新的文件名",entry.name);
         if(name===null || name===entry.name) return;
-        if(!name.trim()) throw Error("文件名不能为空");
-        await call(key,{op:"rename",path:target,name:name.trim()});
-        await list(path);
+        if(!name.trim()) { $("status").textContent="文件名不能为空"; return; }
+        await run(async()=>{await call(key,{op:"rename",path:target,name:name.trim()});await list(path);});
       });
       icon(download,"⇩","下载 "+entry.name);
       icon(remove,"🗑","删除 "+entry.name);
-      icon(rename,"✎","重命名 "+entry.name);
+      icon(rename,"↪","重命名 "+entry.name);
       download.disabled=!writable || !(file||dir);
       remove.disabled=!writable;
       rename.disabled=!writable || !(file||dir);
@@ -825,7 +824,12 @@ if (typeof document !== "undefined") {
   playground = initPlayground({getKey:()=>key, call, encode, decode, files:{
     path:playgroundPath,
     preview:(path,name)=>previewFile(playgroundPath(path),name),
-    download:(path,name,isDirectory)=>isDirectory?downloadFolder(playgroundPath(path),name):downloadFile(playgroundPath(path),name),
+    download:async(path,name,isDirectory)=>{
+      if(busy) throw Error("当前有文件操作正在进行");
+      busy=true;
+      try { return await (isDirectory?downloadFolder(playgroundPath(path),name):downloadFile(playgroundPath(path),name)); }
+      finally { busy=false; $("transfer").hidden=true; }
+    },
     edit:path=>editTextFile(playgroundPath(path)),
     remove:(path,recursive)=>call(key,{op:"delete",path:playgroundPath(path),recursive}),
     mkdir:path=>call(key,{op:"mkdir",path:playgroundPath(path)}),
