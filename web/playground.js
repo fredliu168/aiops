@@ -1141,15 +1141,18 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     const value = Math.round(Math.max(180, Math.min(maximum, width)));
     els.tree.style.setProperty("--pg-tree-width", value + "px");
     resizer.setAttribute("aria-valuenow", String(value));
-    rememberTree();
   }
   resizer.onpointerdown = event => {
     if (event.button !== 0 || matchMedia("(max-width:1000px)").matches) return;
     event.preventDefault();
     const start = event.clientX, width = els.tree.getBoundingClientRect().width;
     resizer.setPointerCapture(event.pointerId);
-    resizer.onpointermove = move => resizeTree(width + start - move.clientX);
-    const finish = () => { resizer.onpointermove = null; };
+    resizer.onpointermove = move => resizeTree(width + (move.clientX - start));
+    const finish = () => {
+      if (!resizer.onpointermove) return;
+      resizer.onpointermove = null;
+      rememberTree();
+    };
     resizer.onpointerup = finish;
     resizer.onpointercancel = finish;
     resizer.onlostpointercapture = finish;
@@ -1158,7 +1161,8 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     const width = els.tree.getBoundingClientRect().width;
-    resizeTree(event.key === "Home" ? 220 : event.key === "End" ? 520 : width + (event.key === "ArrowLeft" ? 20 : -20));
+    resizeTree(event.key === "Home" ? 180 : event.key === "End" ? 520 : width + (event.key === "ArrowRight" ? 20 : -20));
+    rememberTree();
   };
   if (/^\d+px$/.test(savedTree.width || "")) els.tree.style.setProperty("--pg-tree-width", savedTree.width);
   resizer.setAttribute("aria-valuenow", String(Number.parseInt(els.tree.style.getPropertyValue("--pg-tree-width"), 10) || 280));
