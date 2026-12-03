@@ -1026,7 +1026,37 @@ if (typeof document !== "undefined") {
   const remoteStart=$("interactive-start"), remoteStop=$("interactive-stop");
   const remoteScreen=$("interactive-screen"), remoteNote=$("interactive-note");
   let remoteClient=null, remoteGeneration=0;
+  const remoteView=$("interactive-view"), remoteSize=$("interactive-size");
+  function setExpanded(expanded){
+    remoteView.classList.toggle("expanded",expanded);
+    remoteSize.title=expanded?"还原浏览器":"放大浏览器";
+    remoteSize.setAttribute("aria-label",remoteSize.title);
+    $("interactive-size-path").setAttribute("d",expanded?
+      "M3 9h6V3m6 0v6h6M9 21v-6H3m12 6v-6h6":
+      "M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6");
+  }
+  function restoreSize(){
+    setExpanded(false);
+    if(document.fullscreenElement===remoteView)document.exitFullscreen().catch(()=>{});
+  }
+  remoteSize.onclick=()=>{
+    if(remoteView.classList.contains("expanded"))restoreSize();
+    else{
+      setExpanded(true);
+      remoteView.requestFullscreen?.().catch(()=>{}); // Embedded clients can use the viewport layout.
+    }
+    remoteClient?.focus();
+  };
+  document.addEventListener("fullscreenchange",()=>setExpanded(document.fullscreenElement===remoteView));
+  window.addEventListener("keydown",event=>{
+    if(event.key==="Escape" && remoteView.classList.contains("expanded")){
+      event.stopImmediatePropagation();
+      restoreSize();
+    }
+  },true);
   function endRemote(message){
+    restoreSize();
+    remoteSize.hidden=true;
     ++remoteGeneration;
     const client=remoteClient;
     remoteClient=null;
@@ -1062,6 +1092,7 @@ if (typeof document !== "undefined") {
       client.scaleViewport=true;
       client.addEventListener("connect",()=>{
         if(remoteClient!==client)return;
+        remoteSize.hidden=false;
         remoteNote.textContent="交互中 · 可在下方地址栏切换网站。会话最长 1 小时。";
         client.focus();
       });
@@ -1084,6 +1115,7 @@ if (typeof document !== "undefined") {
     $("playground").hidden = !conversation;
     const server=!location.hash || location.hash==="#server", docker=location.hash==="#docker", nginx=location.hash==="#nginx";
     const browser=location.hash==="#browser";
+    if(!browser && remoteView.classList.contains("expanded"))restoreSize();
     $("browser").hidden=!browser;
     $("nginx").hidden=!nginx;
     if(nginx && key)listNginx();
