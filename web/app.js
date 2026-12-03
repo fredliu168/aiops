@@ -577,6 +577,8 @@ if (typeof document !== "undefined") {
     }
   }
   let dockerView = "containers", dashboardRevision = 0, changingDocker = false;
+  let dockerRows = [], dockerPage = 0;
+  const dockerPageSize = 50;
   async function refreshDashboard() {
     const server = location.hash === "#server";
     const version = ++dashboardRevision;
@@ -599,18 +601,29 @@ if (typeof document !== "undefined") {
           const card=document.createElement("div"), title=document.createElement("dt"), body=document.createElement("dd");
           title.textContent=label; body.textContent=value; card.append(title,body); return card;
         }));
-      } else renderDocker(data);
+      } else {
+        dockerRows=data;
+        renderDocker();
+      }
       note.textContent = "更新于 "+new Date().toLocaleTimeString("zh-CN");
     } catch(error) { if(version===dashboardRevision) note.textContent=error.message; }
   }
-  function renderDocker(rows) {
+  function renderDocker() {
     const containers=dockerView==="containers";
+    const query=$("docker-search").value.trim().toLowerCase();
+    const fields=containers?["Names","Image","Status","Ports","ID"]:["Repository","Tag","ID"];
+    const rows=dockerRows.filter(item=>fields.some(field=>String(item[field]||"").toLowerCase().includes(query)));
+    const pages=Math.max(1,Math.ceil(rows.length/dockerPageSize));
+    dockerPage=Math.min(dockerPage,pages-1);
+    $("docker-count").textContent=rows.length+" 条 · 第 "+(dockerPage+1)+" / "+pages+" 页";
+    $("docker-prev").disabled=dockerPage===0;
+    $("docker-next").disabled=dockerPage>=pages-1;
     const columns=containers?["名称","镜像","状态","端口","操作"]:["仓库","标签","镜像 ID","大小","操作"];
     const header=document.createElement("tr");
     columns.forEach(label=>{const th=document.createElement("th");th.textContent=label;header.append(th);});
     $("docker-head").replaceChildren(header);
     const body=$("docker-body");body.replaceChildren();
-    for(const item of rows){
+    for(const item of rows.slice(dockerPage*dockerPageSize,(dockerPage+1)*dockerPageSize)){
       const row=body.insertRow();
       const values=containers?[item.Names,item.Image,item.Status,item.Ports]:[item.Repository,item.Tag,item.ID.replace(/^sha256:/,"").slice(0,12),item.Size];
       values.forEach(value=>row.insertCell().textContent=value||"—");
@@ -624,7 +637,7 @@ if (typeof document !== "undefined") {
         else {button("start","启动");button("remove","删除");}
       } else {button("save","导出");button("remove_image","删除");}
     }
-    if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=columns.length;cell.textContent=containers?"暂无容器":"暂无镜像";}
+    if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=columns.length;cell.textContent=query?"没有匹配项":containers?"暂无容器":"暂无镜像";}
   }
   async function dockerAction(action,label,item={}) {
     if(changingDocker)return;
@@ -645,11 +658,16 @@ if (typeof document !== "undefined") {
   for(const view of ["containers","images"]){
     $("docker-"+view).onclick=()=>{
       dockerView=view;
+      dockerRows=[]; dockerPage=0; $("docker-search").value="";
+      renderDocker();
       for(const tab of ["containers","images"]) $("docker-"+tab).setAttribute("aria-pressed",String(view===tab));
       $("docker-load").hidden=view!=="images";
       $("docker-head").replaceChildren();$("docker-body").replaceChildren();refreshDashboard();
     };
   }
+  $("docker-search").oninput=()=>{dockerPage=0;renderDocker();};
+  $("docker-prev").onclick=()=>{dockerPage--;renderDocker();};
+  $("docker-next").onclick=()=>{dockerPage++;renderDocker();};
   $("docker-load").onclick=()=>dockerAction("load","导入");
   $("server-refresh").onclick=$("docker-refresh").onclick=refreshDashboard;
   function selectPage() {
