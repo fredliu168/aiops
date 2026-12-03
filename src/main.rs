@@ -94,6 +94,7 @@ pub(crate) fn cipher(secret: &[u8], challenge: &str, direction: &[u8]) -> Aes256
 }
 
 async fn call(
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     State(app): State<Shared>,
     Json(msg): Json<Envelope>,
 ) -> Result<Json<Envelope>, StatusCode> {
@@ -116,52 +117,57 @@ async fn call(
     let plain = cipher(&app.secret, &msg.challenge, b"api-ssh/v1/request")
         .decrypt((&iv).into(), data.as_slice())
         .map_err(|_| unauthorized)?;
-    let result: io::Result<Value> = match serde_json::from_slice::<Operation>(&plain) {
-        Ok(Operation::Terminal) => open_terminal(&app),
-        Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
-        Ok(op) if op.is_playground() => playground::operate(&app, op).await,
-        Ok(op) => {
-            let worker = app.clone();
-            match tokio::task::spawn_blocking(move || {
-                if let Operation::Transfer { file } = op {
-                    let mut tokens = worker.transfers.lock().unwrap();
-                    tokens.retain(|_, (issued, _)| issued.elapsed() < Duration::from_secs(3600));
-                    if tokens.len() >= 4096 {
-                        return Err(io::Error::other("传输任务过多"));
+    let result: io::Result<Value> = if uri.path() == "/history/v1/call" {
+        journal(&app.db, &plain).await
+    } else {
+        match serde_json::from_slice::<Operation>(&plain) {
+            Ok(Operation::Terminal) => open_terminal(&app),
+            Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
+            Ok(op) if op.is_playground() => playground::operate(&app, op).await,
+            Ok(op) => {
+                let worker = app.clone();
+                match tokio::task::spawn_blocking(move || {
+                    if let Operation::Transfer { file } = op {
+                        let mut tokens = worker.transfers.lock().unwrap();
+                        tokens
+                            .retain(|_, (issued, _)| issued.elapsed() < Duration::from_secs(3600));
+                        if tokens.len() >= 4096 {
+                            return Err(io::Error::other("传输任务过多"));
+                        }
+                        let token = random_id();
+                        tokens.insert(token.clone(), (Instant::now(), file));
+                        return Ok(json!({"token":token}));
                     }
-                    let token = random_id();
-                    tokens.insert(token.clone(), (Instant::now(), file));
-                    return Ok(json!({"token":token}));
-                }
-                if let Operation::Home {
-                    path,
-                    after,
-                    hide_hidden,
-                } = op
+                    if let Operation::Home {
+                        path,
+                        after,
+                        hide_hidden,
+                    } = op
+                    {
+                        let mut page = execute(
+                            &worker,
+                            &worker.home,
+                            Operation::Page {
+                                path,
+                                after,
+                                hide_hidden,
+                            },
+                        )?;
+                        page["home_label"] = json!(worker.home_label);
+                        page["workspace"] = json!(worker.workspace);
+                        Ok(page)
+                    } else {
+                        execute(&worker, &worker.root, op)
+                    }
+                })
+                .await
                 {
-                    let mut page = execute(
-                        &worker,
-                        &worker.home,
-                        Operation::Page {
-                            path,
-                            after,
-                            hide_hidden,
-                        },
-                    )?;
-                    page["home_label"] = json!(worker.home_label);
-                    page["workspace"] = json!(worker.workspace);
-                    Ok(page)
-                } else {
-                    execute(&worker, &worker.root, op)
+                    Ok(inner) => inner,
+                    Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
                 }
-            })
-            .await
-            {
-                Ok(inner) => inner,
-                Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
             }
+            Err(_) => Err(io::Error::other("请求格式无效")),
         }
-        Err(_) => Err(io::Error::other("请求格式无效")),
     };
     let body = match result {
         Ok(value) => json!({"ok":value}),
@@ -177,6 +183,57 @@ async fn call(
         iv: STANDARD.encode(iv),
         data: STANDARD.encode(data),
     }))
+}
+
+#[derive(Deserialize, Serialize)]
+struct JournalRecord {
+    rid: String,
+    direction: String,
+    path: String,
+    name: String,
+    total: u64,
+    offset: u64,
+    state: String,
+    id: String,
+}
+
+async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(tag = "op", rename_all = "lowercase")]
+    enum Request {
+        List,
+        Save { record: JournalRecord },
+    }
+    match serde_json::from_slice(plain)? {
+        Request::List => {
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT record FROM transfer_history ORDER BY updated DESC, rowid DESC",
+            )
+            .fetch_all(db)
+            .await
+            .map_err(io::Error::other)?;
+            let records = rows
+                .iter()
+                .map(|row| serde_json::from_str(row))
+                .collect::<Result<_, _>>()?;
+            Ok(Value::Array(records))
+        }
+        Request::Save { record } => {
+            if record.rid.is_empty()
+                || record.offset > record.total
+                || record.total > 10 * 1024_u64.pow(3)
+                || !matches!(record.direction.as_str(), "上传" | "下载")
+                || !matches!(record.state.as_str(), "传输中" | "已完成" | "待续传")
+            {
+                return Err(io::Error::other("无效传输记录"));
+            }
+            sqlx::query("INSERT INTO transfer_history(rid,record,updated) VALUES(?,?,?) ON CONFLICT(rid) DO UPDATE SET record=excluded.record,updated=excluded.updated")
+                .bind(&record.rid).bind(serde_json::to_string(&record)?)
+                .bind(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?.as_millis() as i64)
+                .execute(db).await.map_err(io::Error::other)?;
+            Ok(json!(true))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -631,12 +688,19 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
                 || name.contains('\\')
                 || name.starts_with(".api-part-")
                 || name.starts_with(".api-ssh")
-                || Path::new(name).components().any(|c| !matches!(c, Component::Normal(_)))
+                || Path::new(name)
+                    .components()
+                    .any(|c| !matches!(c, Component::Normal(_)))
             {
                 return Err(io::Error::other("新文件名无效"));
             }
-            let source = path.file_name().ok_or_else(|| io::Error::other("不能重命名工作目录"))?;
-            let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let source = path
+                .file_name()
+                .ok_or_else(|| io::Error::other("不能重命名工作目录"))?;
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
             let dir = root.open_dir(parent)?;
             if source == OsStr::new(name) {
                 return Ok(json!(true));
@@ -798,10 +862,11 @@ async fn terminal_handler(
         *live += 1;
     }
     let live = LiveGuard(app.clone());
-    ws.max_message_size(64 * 1024).on_upgrade(move |socket| async move {
-        let _live = live;
-        run_terminal(app, socket, salt).await;
-    })
+    ws.max_message_size(64 * 1024)
+        .on_upgrade(move |socket| async move {
+            let _live = live;
+            run_terminal(app, socket, salt).await;
+        })
 }
 
 async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
@@ -946,13 +1011,8 @@ async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
 fn write_all(fd: i32, data: &[u8]) {
     let mut offset = 0;
     while offset < data.len() {
-        let written = unsafe {
-            nix::libc::write(
-                fd,
-                data[offset..].as_ptr().cast(),
-                data.len() - offset,
-            )
-        };
+        let written =
+            unsafe { nix::libc::write(fd, data[offset..].as_ptr().cast(), data.len() - offset) };
         if written <= 0 {
             if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                 continue;
@@ -1032,8 +1092,8 @@ fn resolve_dir(home: &Path, requested: Option<&str>) -> io::Result<PathBuf> {
             if !candidate.is_absolute() {
                 return Err(io::Error::other("工作目录需要绝对路径"));
             }
-            let canonical = fs::canonicalize(candidate)
-                .map_err(|_| io::Error::other("工作目录不存在"))?;
+            let canonical =
+                fs::canonicalize(candidate).map_err(|_| io::Error::other("工作目录不存在"))?;
             if !canonical.is_dir() {
                 return Err(io::Error::other("工作目录不是目录"));
             }
@@ -1048,12 +1108,20 @@ fn path_parts(home: &Path, dir: &Path, token: &str) -> (PathBuf, String, String)
     if let Some(rest) = token.strip_prefix("~/") {
         let cut = rest.rfind('/').map(|index| index + 1).unwrap_or(0);
         let (dir_rel, prefix) = rest.split_at(cut);
-        (home.join(dir_rel), format!("~/{dir_rel}"), prefix.to_string())
+        (
+            home.join(dir_rel),
+            format!("~/{dir_rel}"),
+            prefix.to_string(),
+        )
     } else if token == "~" {
         (home.to_path_buf(), "~/".to_string(), String::new())
     } else if token.starts_with('/') {
         let cut = token.rfind('/').map(|index| index + 1).unwrap_or(1);
-        (PathBuf::from(&token[..cut]), token[..cut].to_string(), token[cut..].to_string())
+        (
+            PathBuf::from(&token[..cut]),
+            token[..cut].to_string(),
+            token[cut..].to_string(),
+        )
     } else if let Some(slash) = token.rfind('/') {
         let (dir_rel, prefix) = token.split_at(slash + 1);
         (dir.join(dir_rel), dir_rel.to_string(), prefix.to_string())
@@ -1302,6 +1370,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .busy_timeout(Duration::from_secs(5)),
         )
         .await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS transfer_history(rid TEXT PRIMARY KEY, record TEXT NOT NULL, updated INTEGER NOT NULL)").execute(&db).await?;
     playground::initialize(&db).await?;
     let app = Arc::new(App {
         db,
@@ -1405,6 +1474,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/health", get(async || "ok"))
         .route("/v1/data", post(binary))
+        .route("/history/v1/challenge", post(challenge))
+        .route("/history/v1/call", post(call))
         .route("/v1/challenge", post(challenge))
         .route("/v1/call", post(call))
         .route("/v1/playground", post(playground::chat))
