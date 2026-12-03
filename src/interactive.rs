@@ -39,6 +39,7 @@ pub(super) fn ticket(url: String) -> io::Result<Value> {
 }
 
 pub(super) async fn connect(
+    State(app): State<Shared>,
     Query(params): Query<HashMap<String, String>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -54,10 +55,18 @@ pub(super) async fn connect(
     if origin != format!("https://{host}") && origin != format!("http://{host}") {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some((created, url)) = params
-        .get("s")
-        .and_then(|s| TICKETS.lock().unwrap().remove(s))
-    else {
+    const PROTOCOL: &str = "rfb.aesgcm.v1";
+    if headers
+        .get(header::SEC_WEBSOCKET_PROTOCOL)
+        .and_then(|v| v.to_str().ok())
+        != Some(PROTOCOL)
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(ticket) = params.get("s") else {
+        return StatusCode::GONE.into_response();
+    };
+    let Some((created, url)) = TICKETS.lock().unwrap().remove(ticket) else {
         return StatusCode::GONE.into_response();
     };
     if created.elapsed() >= TTL {
@@ -66,12 +75,17 @@ pub(super) async fn connect(
     let Ok(slot) = SLOTS.try_acquire() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
-    ws.protocols(["binary"])
+    // Only server-issued, random 32-byte tickets can reach this point.
+    let mut salt = [0u8; 32];
+    hex::decode_to_slice(ticket, &mut salt).expect("valid issued browser ticket");
+    let outgoing = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/browser/s2c");
+    let incoming = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/browser/c2s");
+    ws.protocols([PROTOCOL])
         .max_message_size(1024 * 1024)
         .on_upgrade(move |mut ws| async move {
             let _slot = slot;
             let id = random_id();
-            if let Err(e) = session(&id, &url, &mut ws).await {
+            if let Err(e) = session(&id, &url, &mut ws, outgoing, incoming).await {
                 eprintln!("browser session: {e}");
             }
             let _ = tokio::process::Command::new("sh")
@@ -81,7 +95,13 @@ pub(super) async fn connect(
         })
 }
 
-async fn session(id: &str, url: &str, ws: &mut WebSocket) -> io::Result<()> {
+async fn session(
+    id: &str,
+    url: &str,
+    ws: &mut WebSocket,
+    mut outgoing: terminal::Channel,
+    mut incoming: terminal::Channel,
+) -> io::Result<()> {
     let mut child = tokio::process::Command::new("sh")
         .args([HELPER, id])
         .stdin(Stdio::piped())
@@ -118,10 +138,10 @@ async fn session(id: &str, url: &str, ws: &mut WebSocket) -> io::Result<()> {
             part = stream.read(&mut buffer) => {
                 let n = part?;
                 if n == 0 { break; }
-                ws.send(Message::Binary(buffer[..n].to_vec().into())).await.map_err(io::Error::other)?;
+                ws.send(Message::Binary(outgoing.seal(&buffer[..n]).into())).await.map_err(io::Error::other)?;
             }
             part = ws.recv() => match part {
-                Some(Ok(Message::Binary(data))) => stream.write_all(&data).await?,
+                Some(Ok(Message::Binary(data))) => stream.write_all(&incoming.open(&data)?).await?,
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
                 _ => break,
             }

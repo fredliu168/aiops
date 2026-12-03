@@ -74,4 +74,4 @@ node tests/smoke.mjs
 
 在「浏览器」输入公网网址并点击「打开交互浏览器」。网页在服务器上的 Firefox 中运行，可使用 JavaScript、表单、密码登录和站内跳转。地址栏留空会打开空白页。通过本机 SSH 隧道或 HTTPS 使用此功能。每个连接使用独立临时配置，结束会话、刷新管理页面或断开连接都会清除该浏览器的 Cookie 和站点数据。每台服务器最多同时运行两个会话，单次最长一小时。
 
-当前交互模式配套于 Linux 宿主机的 api-ssh 服务，工作目录为 `/opt/api-ssh`。安装 Docker、nsenter、iptables 和 ip 后，在宿主机执行 `sudo sh deploy/browser/install.sh` 安装浏览器镜像、会话启动脚本及 noVNC 前端资源。服务进程需要运行宿主机启动脚本的权限。浏览器以普通用户运行，临时配置位于内存文件系统，对外访问限公网 IPv4 的 HTTP/HTTPS 标准端口。远程画面和键鼠输入通过同源 WebSocket 传输，反向代理需保留 Host 并转发 WebSocket Upgrade。
+当前交互模式配套于 Linux 宿主机的 api-ssh 服务，工作目录为 `/opt/api-ssh`。安装 Docker、nsenter、iptables 和 ip 后，在宿主机执行 `sudo sh deploy/browser/install.sh` 安装浏览器镜像、会话启动脚本及 noVNC 前端资源。服务进程需要运行宿主机启动脚本的权限。浏览器以普通用户运行，临时配置位于内存文件系统，对外访问限公网 IPv4 的 HTTP/HTTPS 标准端口。远程画面和键鼠输入经 AES-256-GCM 逐帧加密后通过同源 WebSocket 传输。每次会话用 HKDF-SHA-256 分别派生收发密钥，并校验帧序号和认证标签。使用反向代理时需保留 Host 并转发 WebSocket Upgrade。

@@ -1068,6 +1068,64 @@ if (typeof document !== "undefined") {
     $("browse-page").hidden=$("browse-note").hidden=false;
     remoteNote.textContent=message;
   }
+  async function browserKeys(secret, ticket){
+    const derive=(direction,usage)=>crypto.subtle.deriveKey({
+      name:"HKDF", hash:"SHA-256", salt:hexBytes(ticket),
+      info:encoder.encode("api-ssh/v1/browser/"+direction)
+    },secret,{name:"AES-GCM",length:256},false,[usage]);
+    return Promise.all([derive("c2s","encrypt"),derive("s2c","decrypt")]);
+  }
+  // noVNC accepts a WebSocket-like channel. Queue work in both directions
+  // to preserve RFB byte order while Web Crypto operates asynchronously.
+  function encryptedBrowserSocket(endpoint,[sendKey,receiveKey]){
+    const socket=new WebSocket(endpoint,"rfb.aesgcm.v1");
+    socket.binaryType="arraybuffer";
+    let sent=0n,received=0n,failed=false;
+    let sendQueue=Promise.resolve(),receiveQueue=Promise.resolve();
+    function nonce(counter){
+      const iv=new Uint8Array(12);
+      new DataView(iv.buffer).setBigUint64(4,counter);
+      return iv;
+    }
+    function fail(){
+      if(failed)return;
+      failed=true;
+      socket.close(4001,"Frame authentication failed");
+    }
+    const channel={
+      binaryType:"arraybuffer",onopen:null,onmessage:null,onerror:null,onclose:null,
+      get protocol(){return socket.protocol;},
+      get readyState(){return socket.readyState;},
+      close(){socket.close();},
+      send(bytes){
+        // noVNC recycles its send buffer as soon as send() returns.
+        const plain=bytes.slice();
+        sendQueue=sendQueue.then(async()=>{
+          if(failed||socket.readyState!==WebSocket.OPEN)return;
+          const iv=nonce(sent++);
+          const sealed=await crypto.subtle.encrypt({name:"AES-GCM",iv},sendKey,plain);
+          const frame=new Uint8Array(12+sealed.byteLength);
+          frame.set(iv);
+          frame.set(new Uint8Array(sealed),12);
+          socket.send(frame);
+        }).catch(fail);
+      }
+    };
+    socket.onopen=e=>channel.onopen?.(e);
+    socket.onerror=e=>channel.onerror?.(e);
+    socket.onclose=e=>receiveQueue.then(()=>channel.onclose?.(e));
+    socket.onmessage=e=>{
+      receiveQueue=receiveQueue.then(async()=>{
+        if(failed)return;
+        const frame=new Uint8Array(e.data),iv=nonce(received);
+        if(frame.length<28 || !iv.every((v,i)=>v===frame[i]))throw Error("画面帧序号无效");
+        const data=await crypto.subtle.decrypt({name:"AES-GCM",iv},receiveKey,frame.subarray(12));
+        received++;
+        channel.onmessage?.({data});
+      }).catch(fail);
+    };
+    return channel;
+  }
   remoteStart.onclick=async()=>{
     const generation=++remoteGeneration;
     remoteStart.disabled=true;
@@ -1087,7 +1145,12 @@ if (typeof document !== "undefined") {
       endpoint.searchParams.set("s",session);
       remoteScreen.hidden=false;
       $("browse-form").hidden=$("browse-page").hidden=$("browse-note").hidden=true;
-      const client=new RFB(remoteScreen,endpoint.href);
+      const keys=await browserKeys(key,session);
+      if(generation!==remoteGeneration)return;
+      const transport=encryptedBrowserSocket(endpoint.href,keys);
+      let client;
+      try{client=new RFB(remoteScreen,transport);}
+      catch(error){transport.close();throw error;}
       remoteClient=client;
       client.scaleViewport=true;
       client.addEventListener("connect",()=>{
