@@ -67,7 +67,6 @@ if (typeof document !== "undefined") {
   uploadLabel.firstChild.textContent="⇧";
   uploadLabel.title="上传文件";
   $("upload").setAttribute("aria-label","上传文件");
-  $("target").textContent = location.host;
   const recordKey="xunzhan.uploads.v1";
   let stored=[];
   try{stored=JSON.parse(sessionStorage.getItem(recordKey)||"[]");}catch{}
@@ -565,11 +564,11 @@ if (typeof document !== "undefined") {
       rememberSession(secret);
       $("login").hidden=true;
       $("management").hidden=false;
-      $("management-title").focus();
       $("term-connect").disabled=false;
       shellCwd=null;
       $("status").textContent="已连接";
       selectPage();
+      document.querySelector(".topbar nav a[aria-current]")?.focus();
     } catch(e) {
       key=null;
       if(e.message.includes("认证失败") || e.message.includes("密钥格式")) rememberSession(null);
@@ -589,7 +588,6 @@ if (typeof document !== "undefined") {
     $("shell").hidden = !shell;
     $("playground").hidden = !conversation;
     $("files").hidden = shell||records||conversation;
-    document.querySelector(".hero").hidden = shell||records||conversation;
     const page = records?"#transfers":shell?"#shell":conversation?"#playground":"#files";
     for (const link of document.querySelectorAll(".topbar nav a")) {
       if (link.hash === page) link.setAttribute("aria-current", "page");
@@ -599,7 +597,6 @@ if (typeof document !== "undefined") {
   }
   window.addEventListener("hashchange", selectPage);
   selectPage();
-  $("shell-host").textContent = location.host;
   const prompt = $("shell-command");
   const form = $("shell-form");
   const log = $("term-log");
