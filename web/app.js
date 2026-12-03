@@ -626,10 +626,23 @@ if (typeof document !== "undefined") {
     for(const item of rows.slice(dockerPage*dockerPageSize,(dockerPage+1)*dockerPageSize)){
       const row=body.insertRow();
       const values=containers?[item.Names,item.Image,item.Status,item.Ports]:[item.Repository,item.Tag,item.ID.replace(/^sha256:/,"").slice(0,12),item.Size];
-      values.forEach(value=>row.insertCell().textContent=value||"—");
+      values.forEach((value,index)=>{
+        const cell=row.insertCell();
+        if (!containers && value==="<none>") {
+          cell.className="docker-muted";
+          cell.textContent=index===0?"未命名镜像":"无标签";
+        } else cell.textContent=value||"—";
+        if (!containers && index===2) { cell.className="docker-id"; cell.title=item.ID; }
+      });
       const actions=row.insertCell();
       function button(action,label){
-        const el=document.createElement("button");el.textContent=label;
+        const paths={start:"M6 4l14 8-14 8z",stop:"M5 5h14v14H5z",restart:"M20 5v6h-6 M20 11a8 8 0 1 0-1 6",save:"M12 3v12m-5-5 5 5 5-5 M4 16v4h16v-4",remove:"M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15"};
+        const el=document.createElement("button");
+        const deleting=action==="remove" || action==="remove_image";
+        el.className="docker-action"+(deleting?" danger":"");
+        el.title=label+" · "+(item.Names || item.Repository+":"+item.Tag);
+        el.setAttribute("aria-label",el.title);
+        el.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[deleting?"remove":action]+'"/></svg>';
         el.onclick=()=>dockerAction(action,label,item);actions.append(el);
       }
       if(containers){
