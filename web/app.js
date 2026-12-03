@@ -656,7 +656,8 @@ if (typeof document !== "undefined") {
       pickPage.checked=!!count && count===selectable.length;
       pickPage.indeterminate=!!count && count<selectable.length;
       $("docker-bulk").disabled=!selectedDocker.size || changingDocker;
-      $("docker-bulk").textContent="删除已选 ("+selectedDocker.size+")";
+      $("docker-selected-count").textContent=selectedDocker.size?"已选 "+selectedDocker.size+" 项":"";
+      $("docker-bulk").setAttribute("aria-label","删除选中的 "+selectedDocker.size+" 项");
     }
     pickPage.onchange=()=>{
       for(const item of selectable) {
@@ -703,6 +704,9 @@ if (typeof document !== "undefined") {
           cell.className="docker-muted";
           cell.textContent=index===0?"未命名镜像":"无标签";
         } else cell.textContent=value||"—";
+        if (containers && index===1 && /^sha256:[a-f0-9]{64}$/i.test(value)){
+          cell.className="docker-id";cell.title=value;cell.textContent=value.slice(7,19);
+        }
         if (!containers && index===2) { cell.className="docker-id"; cell.title=item.ID; }
       });
       const actions=row.insertCell();
