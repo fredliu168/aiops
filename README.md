@@ -1,0 +1,65 @@
+# 巡栈 测试版本
+
+Rust 服务内置中文网页，管理员可浏览一个配置好的文件目录，上传新文件及下载已有文件。每个文件上限 10 GiB，每块最多 4 MiB，单个目录最多列出 4096 项。文件写入成功后才以目标名称发布，同名上传会失败。本版使用单个管理密钥。完整产品范围见 [REQUIREMENTS.md](REQUIREMENTS.md)。
+
+## 本机运行
+
+需要 Rust 工具链。以下命令从项目根目录执行，创建独立测试目录与密钥文件。
+
+```sh
+demo_dir=$(mktemp -d)
+mkdir "$demo_dir/data"
+(umask 077 && openssl rand -hex 32 > "$demo_dir/key")
+KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" cargo run --locked --release
+```
+
+在浏览器打开 http://localhost:8010，从上面的 key 文件读取 64 位十六进制密钥并输入连接框。当前标签页刷新后自动验证并恢复登录，退出登录后清除会话密钥。服务默认监听回环地址。
+
+## Linux 测试机镜像部署
+
+在有 Docker 的 Linux 测试机上，从项目目录执行。示例将服务端口绑定到回环地址。宿主机密钥和数据目录需要允许容器进程的 UID 65532 读取密钥、读写数据。
+
+```sh
+docker build -t api-ssh:0.1.0 .
+demo_dir=$(mktemp -d)
+mkdir "$demo_dir/data"
+(umask 077 && openssl rand -hex 32 > "$demo_dir/key")
+sudo chown 65532:65532 "$demo_dir/data" "$demo_dir/key"
+docker run -d --name api-ssh-test --restart unless-stopped --read-only \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8010:8010 \
+  --mount "type=bind,src=$demo_dir/data,dst=/data" \
+  --mount "type=bind,src=$demo_dir/key,dst=/run/secrets/api-key,readonly" \
+  api-ssh:0.1.0
+curl --fail http://127.0.0.1:8010/health
+```
+
+浏览器在管理员电脑运行时，可通过 SSH 本地转发访问内置网页。例如连接测试机后保持该会话打开。
+
+```sh
+ssh -NT -L 127.0.0.1:18010:127.0.0.1:8010 fred@192.168.50.108
+```
+
+打开 http://localhost:18010 。如需独立部署前端，将 web 目录内容复制到本机或服务器的静态站点，将同源 /v1/ 请求反向代理到选定 Rust 服务的 /v1/ 路径。远程网页入口需要 HTTPS，以提供可信页面和浏览器 Web Crypto 环境。代理的请求体上限应至少为 8 MiB，并允许 `/v1/term` 的 WebSocket Upgrade 透传。目标由部署配置指定。
+
+## Shell 与 Web 终端
+
+Shell 页面有两种用法，命令都由本机进程直接执行，不经过 ssh。
+
+- 单次命令：任意命令交给 `/bin/sh -c`，首次工作目录为 `BROWSE_HOME`（未设置时为 `HOME`）。服务端通过一个额外的管道回报命令结束时的 `$PWD`，浏览器在下次请求中带回，因此 `cd` 后的目录会保留。stdout 与 stderr 各截断到 1 MiB，命令运行超过 30 秒会被终止并标记 `timed_out`。vim、less、htop 等需要终端的交互式程序会直接返回提示，请改用「连接终端」。
+- 持续终端：点「连接终端」时服务端在本机 `forkpty` 启动 `$SHELL`（未设置时为 `/bin/sh`），浏览器通过 WebSocket `/v1/term` 与它交互。终端是完整的 PTY，支持光标控制、颜色和全屏程序；`xterm.js` 已放在 `web/vendor`，页面不加载外部 CDN。
+
+终端帧同样加密：`/v1/call` 的 `terminal` 操作返回一次性会话 ID 和 32 字节随机盐，双方用 HKDF 从主密钥、盐和方向标签派生出请求/响应两个 AES-256-GCM 密钥。WebSocket 上的每条二进制帧为 12 字节 nonce 加 GCM 密文，序号从 0 严格递增，服务端拒绝乱序、重放或校验失败的帧。会话票据 60 秒内有效且只能使用一次；服务端同时最多 4 个终端会话，超出时返回 429。
+
+## 消息和身份
+
+网页和服务端分别使用 Web Crypto 与 Rust 的 aes-gcm、hkdf 库。服务端为每次调用签发 60 秒内有效的一次性随机挑战。双方用挑战、预共享密钥和方向标签派生 AES-256-GCM 请求及响应密钥。服务重启会清除所有未使用的挑战。外层 JSON 携带挑战、IV 和密文，业务操作和数据位于密文内。该应用层消息格式尚未经过独立安全审查。更换密钥文件后重启服务以启用新密钥。
+
+## 本机验证
+
+```sh
+cargo build --locked
+node tests/smoke.mjs
+```
+
+测试使用 Node.js 22.13 或更高版本并临时启动回环服务，执行加密文件往返、覆盖保护、目录边界、错误密钥、消息重放和响应篡改检查。中断后重新选择原文件即可恢复上传。下载续传需使用支持文件保存选择器和私有文件系统的浏览器（如桌面 Chrome），保留原站点数据并再次下载同一文件即可复用缓存块。浏览器需有足够的站点存储空间；不支持保存选择器时仅支持最多 4 MiB 的普通下载。冒烟测试还会建立加密终端会话并执行一条命令。多身份权限、归档、Docker 管理和电源管理仍在产品需求范围内，尚未实现。

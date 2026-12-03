@@ -1,0 +1,5 @@
+/target/
+/playground/node_modules/
+/.api-ssh/
+.DS_Store
+*.log

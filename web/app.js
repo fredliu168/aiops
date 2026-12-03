@@ -1,0 +1,800 @@
+const $ = id => document.getElementById(id);
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export function formatFileSize(bytes) {
+  if (bytes == null) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes, index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index++;
+  }
+  return value.toLocaleString("zh-CN", {maximumFractionDigits: 2}) + " " + units[index];
+}
+
+export function encode(bytes) {
+  let raw = "";
+  for (let i = 0; i < bytes.length; i += 16384) {
+    raw += String.fromCharCode(...bytes.subarray(i, i + 16384));
+  }
+  return btoa(raw);
+}
+export const decode = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+export async function importSecret(hex) {
+  if (!/^[a-f0-9]{64}$/i.test(hex)) throw Error("密钥格式错误");
+  return crypto.subtle.importKey("raw", Uint8Array.from(hex.match(/../g), s => parseInt(s, 16)), "HKDF", false, ["deriveKey"]);
+}
+
+export async function call(key, operation, base = "") {
+  const offer = await fetch(base + "/v1/challenge", {method: "POST", cache:"no-store"});
+  if (!offer.ok) throw Error("无法建立连接");
+  const {challenge} = await offer.json();
+  async function derive(direction) {
+    return crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt:encoder.encode(challenge),
+      info:encoder.encode("api-ssh/v1/" + direction)}, key, {name:"AES-GCM",length:256}, false, ["encrypt","decrypt"]);
+  }
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({name:"AES-GCM",iv}, await derive("request"), encoder.encode(JSON.stringify(operation)));
+  const res = await fetch(base + "/v1/call", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({challenge,iv:encode(iv),data:encode(new Uint8Array(data))})});
+  if (!res.ok) throw Error(res.status === 401 ? "认证失败或请求已过期" : "请求失败 " + res.status);
+  const reply = await res.json();
+  if (reply.challenge !== challenge) throw Error("响应标识错误");
+  const plain = await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(reply.iv)}, await derive("response"), decode(reply.data));
+  const result = JSON.parse(decoder.decode(plain));
+  if ("error" in result) throw Error(result.error);
+  return result.ok;
+}
+
+async function digest(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)), b=>b.toString(16).padStart(2,"0")).join("");
+}
+if (typeof document !== "undefined") {
+  let key, current = [], busy = false;
+  function icon(button,symbol,label){
+    button.classList.add("icon-action");
+    button.setAttribute("aria-label",label);
+    button.title=label;
+    button.textContent=symbol;
+  }
+  for(const [id,symbol] of Object.entries({newfile:"⊕",mkdir:"🗀",up:"↑",refresh:"↻",folder:"📂", "bulk-download":"⇩","bulk-delete":"🗑"})){
+    icon($(id),symbol,$(id).textContent);
+  }
+  const uploadLabel=$("upload").parentElement;
+  uploadLabel.firstChild.textContent="⇧";
+  uploadLabel.title="上传文件";
+  $("upload").setAttribute("aria-label","上传文件");
+  $("target").textContent = location.host;
+  const recordKey="xunzhan.uploads.v1";
+  let stored=[];
+  try{stored=JSON.parse(sessionStorage.getItem(recordKey)||"[]");}catch{}
+  const history=new Map(stored.map(r=>[r.path,{...r,state:r.state==="传输中"?"待续传":r.state}]));
+  function renderHistory(){
+    const container=$("upload-history");
+    container.replaceChildren();
+    for(const r of [...history.values()].reverse()){
+      const line=document.createElement("div");
+      line.textContent=(r.direction||"上传")+" · "+r.path+" · "+r.state+" · "+formatFileSize(r.offset)+" / "+formatFileSize(r.total);
+      if(r.direction!=="下载" && r.state==="待续传"){
+        const label=document.createElement("label");label.textContent=" 选择原文件续传 ";
+        const input=document.createElement("input");input.type="file";
+        input.onchange=()=>run(async()=>{
+          const file=input.files[0];
+          if(!file || file.size!==r.total || file.name!==r.name) throw Error("请选择原文件");
+          await uploadFile(file,r.path.split("/"),r.id);await list(current);
+        });
+        label.append(input);line.append(label);
+      }
+      container.append(line);
+    }
+    if(!history.size) container.textContent="暂无传输记录";
+  }
+  const runningUploads=new Set();
+  async function reloadRecords(){
+    const records=await call(key,{op:"list"},"/history");
+    history.clear();
+    for(const record of records.reverse()){
+      if(record.state==="传输中" && !runningUploads.has(record.rid) && record.direction==="上传") record.state="待续传";
+      history.set(record.rid,record);
+    }
+    renderHistory();
+  }
+  async function journal(record){
+    history.set(record.rid,record);renderHistory();
+    await call(key,{op:"save",record},"/history");
+  }
+  function persistHistory(){
+    try{sessionStorage.setItem(recordKey,JSON.stringify([...history.values()]));}catch{}
+    renderHistory();
+  }
+  renderHistory();
+  function progress(phase,name,done,total){
+    const bar=$("transfer-bar");
+    $("transfer").hidden=false;
+    if(total==null){
+      bar.removeAttribute("value");
+      $("transfer-text").textContent=phase+" · "+name;
+      return;
+    }
+    const percent=total ? Math.floor(done*100/total) : 100;
+    bar.value=percent;
+    $("transfer-text").textContent=phase+" · "+name+" · "+percent+"%（"+formatFileSize(done)+" / "+formatFileSize(total)+"）";
+  }
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    $("status").textContent = "处理中…";
+    try { await action(); $("status").textContent = "已连接"; }
+    catch (e) { $("status").textContent = e.message; }
+    finally { busy = false; $("transfer").hidden=true; }
+  }
+  let editing, cursor, home=true, workspace=null;
+  const tree=new Map(), expanded=new Set([""]);
+  let homeLabel="Home";
+  const cursors=new Map();
+  function remember(parts,page,append) {
+    const id=parts.join("/");
+    tree.set(id,[...(append?(tree.get(id)||[]):[]),...page.entries.filter(e=>e.kind==="dir")]);
+    cursors.set(id,page.next);
+  }
+  async function loadBranch(parts,after=null) {
+    const page=await call(key,{op:home?"home":"page",hide_hidden:!$("show-hidden").checked,path:parts.join("/")||".",after});
+    remember(parts,page,Boolean(after));
+  }
+  function control(label,handler){
+    const el=document.createElement("button"); el.textContent=label;el.onclick=()=>run(handler);return el;
+  }
+  function drawTree() {
+    const rootLabel=home?homeLabel:"文件工作区";
+    $("crumbs").replaceChildren(control(rootLabel,()=>list([])));
+    current.forEach((name,i)=>$("crumbs").append(" › ",control(name,()=>list(current.slice(0,i+1)))));
+    $("tree").replaceChildren();
+    function branch(parent,parts,entry) {
+      const id=parts.join("/"), open=expanded.has(id), name=entry?.name||rootLabel;
+      const row=document.createElement("div");row.className="folder-row";
+      const toggle=control(open?"▾":"▸",async()=>{
+        if(open) expanded.delete(id);
+        else {if(!tree.has(id)) await loadBranch(parts);expanded.add(id);}
+        drawTree();
+      });
+      toggle.setAttribute("aria-label",(open?"折叠 ":"展开 ")+name);
+      toggle.setAttribute("aria-expanded",String(open));
+      const link=control(name,()=>list(parts));link.className="folder-name";link.title=[rootLabel,...parts].join("/");
+      if(id===current.join("/"))row.setAttribute("aria-current","location");
+      row.append(toggle,link);
+      parent.append(row);
+      if(open){
+        const group=document.createElement("div");group.className="branches";parent.append(group);
+        for(const child of tree.get(id)||[]) branch(group,[...parts,child.name],child);
+        if(cursors.get(id)) group.append(control("加载更多",async()=>{await loadBranch(parts,cursors.get(id));drawTree();}));
+      }
+    }
+    branch($("tree"),[],null);
+  }
+  $("show-hidden").onchange=()=>run(async()=>{
+    tree.clear();expanded.clear();cursors.clear();
+    let path=current;
+    const hidden=path.findIndex(part=>part.startsWith("."));
+    if(!$("show-hidden").checked && hidden>=0) path=path.slice(0,hidden);
+    for(let depth=0;depth<path.length;depth++) await loadBranch(path.slice(0,depth));
+    await list(path);
+  });
+  $("tree-refresh").onclick=()=>run(async()=>{
+    for(const id of expanded) await loadBranch(id?id.split("/"):[]);
+    await list(current);
+  });
+  $("workspace").onclick=()=>run(async()=>{
+    home=!home;tree.clear();expanded.clear();await list([]);
+  });
+  function relative(parts){
+    if(!home) return parts;
+    if(workspace===null) return null;
+    const prefix=workspace.split("/").filter(Boolean);
+    return prefix.every((n,i)=>parts[i]===n)?parts.slice(prefix.length):null;
+  }
+  function localName(label) {
+    const name=prompt(label);
+    if(name===null) return null;
+    if(!name || name==="." || name===".." || name.includes("/")) throw Error("请输入单个有效名称");
+    return [...relative(current),name].join("/");
+  }
+  function editor(path,mode,text="",original=null) {
+    editing={path,mode,original};
+    $("append-mode").hidden=mode!=="edit";
+    $("title").textContent={create:"新建文本",edit:"编辑文本",append:"追加文本"}[mode];
+    $("filename").textContent=path;
+    $("content").value=text;
+    $("editerror").textContent="";
+    $("editor").showModal();
+  }
+  $("append-mode").onclick=()=>{
+    if(!confirm("切换为追加模式？编辑框将清空，原文件内容会保留。")) return;
+    editing.mode="append";$("content").value="";$("title").textContent="追加文本";$("append-mode").hidden=true;$("content").focus();
+  };
+  $("cancel").onclick=()=>$("editor").close();
+  $("save").onclick=()=>run(async()=>{
+    try {
+      const {path,mode,original}=editing, text=$("content").value;
+      await call(key,mode==="create"?{op:"upload",path,data:encode(encoder.encode(text))}:{op:"edit",path,text,original,append:mode==="append"});
+      $("editor").close(); await list(current);
+    } catch(e){$("editerror").textContent=e.message;throw e;}
+  });
+  $("mkdir").onclick=()=>run(async()=>{const path=localName("新目录名称");if(path){await call(key,{op:"mkdir",path});await list(current);}});
+  $("newfile").onclick=()=>run(async()=>{const path=localName("新文件名称");if(path)editor(path,"create");});
+  $("more").onclick=()=>run(()=>list(current,cursor));
+  function selection(){
+    return [...$("items").querySelectorAll("input[data-kind]")];
+  }
+  function updateSelection(){
+    const boxes=selection(), count=boxes.filter(b=>b.checked).length;
+    $("count").textContent="已选 "+count+" 项";
+    $("select-all").disabled=!boxes.length;
+    $("select-all").checked=boxes.length>0 && count===boxes.length;
+    $("select-all").indeterminate=count>0 && count<boxes.length;
+    $("bulk-delete").disabled=$("bulk-download").disabled=!count;
+  }
+  $("select-all").onchange=()=>{
+    for(const box of selection()) box.checked=$("select-all").checked;
+    updateSelection();
+  };
+  async function batch(remove){
+    const chosen=selection().filter(b=>b.checked);
+    if(!chosen.length) return;
+    let dest;
+    if(remove){
+      const names=chosen.slice(0,5).map(b=>b.value).join("、");
+      if(!confirm("删除选中的 "+chosen.length+" 项（"+names+(chosen.length>5?"…":"")+"）？选中的文件夹及其内容也会被删除。")) return;
+    }else{
+      if(!window.showDirectoryPicker) throw Error("批量下载需要支持目录选择器的浏览器");
+      dest=await showDirectoryPicker({mode:"readwrite"});
+      const names=new Set(chosen.map(b=>b.value));
+      for await(const name of dest.keys()) if(names.has(name)) throw Error("保存目录已有同名项目："+name);
+    }
+    const base=relative(current);
+    for(const [index,box] of chosen.entries()){
+      const path=[...base,box.value].join("/"), dir=box.dataset.kind==="dir";
+      try {
+        if(remove) await call(key,{op:"delete",path,recursive:dir});
+        else if(dir) await downloadFolder(path,box.value,dest);
+        else await downloadFile(path,box.value,dest);
+      } catch(e){throw Error("已完成 "+index+"/"+chosen.length+" 项，"+box.value+"："+e.message);}
+      box.checked=false;
+      if(remove) box.closest("tr").remove();
+      updateSelection();
+    }
+    if(remove) await list(current);
+  }
+  $("bulk-delete").onclick=()=>run(()=>batch(true));
+  $("bulk-download").onclick=()=>run(()=>batch(false));
+  async function list(path, after=null) {
+    const page=await call(key,{op:home?"home":"page",hide_hidden:!$("show-hidden").checked,path:path.join("/")||".",after});
+    const {entries,next}=page;
+    if(home){workspace=page.workspace;homeLabel=page.home_label||"Home";}
+    const writable=relative(path)!==null;
+    for(const id of ["newfile","mkdir","upload","folder"]) $(id).disabled=!writable;
+    remember(path,page,Boolean(after));
+    for(let i=0;i<=path.length;i++) expanded.add(path.slice(0,i).join("/"));
+    cursor=next; $("more").hidden=!next;
+    current = path;drawTree();
+    $("workspace").textContent=home?"文件工作区":"返回 Home";
+    $("path").textContent = (home?"~/":"/")+path.join("/");
+    $("up").disabled = !path.length;
+    if(!after) $("items").replaceChildren();
+    for (const entry of entries) {
+      const row=document.createElement("tr");
+      const cell=value=>{const td=row.insertCell();td.textContent=value;return td;};
+      const child=[...path,entry.name], target=relative(child)?.join("/");
+      const dir=entry.kind==="dir", file=entry.kind==="file";
+      const editable=writable && file && entry.bytes<=4*1024**2;
+      async function openText(mode){
+        const bytes=decode((await call(key,{op:"read",path:target})).data);
+        const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
+        editor(target,mode,mode==="edit"?text:"",await digest(bytes));
+      }
+      const pick=cell("");
+      if(writable && (dir||file)){
+        const box=document.createElement("input");
+        box.type="checkbox";box.dataset.kind=entry.kind;box.value=entry.name;
+        box.setAttribute("aria-label","选择 "+entry.name);box.onchange=updateSelection;pick.append(box);
+      }
+      const title=cell("");
+      title.className=dir?"dir-name":"file-name";
+      if(dir||(file && writable)) title.append(control(entry.name,dir?()=>list(child):()=>previewFile(target,entry.name)));
+      else title.append(document.createTextNode(entry.name));
+      cell(dir?"文件夹":file?"文件":"其他");
+      const sizeCell = cell(formatFileSize(entry.bytes));
+      if (entry.bytes != null) sizeCell.title = entry.bytes.toLocaleString("zh-CN") + " 字节";
+      const perm=cell(entry.permissions || "—");
+      perm.className="perm";
+      perm.title="所有者 / 所属组 / 其他用户；r 读，w 写，x 执行或进入目录";
+      cell(entry.modified===null?"—":new Date(entry.modified*1000).toLocaleString());
+      const actions=cell("");
+      actions.className="row-actions";
+      const download=control("下载",dir?()=>downloadFolder(target,entry.name):()=>downloadFile(target,entry.name));
+      const remove=control("删除",async()=>{
+        if(!confirm("删除 /"+target+"？")) return;
+        const recursive=dir && confirm("同时删除目录内的所有内容？取消将仅尝试删除空目录。");
+        await call(key,{op:"delete",path:target,recursive});await list(path);
+      });
+      icon(download,"⇩","下载 "+entry.name);
+      icon(remove,"🗑","删除 "+entry.name);
+      download.disabled=!writable || !(file||dir);
+      remove.disabled=!writable;
+      download.title=!writable?"请进入文件工作区下载":download.disabled?"此类型不支持下载":"下载 "+entry.name;
+      remove.title=!writable?"请进入文件工作区删除":"删除 "+entry.name;
+      if(editable) {
+        const edit=control("编辑",()=>openText("edit"));
+        icon(edit,"✎","编辑 "+entry.name);
+        actions.append(edit);
+      }
+      actions.append(download,remove);
+      $("items").append(row);
+    }
+    updateSelection();
+    $("empty").hidden=$("items").children.length>0;
+  }
+  let viewerLibrary,viewerController;
+  function setPreviewSize(large){
+    $("preview").classList.toggle("maximized",large);
+    $("preview-size").textContent=large?"还原":"放大";
+    $("preview-size").setAttribute("aria-pressed",String(large));
+    window.dispatchEvent(new Event("resize"));
+  }
+  $("preview-size").onclick=()=>setPreviewSize(!$("preview").classList.contains("maximized"));
+  $("preview-close").onclick=()=>$("preview").close();
+  $("preview").onclose=()=>{setPreviewSize(false);viewerController?.destroy?.();viewerController=null;$("viewer").replaceChildren();};
+  function loadViewer(){
+    if(!viewerLibrary) viewerLibrary=new Promise((resolve,reject)=>{
+      const script=document.createElement("script");
+      script.src="/file-viewer/flyfish-file-viewer-web-full.iife.js";
+      script.onload=()=>resolve(window.FlyfishFileViewerWebFull);
+      script.onerror=()=>{viewerLibrary=null;reject(Error("预览组件加载失败"));};
+      document.head.append(script);
+    });
+    return viewerLibrary;
+  }
+  async function previewFile(path,name){
+    $("preview-name").textContent=name;$("viewer").textContent="加载预览中…";$("preview").showModal();
+    try{
+      const direct=await openTransfer({direction:"download",path});
+      const info=await direct(0,null,true), total=Number(info.headers.get("x-total"));
+      if(total>128*1024**2) throw Error("在线预览上限为 128 MB，请下载后打开");
+      const version=info.headers.get("x-version"), chunks=[];
+      for(let offset=0;offset<total;){
+        if(!$("preview").open)return;
+        const response=await direct(offset);
+        if(response.headers.get("x-version")!==version) throw Error("文件已更改，请重新预览");
+        const chunk=await response.blob();if(!chunk.size)throw Error("预览读取中断");
+        chunks.push(chunk);offset+=chunk.size;
+      }
+      const lib=await loadViewer();if(!$("preview").open)return;
+      lib.setDefaultFullAssetBaseUrl(new URL("/file-viewer/",location.href));
+      $("viewer").replaceChildren();
+      viewerController=lib.mountViewer($("viewer"),{file:new File(chunks,name),filename:name,options:{locale:"zh-CN"}});
+    } catch(e){$("viewer").textContent=e.message;}
+  }
+  async function openTransfer(file){
+    let {token}=await call(key,{op:"transfer",file});
+    return async function chunk(offset,body,probe=false){
+      const send=()=>fetch("/v1/data",{method:"POST",cache:"no-store",headers:{
+        Authorization:"Bearer "+token,"X-Offset":String(offset),...(probe?{"X-Probe":"1"}:{})},body});
+      let response=await send();
+      if(response.status===401){
+        ({token}=await call(key,{op:"transfer",file}));
+        response=await send();
+      }
+      if(!response.ok) throw Error(await response.text() || "文件传输失败");
+      return response;
+    };
+  }
+  async function downloadFile(path,name,directory){
+          const handle = directory ? await directory.getFileHandle(name,{create:true}) : window.showSaveFilePicker && await showSaveFilePicker({suggestedName:name});
+          const direct=await openTransfer({direction:"download",path});
+          const info=await direct(0,null,true);
+          const total=Number(info.headers.get("x-total")), version=info.headers.get("x-version");
+          const rid=crypto.randomUUID();
+          const saveDownload=(offset,state)=>journal({rid,direction:"下载",path,name,total,offset,state,id:""});
+          await saveDownload(0,"传输中");
+          async function read(offset){
+            const response=await direct(offset);
+            if(response.headers.get("x-version")!==version) throw Error("源文件已更改");
+            return new Uint8Array(await response.arrayBuffer());
+          }
+          if (!directory && !window.showSaveFilePicker) {
+            if(total>4*1024**2) throw Error("大文件下载需要支持保存选择器的浏览器");
+            const url=URL.createObjectURL(new Blob([await read(0)]));
+            const a=document.createElement("a");a.href=url;a.download=name;a.click();
+            setTimeout(()=>URL.revokeObjectURL(url),30000);await saveDownload(total,"已完成");return;
+          }
+
+          progress("下载",name,0,null);
+          const cache = await navigator.storage.getDirectory();
+          let offset=0, stream;
+          try {
+
+            progress("下载",name,0,total);
+            const cacheName=await digest(encoder.encode(JSON.stringify([location.origin,path,version,total])));
+            const parts=await cache.getDirectoryHandle(cacheName,{create:true});
+            stream=await handle.createWritable();
+            while(offset<total) {
+              const chunkName=String(offset);
+              const expected=Math.min(4*1024*1024,total-offset);
+              const part=await parts.getFileHandle(chunkName,{create:true});
+              const saved=await part.getFile();
+              let bytes;
+              if(saved.size===expected) bytes=new Uint8Array(await saved.arrayBuffer());
+              else {
+                bytes=await read(offset);
+                if(bytes.length!==expected) throw Error("下载分块长度错误");
+                const w=await part.createWritable(); await w.write(bytes); await w.close();
+              }
+              await stream.write(bytes);
+              offset+=bytes.length;
+              progress("下载",name,offset,total);
+              await saveDownload(offset,"传输中");
+            }
+            await stream.close(); stream=null;await saveDownload(total,"已完成");
+            await cache.removeEntry(cacheName,{recursive:true});
+          } catch(e){await saveDownload(offset,"待续传");throw e;} finally { if(stream) await stream.abort(); }
+
+  }
+  async function downloadFolder(path,name,destination){
+    if(!window.showDirectoryPicker) throw Error("请使用支持目录选择器的桌面浏览器下载文件夹");
+    const parent=destination ?? await showDirectoryPicker({mode:"readwrite"});
+    for await(const existing of parent.keys()) if(existing===name) throw Error("目标已存在，请选择其他保存目录");
+    async function copy(source,dest){
+      let after=null;
+      do{
+        const page=await call(key,{op:"page",path:source,after});
+        for(const e of page.entries){
+          const child=source+"/"+e.name;
+          if(e.kind==="dir") await copy(child,await dest.getDirectoryHandle(e.name,{create:true}));
+          if(e.kind==="file") await downloadFile(child,e.name,dest);
+        }
+        after=page.next;
+      }while(after);
+    }
+    await copy(path,await parent.getDirectoryHandle(name,{create:true}));
+  }
+  $("connect").onsubmit = e => {
+    e.preventDefault();
+    if (busy) return;
+    login();
+  };
+  const sessionKey="xunzhan.connection.v1";
+  function rememberSession(value){
+    try {
+      if(value) sessionStorage.setItem(sessionKey,value);
+      else sessionStorage.removeItem(sessionKey);
+    } catch { /* Storage may be disabled by browser settings. */ }
+  }
+  async function login(secret=$("secret").value) {
+    busy=true;
+    $("submit-login").disabled=true;
+    $("login-status").textContent="正在验证密钥…";
+    try {
+      if (!crypto.subtle) throw Error("请通过 localhost 或 HTTPS 打开网页");
+      key=await importSecret(secret);
+      $("secret").value="";
+      await list([]);
+      rememberSession(secret);
+      $("login").hidden=true;
+      $("management").hidden=false;
+      $("management-title").focus();
+      $("term-connect").disabled=false;
+      shellCwd=null;
+      $("status").textContent="已连接";
+      selectPage();
+    } catch(e) {
+      key=null;
+      if(e.message.includes("认证失败") || e.message.includes("密钥格式")) rememberSession(null);
+      $("login-status").textContent=e.message;
+      $("secret").focus();
+    } finally {
+      busy=false;
+      $("submit-login").disabled=false;
+    }
+  }
+  function selectPage() {
+    const records=location.hash==="#transfers";
+    $("upload-records").hidden=!records;
+    if(records && key) reloadRecords().catch(e=>$("status").textContent=e.message);
+    const shell = location.hash === "#shell";
+    $("shell").hidden = !shell;
+    $("files").hidden = shell||records;
+    document.querySelector(".hero").hidden = shell||records;
+    for (const link of document.querySelectorAll(".topbar nav a")) {
+      if (link.hash === (records?"#transfers":shell?"#shell":"#files")) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+  }
+  window.addEventListener("hashchange", selectPage);
+  selectPage();
+  $("shell-host").textContent = location.host;
+  const prompt = $("shell-command");
+  const form = $("shell-form");
+  const log = $("term-log");
+  const screen = document.querySelector(".term-screen");
+  const xtermEl = $("term-xterm");
+  let terminal, fitAddon, socket, c2sKey, s2cKey, sendCounter = 0, recvCounter = 0, live = false, sendQueue = Promise.resolve();
+  let shellCwd = null;
+  function terminalLine(text, style = "") {
+    const line = document.createElement("pre");
+    line.className = style;
+    line.textContent = text.trimEnd();
+    log.append(line);
+    while (log.childElementCount > 500) log.firstElementChild.remove();
+    log.parentElement.scrollTop = log.parentElement.scrollHeight;
+  }
+  function hexBytes(hex) {
+    return Uint8Array.from(hex.match(/../g), pair => parseInt(pair, 16));
+  }
+  function initTerminal() {
+    terminal = new Terminal({
+      cursorBlink: true,
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+      fontSize: 14,
+      scrollback: 5000,
+      theme: {background: "#182338", foreground: "#e8edfa", cursor: "#8de5c6", selectionBackground: "#33507a"}
+    });
+    fitAddon = new FitAddon.FitAddon();
+    terminal.loadAddon(fitAddon);
+    terminal.open(xtermEl);
+    terminal.onData(data => sendPlain(1, encoder.encode(data)));
+    terminal.onResize(({cols, rows}) => {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      const payload = new Uint8Array(5);
+      payload[0] = 2;
+      const view = new DataView(payload.buffer);
+      view.setUint16(1, cols); view.setUint16(3, rows);
+      sendFrame(payload);
+    });
+  }
+  function terminalView(active) {
+    live = active;
+    form.hidden = active;
+    log.hidden = active;
+    xtermEl.hidden = !active;
+    screen.classList.toggle("live", active);
+    $("term-connect").disabled = active || !key;
+    $("term-end").disabled = !active;
+    $("term-single").hidden = active;
+    $("term-preset").hidden = true;
+    if (active) {
+      if (!terminal) initTerminal();
+      requestAnimationFrame(() => { fitAddon.fit(); terminal.focus(); });
+    } else {
+      prompt.focus();
+    }
+  }
+  function sendFrame(plain) {
+    sendQueue = sendQueue.then(async () => {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      const counter = sendCounter++;
+      const iv = new Uint8Array(12);
+      new DataView(iv.buffer).setBigUint64(4, BigInt(counter));
+      const sealed = new Uint8Array(await crypto.subtle.encrypt({name: "AES-GCM", iv}, c2sKey, plain));
+      const frame = new Uint8Array(12 + sealed.length);
+      frame.set(iv); frame.set(sealed, 12);
+      socket.send(frame);
+    }).catch(() => {});
+  }
+  function sendPlain(type, bytes) {
+    const plain = new Uint8Array(1 + bytes.length);
+    plain[0] = type; plain.set(bytes, 1);
+    sendFrame(plain);
+  }
+  async function openFrame(buffer) {
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length < 28) throw Error("帧长度不足");
+    const expected = new Uint8Array(12);
+    new DataView(expected.buffer).setBigUint64(4, BigInt(recvCounter));
+    if (bytes.subarray(0, 12).some((value, index) => value !== expected[index])) throw Error("帧序号错误");
+    const plain = new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv: bytes.subarray(0, 12)}, s2cKey, bytes.subarray(12)));
+    recvCounter++;
+    return plain;
+  }
+  function terminalFrame(plain) {
+    if (!plain.length) return;
+    if (plain[0] === 1) {
+      terminal.write(plain.subarray(1));
+    } else if (plain[0] === 2) {
+      const code = plain.length >= 5 ? new DataView(plain.buffer, plain.byteOffset + 1, 4).getInt32(0) : -1;
+      terminal.write("\r\n\x1b[2m[会话结束，退出码 " + code + "]\x1b[0m\r\n");
+      endTerminal();
+    } else if (plain[0] === 3) {
+      terminal.write("\r\n\x1b[31m" + decoder.decode(plain.subarray(1)) + "\x1b[0m\r\n");
+      endTerminal();
+    }
+  }
+  function endTerminal() {
+    const sock = socket;
+    socket = null;
+    if (sock && sock.readyState <= WebSocket.OPEN) { try { sock.close(); } catch {} }
+    if (live) { terminalView(false); terminalLine("会话已结束", "term-meta"); }
+  }
+  async function connectTerminal() {
+    if (!key || live) return;
+    $("term-connect").disabled = true;
+    try {
+      const {session, salt} = await call(key, {op: "terminal"});
+      const derive = info => crypto.subtle.deriveKey(
+        {name: "HKDF", hash: "SHA-256", salt: hexBytes(salt), info: encoder.encode(info)},
+        key, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
+      c2sKey = await derive("api-ssh/v1/term/c2s");
+      s2cKey = await derive("api-ssh/v1/term/s2c");
+      sendCounter = recvCounter = 0;
+      sendQueue = Promise.resolve();
+      const scheme = location.protocol === "https:" ? "wss" : "ws";
+      if (terminal) terminal.reset();
+      socket = new WebSocket(scheme + "://" + location.host + "/v1/term?s=" + encodeURIComponent(session));
+      socket.binaryType = "arraybuffer";
+      socket.onopen = () => {
+        terminalView(true);
+        const hello = new Uint8Array(5);
+        hello[0] = 0;
+        const view = new DataView(hello.buffer);
+        view.setUint16(1, terminal.cols); view.setUint16(3, terminal.rows);
+        sendFrame(hello);
+      };
+      socket.onmessage = async event => {
+        try { terminalFrame(await openFrame(event.data)); }
+        catch (error) { endTerminal(); terminalLine("终端数据校验失败：" + error.message, "term-error"); }
+      };
+      socket.onclose = () => {
+        socket = null;
+        if (live) { terminalView(false); terminalLine("终端连接已断开", "term-error"); }
+      };
+      socket.onerror = () => {};
+    } catch (error) {
+      terminalLine(error.message, "term-error");
+      $("term-connect").disabled = !key;
+    }
+  }
+  window.addEventListener("resize", () => { if (live && fitAddon) fitAddon.fit(); });
+  window.addEventListener("beforeunload", () => { try { socket?.close(); } catch {} });
+  $("term-connect").onclick = () => connectTerminal();
+  $("term-end").onclick = () => endTerminal();
+  $("term-single").onclick = () => {
+    const menu = $("term-preset");
+    menu.hidden = !menu.hidden;
+    $("term-single").setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) menu.focus();
+  };
+  $("term-preset").onchange = event => {
+    if (!event.target.value) return;
+    prompt.value = event.target.value;
+    event.target.value = "";
+    form.requestSubmit();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const command = prompt.value.trim();
+    if (!key || !command || prompt.disabled || form.hidden) return;
+    const dirtag = shellCwd ? " [" + shellCwd + "]" : "";
+    terminalLine("shell" + dirtag + " $ " + command);
+    prompt.value = "";
+    prompt.disabled = $("term-preset").disabled = true;
+    try {
+      const result = await call(key, {op: "shell", command, cwd: shellCwd || undefined});
+      if (result.cwd) shellCwd = result.cwd;
+      if (result.stdout) terminalLine(result.stdout);
+      if (result.stderr) terminalLine(result.stderr, "term-error");
+      terminalLine(result.timed_out ? "命令超时，进程已终止" : result.code === null ? "进程被信号终止" : "退出码 " + result.code, "term-meta");
+    } catch (error) {
+      terminalLine(error.message, "term-error");
+    } finally {
+      prompt.disabled = $("term-preset").disabled = false;
+      prompt.focus();
+    }
+  };
+  prompt.addEventListener("keydown", async event => {
+    if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!key || form.hidden || prompt.disabled) return;
+    event.preventDefault();
+    const value = prompt.value;
+    const caret = prompt.selectionStart ?? value.length;
+    const line = value.slice(0, caret);
+    try {
+      const result = await call(key, {op: "complete", line, cwd: shellCwd || undefined});
+      const matches = result.matches || [];
+      if (!matches.length) return;
+      const token = result.token || "";
+      let replacement = matches[0];
+      if (matches.length > 1) {
+        for (const match of matches) {
+          while (replacement && !match.startsWith(replacement)) replacement = replacement.slice(0, -1);
+          if (!replacement) break;
+        }
+      }
+      if (!replacement) {
+        terminalLine("补全: " + matches.slice(0, 40).join("  "), "term-meta");
+        return;
+      }
+      if (matches.length === 1 && !replacement.endsWith("/")) replacement += " ";
+      const before = line.slice(0, line.length - token.length);
+      const after = value.slice(caret);
+      prompt.value = before + replacement + after;
+      const position = before.length + replacement.length;
+      prompt.setSelectionRange(position, position);
+      if (matches.length > 1) terminalLine("补全: " + matches.slice(0, 40).join("  "), "term-meta");
+    } catch { /* Completion is best-effort. */ }
+  });
+  $("disconnect").onclick=()=>{try{socket?.close();}catch{}rememberSession(null);key=null;location.reload();};
+  $("up").onclick = () => run(() => list(current.slice(0,-1)));
+  $("refresh").onclick = () => run(() => list(current));
+  async function uploadFile(file,parts,expectedId){
+    if(file.size>10*1024**3) throw Error("文件超过 10 GiB");
+    const chunk=4*1024**2, hashes=[];
+    for(let pos=0;pos<file.size;pos+=chunk) {
+      progress("校验",file.name,pos,file.size);
+      hashes.push(await digest(await file.slice(pos,pos+chunk).arrayBuffer()));
+    }
+    const id=await digest(encoder.encode(hashes.join("")));
+    if(expectedId && expectedId!==id) throw Error("文件内容与原任务不同");
+    const path=parts.join("/");
+    const direct=await openTransfer({direction:"upload",path,id,total:file.size});
+    let {offset}=await (await direct(0,null,true)).json();
+    const rid=expectedId ? ([...history.values()].find(r=>r.id===id && r.path===path && r.state!=="已完成")?.rid || crypto.randomUUID()) : crypto.randomUUID();
+    const save=async state=>{
+      progress("上传",file.name,offset,file.size);
+      await journal({rid,direction:"上传",path,name:file.name,offset,total:file.size,state,id});
+    };
+    runningUploads.add(rid);
+    try{
+      await save("传输中");
+      do{
+        const response=await direct(offset,file.slice(offset,offset+chunk));
+        ({offset}=await response.json());
+        await save(offset===file.size?"已完成":"传输中");
+      }while(offset<file.size);
+    }catch(e){await save("待续传");throw e;}finally{runningUploads.delete(rid);}
+  }
+  async function walk(entries,base){
+    for await(const entry of entries){
+      const parts=[...base,entry.name];
+      if(entry.kind==="file") await uploadFile(await entry.getFile(),parts);
+      else {await call(key,{op:"mkdir",path:parts.join("/")});await walk(entry.values(),parts);}
+    }
+  }
+  $("folder").onclick=()=>run(async()=>{
+    if(!window.showDirectoryPicker) throw Error("请使用支持目录选择器的桌面浏览器上传文件夹");
+    const selected=await showDirectoryPicker();
+    await walk([selected],relative(current));await list(current);
+  });
+  $("upload").onchange=()=>run(async()=>{
+    const files=Array.from($("upload").files);$("upload").value="";
+    for(const file of files) await uploadFile(file,[...relative(current),file.name]);
+    await list(current);
+  });
+  const panel=$("file-panel");
+  const isFileDrag=e=>Array.from(e.dataTransfer.types).includes("Files");
+  panel.ondragover=e=>{
+    if(!isFileDrag(e)) return;
+    e.preventDefault();
+    const allowed=!busy && relative(current)!==null;
+    e.dataTransfer.dropEffect=allowed?"copy":"none";
+    panel.classList.toggle("dropping",allowed);
+  };
+  panel.ondragleave=e=>{if(!panel.contains(e.relatedTarget)) panel.classList.remove("dropping");};
+  window.addEventListener("dragend",()=>panel.classList.remove("dropping"));
+  panel.ondrop=e=>{
+    e.preventDefault();panel.classList.remove("dropping");
+    if(!isFileDrag(e)) return;
+    const items=Array.from(e.dataTransfer.items).filter(i=>i.kind==="file");
+    const handles=items.map(i=>i.getAsFileSystemHandle?.());
+    const files=Array.from(e.dataTransfer.files);
+    run(async()=>{
+      const base=relative(current);
+      if(base===null) throw Error("请进入文件工作区后上传");
+      if(handles.length && handles.every(Boolean)) await walk(await Promise.all(handles),base);
+      else for(const file of files) await uploadFile(file,[...base,file.name]);
+      await list(current);
+    });
+  };
+  let saved;
+  try { saved=sessionStorage.getItem(sessionKey); } catch {}
+  if(saved) login(saved);
+
+}
