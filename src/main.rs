@@ -1043,8 +1043,12 @@ fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Va
         .and_then(|name| name.to_str())
         .unwrap_or("");
     let directories_only = matches!(command_name, "cd" | "pushd" | "popd");
+    // A word after the command is an argument, not a command name: complete paths.
+    let token_start = line.len() - token.len();
+    let is_argument = line[..token_start].chars().any(|c| c.is_whitespace());
     let mut matches: Vec<String> = Vec::new();
-    if token.is_empty()
+    if is_argument
+        || token.is_empty()
         || token.contains('/')
         || token.starts_with('.')
         || token.starts_with('~')
@@ -1219,6 +1223,7 @@ async fn security_headers(
         header::HeaderName::from_static("x-content-type-options"),
         "nosniff".parse().unwrap(),
     );
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(
         header::HeaderName::from_static("content-security-policy"),
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"

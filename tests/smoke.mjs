@@ -55,6 +55,8 @@ try {
   assert.ok(commands.matches.includes("echo"), JSON.stringify(commands.matches));
   const listing = await call(key, {op:"complete", line:"", cwd:"/tmp"}, base);
   assert.ok(Array.isArray(listing.matches));
+  const partial = await call(key, {op:"complete", line:"cd Doc"}, base);
+  assert.ok(partial.matches.includes("Documents/"), JSON.stringify(partial.matches));
   const dirs = await call(key, {op:"complete", line:"cd "}, base);
   assert.ok(dirs.matches.length > 0);
   assert.ok(dirs.matches.every(name => name.endsWith("/")), JSON.stringify(dirs.matches.slice(0, 8)));
