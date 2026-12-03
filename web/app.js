@@ -382,7 +382,9 @@ if (typeof document !== "undefined") {
   let viewerLibrary,viewerController;
   function setPreviewSize(large){
     $("preview").classList.toggle("maximized",large);
-    $("preview-size").textContent=large?"还原":"放大";
+    const label=large?"还原预览窗口":"放大预览";
+    $("preview-size").title=label;
+    $("preview-size").setAttribute("aria-label",label);
     $("preview-size").setAttribute("aria-pressed",String(large));
     window.dispatchEvent(new Event("resize"));
   }
