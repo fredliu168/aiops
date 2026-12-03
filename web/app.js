@@ -813,6 +813,29 @@ if (typeof document !== "undefined") {
       if (matches.length > 1) terminalLine("补全: " + matches.slice(0, 40).join("  "), "term-meta");
     } catch { /* Completion is best-effort. */ }
   });
+  const accountMenu = $("account-menu");
+  const avatar = $("avatar-trigger");
+  const dropdown = $("account-dropdown");
+  function showAccountMenu(open) {
+    dropdown.hidden = !open;
+    avatar.setAttribute("aria-expanded", String(open));
+  }
+  accountMenu.onpointerenter = event => {
+    if (event.pointerType === "mouse") showAccountMenu(true);
+  };
+  accountMenu.onpointerleave = event => {
+    if (event.pointerType === "mouse" && !dropdown.contains(document.activeElement)) showAccountMenu(false);
+  };
+  avatar.onclick = event => showAccountMenu(event.pointerType === "mouse" || dropdown.hidden);
+  accountMenu.onfocusout = event => {
+    if (!accountMenu.contains(event.relatedTarget)) showAccountMenu(false);
+  };
+  accountMenu.onkeydown = event => {
+    if (event.key === "Escape") { showAccountMenu(false); avatar.focus(); }
+  };
+  document.addEventListener("pointerdown", event => {
+    if (!accountMenu.contains(event.target)) showAccountMenu(false);
+  });
   $("disconnect").onclick=()=>{try{socket?.close();}catch{}rememberSession(null);key=null;location.reload();};
   $("up").onclick = () => run(() => list(current.slice(0,-1)));
   $("refresh").onclick = () => run(() => list(current));

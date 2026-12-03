@@ -44,7 +44,7 @@ async function run() {
     },
   });
   tools.push({
-    name:'shell',label:'执行服务器 Shell',description:'在宿主机以巡栈服务账号权限执行 Shell 命令，工作目录为账号主目录，超时 30 秒，输出各截断到 1 MiB。询问服务器状态时可用 date、uname、free、df 等命令。',
+    name:'shell',label:'执行服务器 Shell',description:'在宿主机以星巡AI智能运维服务账号权限执行 Shell 命令，工作目录为账号主目录，超时 30 秒，输出各截断到 1 MiB。询问服务器状态时可用 date、uname、free、df 等命令。',
     parameters:Type.Object({command:Type.String()}),
     async execute(_, {command}) {
       if (stream) send({type:'tool',name:'shell',detail:command});
@@ -70,7 +70,7 @@ async function run() {
       model: { api: 'openai-completions', provider: 'xunzhan', id: model, name: model,
         baseUrl: endpoint, input: ['text'], reasoning: false, contextWindow: 32768, maxTokens: 2048,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-      tools, systemPrompt: '你是巡栈的 AI 运维助手。用中文回答。通过工具读取实际状态，不要编造结果。文件工具的范围是巡栈服务账号主目录，~ 表示该主目录。用户要求切换或定位目录时，必须调用 navigate_directory 更新目录树。shell 命令以服务账号权限在宿主机执行，只为用户明确请求的事项运行命令，执行破坏性命令前先说明影响。区分已观察到的结果和待执行的操作。',
+      tools, systemPrompt: '你是星巡AI智能运维的 AI 运维助手。用中文回答。通过工具读取实际状态，不要编造结果。文件工具的范围是星巡AI智能运维服务账号主目录，~ 表示该主目录。用户要求切换或定位目录时，必须调用 navigate_directory 更新目录树。shell 命令以服务账号权限在宿主机执行，只为用户明确请求的事项运行命令，执行破坏性命令前先说明影响。区分已观察到的结果和待执行的操作。',
     },
   });
   if (stream) agent.subscribe(event => {

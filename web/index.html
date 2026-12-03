@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>栈控 · 远程服务器管理</title>
+<title>星巡AI智能运维 · 远程服务器管理</title>
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#203039;font:16px/1.6 system-ui,sans-serif}main{max-width:860px;margin:8vh auto;padding:24px}h1{font-size:32px;margin:0}small{color:#52646b}section{margin-top:24px;background:white;border:1px solid #d1dadd;border-radius:12px;padding:24px}button,input{font:inherit;padding:6px 12px;border:1px solid #a3b5ba;border-radius:6px}button{cursor:pointer;background:#f2f6f6;color:#18454b}button[type=submit]{background:#175960;color:white}button:disabled{opacity:.45}input[type=password]{width:min(100%,32em)}.row,li{display:flex;flex-wrap:wrap;gap:10px;align-items:center}li{justify-content:space-between;border-top:1px solid #e1e6e8;padding:10px 0;overflow-wrap:anywhere}ul{padding:0}code{overflow-wrap:anywhere}#status{min-height:1.6em;color:#465d65}
@@ -145,15 +145,20 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 #download-popup,#transfer{position:fixed;right:16px;bottom:16px;z-index:1000;width:min(340px,calc(100vw - 32px));box-sizing:border-box;padding:16px;background:white;color:#25354c;border:1px solid #d5dfef;border-radius:12px;box-shadow:0 8px 32px #25354c26}
 #download-text,#transfer-text{margin:7px 0;font-size:13px;overflow-wrap:anywhere}
 #download-bar,#transfer-bar{display:block;width:100%;height:10px;accent-color:#345bd9}
+#account-menu{position:relative}
+.account #avatar-trigger{display:grid;place-items:center;width:34px;height:34px;padding:0;border-radius:50%;background:#e9edfb;color:#324ea5;cursor:pointer}
+#account-dropdown{position:absolute;top:100%;right:0;padding-top:5px;z-index:100}
+#account-dropdown button{display:block;background:white;border:1px solid #d8e1ef;border-radius:7px;padding:9px 16px;box-shadow:0 5px 14px #23345120;cursor:pointer}
+#account-dropdown button:hover,#account-dropdown button:focus-visible{background:#f2f5ff}
 </style>
 <main>
 <section id="login" aria-labelledby="login-title">
-<h1 id="login-title">登录栈控</h1>
+<h1 id="login-title">登录星巡AI智能运维</h1>
 <form id="connect"><label for="secret">连接密钥</label>
 <input id="secret" type="password" autocomplete="off" required autofocus pattern="[0-9a-fA-F]{64}" placeholder="64 位十六进制密钥">
 <button id="submit-login" type="submit">登录</button></form>
 <p role="status" id="login-status"></p></section>
-<div id="management" hidden><header class="topbar"><strong class="brand"><span aria-hidden="true">▤</span>栈控</strong><nav aria-label="主导航"><a href="#files" aria-current="page">▱　文件管理</a><a href="#shell">Shell</a><a href="#playground">✦　Playground</a><a href="#transfers">传输记录</a></nav><div class="account"><p role="status" id="status"></p><span class="avatar" aria-hidden="true">A</span><span>管理员</span><button id="disconnect">退出登录</button></div></header>
+<div id="management" hidden><header class="topbar"><strong class="brand"><span aria-hidden="true">▤</span>星巡AI智能运维</strong><nav aria-label="主导航"><a href="#files" aria-current="page">▱　文件管理</a><a href="#shell">Shell</a><a href="#playground">✦　Playground</a><a href="#transfers">传输记录</a></nav><div class="account"><p role="status" id="status"></p><div id="account-menu"><button id="avatar-trigger" class="avatar" aria-label="管理员账户" aria-controls="account-dropdown" aria-expanded="false">A</button><div id="account-dropdown" hidden><button id="disconnect">退出登录</button></div></div><span>管理员</span></div></header>
 <aside id="transfer" role="status" aria-label="上传进度" hidden><strong>上传进度</strong><div id="transfer-text"></div><progress id="transfer-bar" max="100" aria-label="上传进度"></progress></aside>
 <aside id="download-popup" aria-label="下载进度" hidden><strong>下载进度</strong><button type="button" id="cancel-download" style="float:right">取消下载</button><div id="download-text"></div><progress id="download-bar" max="100" aria-label="下载进度"></progress></aside>
 <div class="hero"><div><small id="target"></small><h1 id="management-title" tabindex="-1">文件管理</h1><p>浏览目录、编辑和传输文件。单文件上限 10 GiB。</p></div><div class="hero-folder" aria-hidden="true"><i></i></div></div>
