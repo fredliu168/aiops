@@ -1501,6 +1501,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .route("/file-viewer/{*name}", get(viewer_asset))
+        .route("/xingxun.svg", get(async || ([(header::CONTENT_TYPE, "image/svg+xml")], include_str!("../web/xingxun.svg"))))
         .route("/health", get(async || "ok"))
         .route("/v1/data", post(binary))
         .route("/history/v1/challenge", post(challenge))
