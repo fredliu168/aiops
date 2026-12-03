@@ -658,6 +658,10 @@ if (typeof document !== "undefined") {
       $("term-connect").disabled = !key;
     }
   }
+  // Clicking anywhere in the terminal panel should focus the terminal input.
+  screen.addEventListener("click", () => {
+    if (live && terminal) terminal.focus();
+  });
   window.addEventListener("resize", () => { if (live && fitAddon) fitAddon.fit(); });
   window.addEventListener("beforeunload", () => { try { socket?.close(); } catch {} });
   $("term-connect").onclick = () => connectTerminal();
