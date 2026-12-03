@@ -830,6 +830,9 @@ async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
         })
         .await;
     }
+    if let Some(path) = &pty.rcfile {
+        let _ = std::fs::remove_file(path);
+    }
     let _ = socket.send(Message::Close(None)).await;
 }
 
@@ -960,6 +963,12 @@ fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Va
         .next()
         .unwrap_or("")
         .to_string();
+    let first = line.split_whitespace().next().unwrap_or("");
+    let command_name = Path::new(first)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let directories_only = matches!(command_name, "cd" | "pushd" | "popd");
     let mut matches: Vec<String> = Vec::new();
     if token.is_empty()
         || token.contains('/')
@@ -970,18 +979,25 @@ fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Va
         if let Ok(entries) = fs::read_dir(&base) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with(&prefix) {
-                    let is_dir = entry
-                        .path()
-                        .metadata()
-                        .map(|meta| meta.is_dir())
-                        .unwrap_or(false);
-                    let mut full = format!("{shown}{name}");
-                    if is_dir {
-                        full.push('/');
-                    }
-                    matches.push(full);
+                if !name.starts_with(&prefix) {
+                    continue;
                 }
+                if prefix.is_empty() && name.starts_with('.') {
+                    continue;
+                }
+                let is_dir = entry
+                    .path()
+                    .metadata()
+                    .map(|meta| meta.is_dir())
+                    .unwrap_or(false);
+                if directories_only && !is_dir {
+                    continue;
+                }
+                let mut full = format!("{shown}{name}");
+                if is_dir {
+                    full.push('/');
+                }
+                matches.push(full);
             }
         }
     } else {

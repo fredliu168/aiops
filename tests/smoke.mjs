@@ -55,6 +55,12 @@ try {
   assert.ok(commands.matches.includes("echo"), JSON.stringify(commands.matches));
   const listing = await call(key, {op:"complete", line:"", cwd:"/tmp"}, base);
   assert.ok(Array.isArray(listing.matches));
+  const dirs = await call(key, {op:"complete", line:"cd "}, base);
+  assert.ok(dirs.matches.length > 0);
+  assert.ok(dirs.matches.every(name => name.endsWith("/")), JSON.stringify(dirs.matches.slice(0, 8)));
+  assert.ok(dirs.matches.every(name => !name.startsWith(".")), JSON.stringify(dirs.matches.slice(0, 8)));
+  const files = await call(key, {op:"complete", line:"ls "}, base);
+  assert.ok(files.matches.every(name => !name.startsWith(".")), JSON.stringify(files.matches.slice(0, 8)));
 
   // Interactive PTY session: derive the per-session keys, attach and run one command.
   const {session, salt} = await call(key, {op:"terminal"}, base);
