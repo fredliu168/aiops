@@ -61,9 +61,17 @@ if [ -f /usr/share/bash-completion/bash_completion ]; then
 elif [ -f /etc/bash_completion ]; then
   . /etc/bash_completion
 fi
-if ! complete -p cd >/dev/null 2>&1; then
-  complete -d cd pushd popd 2>/dev/null
-fi
+_api_ssh_cd() {
+  local cur=${COMP_WORDS[COMP_CWORD]}
+  local IFS=$'\n'
+  if [ -z "$cur" ]; then
+    COMPREPLY=($(compgen -d -- "" | grep -v '^\.'))
+  else
+    COMPREPLY=($(compgen -d -- "$cur"))
+  fi
+}
+complete -o filenames -o nospace -F _api_ssh_cd cd pushd popd 2>/dev/null
+bind 'set completion-query-items 200' 2>/dev/null
 bind 'set show-all-if-ambiguous on' 2>/dev/null
 bind 'set completion-ignore-case on' 2>/dev/null
 "#;
