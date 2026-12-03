@@ -132,7 +132,7 @@ if (typeof document !== "undefined") {
     catch (e) { $("status").textContent = e.message; }
     finally { busy = false; $("transfer").hidden=true; $("download-popup").hidden=true; }
   }
-  let editing, cursor, home=true, workspace=null;
+  let editing, cursor, workspace=null;
   const tree=new Map(), expanded=new Set([""]);
   let homeLabel="Home";
   const cursors=new Map();
@@ -142,14 +142,14 @@ if (typeof document !== "undefined") {
     cursors.set(id,page.next);
   }
   async function loadBranch(parts,after=null) {
-    const page=await call(key,{op:home?"home":"page",hide_hidden:!$("show-hidden").checked,path:parts.join("/")||".",after});
+    const page=await call(key,{op:"home",hide_hidden:!$("show-hidden").checked,path:parts.join("/")||".",after});
     remember(parts,page,Boolean(after));
   }
   function control(label,handler){
     const el=document.createElement("button"); el.textContent=label;el.onclick=()=>run(handler);return el;
   }
   function drawTree() {
-    const rootLabel=home?homeLabel:"文件工作区";
+    const rootLabel=homeLabel;
     $("crumbs").replaceChildren(control(rootLabel,()=>list([])));
     current.forEach((name,i)=>$("crumbs").append(" › ",control(name,()=>list(current.slice(0,i+1)))));
     $("tree").replaceChildren();
@@ -187,11 +187,7 @@ if (typeof document !== "undefined") {
     for(const id of expanded) await loadBranch(id?id.split("/"):[]);
     await list(current);
   });
-  $("workspace").onclick=()=>run(async()=>{
-    home=!home;tree.clear();expanded.clear();await list([]);
-  });
   function relative(parts){
-    if(!home) return parts;
     if(workspace===null) return null;
     const prefix=workspace.split("/").filter(Boolean);
     return prefix.every((n,i)=>parts[i]===n)?parts.slice(prefix.length):null;
@@ -280,16 +276,16 @@ if (typeof document !== "undefined") {
   $("bulk-delete").onclick=()=>run(()=>batch(true));
   $("bulk-download").onclick=()=>run(()=>withDownload(signal=>batch(false,signal)));
   async function list(path, after=null) {
-    const page=await call(key,{op:home?"home":"page",hide_hidden:!$("show-hidden").checked,path:path.join("/")||".",after});
+    const page=await call(key,{op:"home",hide_hidden:!$("show-hidden").checked,path:path.join("/")||".",after});
     const {entries,next}=page;
-    if(home){workspace=page.workspace;homeLabel=page.home_label||"Home";}
+    workspace=page.workspace;
+    homeLabel=page.home_label||"Home";
     const writable=relative(path)!==null;
     for(const id of ["newfile","mkdir","upload","folder"]) $(id).disabled=!writable;
     remember(path,page,Boolean(after));
     for(let i=0;i<=path.length;i++) expanded.add(path.slice(0,i).join("/"));
     cursor=next; $("more").hidden=!next;
     current = path;drawTree();
-    $("workspace").textContent=home?"文件工作区":"返回 Home";
     $("up").disabled = !path.length;
     if(!after) $("items").replaceChildren();
     for (const entry of entries) {
@@ -365,9 +361,9 @@ if (typeof document !== "undefined") {
       download.disabled=!writable || !(file||dir);
       remove.disabled=!writable;
       rename.disabled=!writable || !file;
-      download.title=!writable?"请进入文件工作区下载":download.disabled?"此类型不支持下载":"下载 "+entry.name;
-      remove.title=!writable?"请进入文件工作区删除":"删除 "+entry.name;
-      rename.title=!writable?"请进入文件工作区重命名":rename.disabled?"此类型不支持重命名":"重命名 "+entry.name;
+      download.title=!writable?"当前目录不支持下载":download.disabled?"此类型不支持下载":"下载 "+entry.name;
+      remove.title=!writable?"当前目录不支持删除":"删除 "+entry.name;
+      rename.title=!writable?"当前目录不支持重命名":rename.disabled?"此类型不支持重命名":"重命名 "+entry.name;
       if(editable) {
         const edit=control("编辑",()=>openText("edit"));
         icon(edit,"✎","编辑 "+entry.name);
@@ -900,7 +896,7 @@ if (typeof document !== "undefined") {
     const files=Array.from(e.dataTransfer.files);
     run(async()=>{
       const base=relative(current);
-      if(base===null) throw Error("请进入文件工作区后上传");
+      if(base===null) throw Error("当前目录不支持上传");
       if(handles.length && handles.every(Boolean)) await walk(await Promise.all(handles),base);
       else for(const file of files) await uploadFile(file,[...base,file.name]);
       await list(current);
