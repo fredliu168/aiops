@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod dashboard;
 mod playground;
 mod terminal;
 
@@ -239,6 +240,8 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
+    ServerStatus,
+    Docker { action: dashboard::Action, #[serde(default)] id: String, #[serde(default)] path: String },
     Transfer {
         file: Transfer,
     },
@@ -525,6 +528,8 @@ async fn binary(
 
 fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     let path = match &op {
+        Operation::ServerStatus => return dashboard::status(),
+        Operation::Docker { action, id, path } => return dashboard::docker(root, action, id, path),
         Operation::Shell { command, cwd } => {
             return run_shell(&app.home_path, command, cwd.as_deref());
         }
@@ -556,7 +561,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     };
     validate_path(path)?;
     match &op {
-        Operation::Shell { .. }
+        Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
         | Operation::Complete { .. }
         | Operation::Terminal
         | Operation::Transfer { .. }

@@ -576,6 +576,82 @@ if (typeof document !== "undefined") {
       $("submit-login").disabled=false;
     }
   }
+  let dockerView = "containers", dashboardRevision = 0, changingDocker = false;
+  async function refreshDashboard() {
+    const server = location.hash === "#server";
+    const version = ++dashboardRevision;
+    if (!key || (!server && location.hash !== "#docker")) return;
+    const note = $(server ? "server-note" : "docker-note");
+    note.textContent = "正在读取…";
+    try {
+      const data = await call(key, server ? {op:"serverstatus"} : {op:"docker",action:dockerView});
+      if (version !== dashboardRevision) return;
+      if (server) {
+        const minutes = Math.floor(Number(data.uptime)/60);
+        const metrics = [
+          ["主机名",data.host],["内核",data.kernel],
+          ["运行时间",Math.floor(minutes/1440)+" 天 "+Math.floor(minutes%1440/60)+" 小时 "+minutes%60+" 分"],
+          ["平均负载（1 / 5 / 15 分钟）",data.load.join(" / ")],
+          ["内存（已用 / 总计）",formatFileSize(data.memory-data.available)+" / "+formatFileSize(data.memory)],
+          ["根分区（已用 / 总计）",formatFileSize(data.diskUsed)+" / "+formatFileSize(data.disk)]
+        ];
+        $("server-metrics").replaceChildren(...metrics.map(([label,value])=>{
+          const card=document.createElement("div"), title=document.createElement("dt"), body=document.createElement("dd");
+          title.textContent=label; body.textContent=value; card.append(title,body); return card;
+        }));
+      } else renderDocker(data);
+      note.textContent = "更新于 "+new Date().toLocaleTimeString("zh-CN");
+    } catch(error) { if(version===dashboardRevision) note.textContent=error.message; }
+  }
+  function renderDocker(rows) {
+    const containers=dockerView==="containers";
+    const columns=containers?["名称","镜像","状态","端口","操作"]:["仓库","标签","镜像 ID","大小","操作"];
+    const header=document.createElement("tr");
+    columns.forEach(label=>{const th=document.createElement("th");th.textContent=label;header.append(th);});
+    $("docker-head").replaceChildren(header);
+    const body=$("docker-body");body.replaceChildren();
+    for(const item of rows){
+      const row=body.insertRow();
+      const values=containers?[item.Names,item.Image,item.Status,item.Ports]:[item.Repository,item.Tag,item.ID.replace(/^sha256:/,"").slice(0,12),item.Size];
+      values.forEach(value=>row.insertCell().textContent=value||"—");
+      const actions=row.insertCell();
+      function button(action,label){
+        const el=document.createElement("button");el.textContent=label;
+        el.onclick=()=>dockerAction(action,label,item);actions.append(el);
+      }
+      if(containers){
+        if(item.State==="running"){button("stop","停止");button("restart","重启");}
+        else {button("start","启动");button("remove","删除");}
+      } else {button("save","导出");button("remove_image","删除");}
+    }
+    if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=columns.length;cell.textContent=containers?"暂无容器":"暂无镜像";}
+  }
+  async function dockerAction(action,label,item={}) {
+    if(changingDocker)return;
+    const name=item.Names || (item.Repository ? item.Repository+":"+item.Tag : "");
+    let path="";
+    if(action==="load" || action==="save"){
+      path=window.prompt(action==="load"?"服务器上的镜像 tar 文件路径":"服务器上的新 tar 文件路径");
+      if(!path?.trim()) return;
+    } else if(!window.confirm(label+"容器或镜像「"+name+"」？")) return;
+    changingDocker=true;
+    $("docker-note").textContent="正在"+label+"…";
+    try{
+      await call(key,{op:"docker",action,id:item.ID || "",path:path.trim()});
+      await refreshDashboard();
+    }catch(error){$("docker-note").textContent=label+"失败："+error.message;}
+    finally{changingDocker=false;}
+  }
+  for(const view of ["containers","images"]){
+    $("docker-"+view).onclick=()=>{
+      dockerView=view;
+      for(const tab of ["containers","images"]) $("docker-"+tab).setAttribute("aria-pressed",String(view===tab));
+      $("docker-load").hidden=view!=="images";
+      $("docker-head").replaceChildren();$("docker-body").replaceChildren();refreshDashboard();
+    };
+  }
+  $("docker-load").onclick=()=>dockerAction("load","导入");
+  $("server-refresh").onclick=$("docker-refresh").onclick=refreshDashboard;
   function selectPage() {
     const records=location.hash==="#transfers";
     $("upload-records").hidden=!records;
@@ -584,8 +660,11 @@ if (typeof document !== "undefined") {
     const conversation = location.hash === "#playground";
     $("shell").hidden = !shell;
     $("playground").hidden = !conversation;
-    $("files").hidden = shell||records||conversation;
-    const page = records?"#transfers":shell?"#shell":conversation?"#playground":"#files";
+    const server=location.hash==="#server", docker=location.hash==="#docker";
+    $("server").hidden=!server; $("docker").hidden=!docker;
+    $("files").hidden = shell||records||conversation||server||docker;
+    refreshDashboard();
+    const page = server?"#server":docker?"#docker":records?"#transfers":shell?"#shell":conversation?"#playground":"#files";
     for (const link of document.querySelectorAll(".topbar nav a")) {
       if (link.hash === page) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
