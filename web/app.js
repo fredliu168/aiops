@@ -192,21 +192,36 @@ if (typeof document !== "undefined") {
     const prefix=workspace.split("/").filter(Boolean);
     return prefix.every((n,i)=>parts[i]===n)?parts.slice(prefix.length):null;
   }
-  function localName(label) {
+  function localName(label,base=relative(current)) {
     const name=window.prompt(label);
     if(name===null) return null;
     if(!name || name==="." || name===".." || name.includes("/")) throw Error("请输入单个有效名称");
-    return [...relative(current),name].join("/");
+    return [...base,name].join("/");
   }
   function editor(path,mode,text="",original=null) {
     editing={path,mode,original};
     $("append-mode").hidden=mode!=="edit";
     $("title").textContent={create:"新建文本",edit:"编辑文本",append:"追加文本"}[mode];
-    $("filename").textContent=path;
+    if(location.hash==="#nginx") $("title").textContent=mode==="create"?"新建 Nginx 配置":"编辑 Nginx 配置";
+    $("filename").textContent=location.hash==="#nginx"?"/"+path:path;
     $("content").value=text;
     $("editerror").textContent="";
     $("editor").showModal();
+    $("content").focus();
+    updateEditPosition();
   }
+  function updateEditPosition(){
+    const field=$("content"), end=field.selectionEnd;
+    const lines=field.value.slice(0,end).split("\n");
+    $("edit-position").textContent="行 "+lines.length+" · 列 "+(lines.at(-1).length+1);
+  }
+  for(const event of ["keyup","click","input","select"]) $("content").addEventListener(event,updateEditPosition);
+  $("close-editor").onclick=()=>$("editor").close();
+  $("editor").onkeydown=event=>{
+    if((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="s"){
+      event.preventDefault(); $("save").click();
+    }
+  };
   async function editTextFile(path) {
     const bytes=decode((await call(key,{op:"read",path})).data);
     const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
@@ -851,6 +866,11 @@ if (typeof document !== "undefined") {
       ["etc/nginx/conf.d",name=>name.endsWith(".conf")],
       ["etc/nginx/sites-available",()=>true]
     ]){
+      const group=document.createElement("div");
+      group.className="conf-group";
+      const heading=document.createElement("h3");
+      heading.textContent="/"+dir;
+      group.append(heading);
       try {
         let after=null;
         do {
@@ -859,7 +879,10 @@ if (typeof document !== "undefined") {
           for(const entry of page.entries){
             if(entry.kind!=="file" || !accept(entry.name))continue;
             const path=dir+"/"+entry.name;
-            list.append(control("/"+path,()=>editTextFile(path)));
+            const button=control(entry.name,()=>editTextFile(path));
+            button.title="编辑 /"+path;
+            group.append(button);
+            if(!group.parentNode) list.append(group);
           }
           after=page.next;
         }while(after);
@@ -871,7 +894,7 @@ if (typeof document !== "undefined") {
   }
   $("nginx-refresh").onclick=()=>run(listNginx);
   $("nginx-new").onclick=()=>run(async()=>{
-    const name=localName("新配置文件名（保存在 /etc/nginx/conf.d）");
+    const name=localName("新配置文件名（保存在 /etc/nginx/conf.d）",[]);
     if(name)editor("etc/nginx/conf.d/"+(name.endsWith(".conf")?name:name+".conf"),"create");
   });
   for(const reload of [false,true]){
