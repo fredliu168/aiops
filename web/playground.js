@@ -563,8 +563,17 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     const details = document.createElement("details");
     details.className = "pg-process";
     details.open = true;
-    details.innerHTML = "<summary>思考与执行过程</summary><div></div>";
-    details.lastChild.textContent = "正在处理请求…";
+    details.innerHTML = "<summary>正在处理请求…</summary><div></div>";
+    const summary = details.firstElementChild;
+    const content = details.lastElementChild;
+    let outputStarted = false;
+    function beginOutput() {
+      if (outputStarted) return;
+      outputStarted = true;
+      summary.textContent = "思考与执行过程";
+      details.open = false;
+      details.hidden = !content.childElementCount;
+    }
     if (previous) previous.before(details); else els.log.append(details);
     let thinking = null;
     let draft = null;
@@ -575,7 +584,9 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
         if (event.type === "thinking" && event.text) {
           if (!thinking) {
             thinking = document.createElement("pre");
-            details.lastChild.append(thinking);
+            content.append(thinking);
+            details.hidden = false;
+            if (!outputStarted) summary.textContent = "正在思考…";
           }
           thinking.append(document.createTextNode(event.text));
           alignTranscript();
@@ -584,19 +595,25 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
         if (event.type === "tool") {
           if (typeof event.directory === "string") showToolDirectory(event.directory);
           const line = document.createElement("p");
-          line.textContent = event.name || "工具";
-          details.lastChild.append(line);
+          const labels = {list_directory:"浏览目录", read_text_file:"读取文件", navigate_directory:"切换目录", shell:"执行命令"};
+          const [name, state] = (event.name || "工具").split(" · ");
+          line.textContent = [labels[name] || name, state].filter(Boolean).join(" · ");
+          thinking = null;
+          details.hidden = false;
+          if (!outputStarted) summary.textContent = "正在执行…";
+          content.append(line);
           if (typeof event.detail === "string" && event.detail) {
             const detail = document.createElement("pre");
             detail.textContent = event.detail.slice(0, 8000);
             details.lastChild.append(detail);
           }
-          setStatus(event.name || "正在执行");
+          setStatus(line.textContent);
           alignTranscript();
           return;
         }
         if (event.type === "begin") { draft?.remove(); draft = null; return; }
         if (event.type !== "delta" || !event.text) return;
+        beginOutput();
         if (!draft) {
           draft = document.createElement("div");
           draft.className = "pg-turn";
@@ -611,19 +628,21 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
         setStatus("AI 正在回复…");
       }, controller.signal);
       draft?.remove();
-      details.open = Boolean(thinking);
+      beginOutput();
       const row = previous || add("assistant", reply.text, reply.meta);
       if (previous) {
         Object.assign(row.turn, { text: reply.text, meta: reply.meta });
         renderTurn(row);
       }
-      row.prepend(details);
+      if (content.childElementCount) row.prepend(details); else details.remove();
       setStatus("");
       alignTranscript();
       save();
       return true;
     } catch (error) {
+      summary.textContent = controller?.signal.aborted ? "处理已停止" : "处理失败";
       details.open = false;
+      if (!content.childElementCount) details.remove();
       draft?.remove();
       setStatus(controller?.signal.aborted ? "已停止" : (error.message || "请求失败"));
       return false;
