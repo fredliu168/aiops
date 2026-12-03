@@ -566,11 +566,21 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     details.innerHTML = "<summary>思考与执行过程</summary><div></div>";
     details.lastChild.textContent = "正在处理请求…";
     if (previous) previous.before(details); else els.log.append(details);
+    let thinking = null;
     let draft = null;
     controller = new AbortController();
     try {
       const reply = await streamChat(history, async event => {
         if (!els.section.isConnected) return;
+        if (event.type === "thinking" && event.text) {
+          if (!thinking) {
+            thinking = document.createElement("pre");
+            details.lastChild.append(thinking);
+          }
+          thinking.append(document.createTextNode(event.text));
+          alignTranscript();
+          return;
+        }
         if (event.type === "tool") {
           if (typeof event.directory === "string") showToolDirectory(event.directory);
           const line = document.createElement("p");
@@ -601,7 +611,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
         setStatus("AI 正在回复…");
       }, controller.signal);
       draft?.remove();
-      details.open = false;
+      details.open = Boolean(thinking);
       const row = previous || add("assistant", reply.text, reply.meta);
       if (previous) {
         Object.assign(row.turn, { text: reply.text, meta: reply.meta });

@@ -10,6 +10,7 @@ RUN cargo build --locked --release
 # worker never listens on a socket.
 FROM node:22-bookworm-slim
 WORKDIR /app
+RUN npm pack @file-viewer/web-full@3.3.7 --pack-destination /tmp --silent && mkdir file-viewer && tar -xzf /tmp/file-viewer-web-full-3.3.7.tgz -C file-viewer --strip-components=2 package/dist && rm /tmp/file-viewer-web-full-3.3.7.tgz
 COPY playground/package.json playground/package-lock.json ./playground/
 RUN cd playground && npm ci --omit=dev --ignore-scripts
 COPY --from=build /src/target/release/api-ssh /usr/local/bin/api-ssh

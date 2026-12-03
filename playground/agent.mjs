@@ -75,6 +75,8 @@ async function run() {
   });
   if (stream) agent.subscribe(event => {
     if (event.type === 'message_start' && event.message.role === 'assistant') send({type:'begin'});
+    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'thinking_delta')
+      send({type:'thinking',text:event.assistantMessageEvent.delta});
     if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta')
       send({type:'delta',text:event.assistantMessageEvent.delta});
     if (event.type === 'tool_execution_start' && event.toolName !== 'shell') send({type:'tool',name:event.toolName});

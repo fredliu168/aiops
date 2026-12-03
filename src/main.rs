@@ -1334,6 +1334,29 @@ async fn security_headers(
     response
 }
 
+async fn viewer_asset(axum::extract::Path(name): axum::extract::Path<String>) -> Result<Response, StatusCode> {
+    let path = Path::new(&name);
+    if !path.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let mime = match path.extension().and_then(|s| s.to_str()) {
+        Some("js" | "mjs") => "text/javascript",
+        Some("wasm") => "application/wasm",
+        Some("css") => "text/css",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("html") => "text/html",
+        Some("png") => "image/png",
+        Some("woff2") => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    let bytes = tokio::task::spawn_blocking(move || {
+        let assets = Dir::open_ambient_dir("file-viewer", cap_std::ambient_authority())?;
+        assets.read(name)
+    }).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let secret = fs::read_to_string(env::var("KEY_FILE")?)?;
@@ -1472,6 +1495,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             }),
         )
+        .route("/file-viewer/{*name}", get(viewer_asset))
         .route("/health", get(async || "ok"))
         .route("/v1/data", post(binary))
         .route("/history/v1/challenge", post(challenge))

@@ -709,7 +709,7 @@ pub async fn chat(State(app): State<Shared>, Json(msg): Json<Envelope>) -> Respo
                     break;
                 }
             };
-            if matches!(event["type"].as_str(), Some("delta" | "tool" | "begin")) {
+            if matches!(event["type"].as_str(), Some("delta" | "thinking" | "tool" | "begin")) {
                 if !emit(&sender, &response_cipher, &challenge, &mut seq, event).await {
                     break;
                 }
