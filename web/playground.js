@@ -659,9 +659,9 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
 
   function directoryRequest(text) {
     if (/^(?:返回|回到|切换到)(?:上一级|上级)(?:目录)?$/.test(text)) return "..";
-    const match = /^(?:cd\s+|(?:请)?(?:切换(?:服务器)?目录(?:到|至)?|切换到|进入目录|打开目录|定位到)\s*)(.+)$/i.exec(text);
+    const match = /^(?:cd\s+|(?:请)?(?:帮我)?(?:切换(?:服务器)?目录(?:到|至)?|切换到|进入(?:目录)?|打开目录|定位到)\s*)(.+)$/i.exec(text);
     if (!match) return null;
-    let path = match[1].trim();
+    let path = match[1].trim().replace(/\s+目录$/, "");
     if (path === "根目录" || path === "主目录") return "/";
     if (/^(["'`]).*\1$/.test(path)) path = path.slice(1, -1);
     else if (/\s|[，。；;&|]/.test(path)) return null;
@@ -690,7 +690,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       try {
         const firstPage = await call(key(), {op:"home", path:path || ".", hide_hidden:!els.showHidden.checked});
         await showToolDirectory(path, firstPage);
-        add("user", text, {completed:Date.now()});
+        add("user", text, {completed:Date.now(), elapsed:0, input:null, output:null});
         add("assistant", "目录树已切换到 " + JSON.stringify("/" + path));
         els.prompt.value = "";
         save();
