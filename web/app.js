@@ -216,6 +216,16 @@ if (typeof document !== "undefined") {
     $("edit-position").textContent="行 "+lines.length+" · 列 "+(lines.at(-1).length+1);
   }
   for(const event of ["keyup","click","input","select"]) $("content").addEventListener(event,updateEditPosition);
+  function resizeEditor(expanded){
+    $("editor").classList.toggle("expanded",expanded);
+    const button=$("editor-size");
+    button.title=expanded?"还原编辑器":"放大编辑器";
+    button.setAttribute("aria-label",button.title);
+    button.setAttribute("aria-pressed",String(expanded));
+    button.querySelector("path").setAttribute("d",expanded?"M3 9h6V3m6 0v6h6M9 21v-6H3m18 0h-6v6":"M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6");
+  }
+  $("editor-size").onclick=()=>resizeEditor(!$("editor").classList.contains("expanded"));
+  $("editor").onclose=()=>resizeEditor(false);
   $("close-editor").onclick=()=>$("editor").close();
   $("editor").onkeydown=event=>{
     if((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="s"){
@@ -881,7 +891,19 @@ if (typeof document !== "undefined") {
             const path=dir+"/"+entry.name;
             const button=control(entry.name,()=>editTextFile(path));
             button.title="编辑 /"+path;
-            group.append(button);
+            const row=document.createElement("div");
+            row.className="conf-file";
+            const remove=control("",async()=>{
+              if(!window.confirm("删除配置文件 /"+path+"？此操作不可撤销。"))return;
+              await call(key,{op:"delete",path,recursive:false});
+              await listNginx();
+            });
+            remove.className="conf-remove";
+            remove.title="删除 /"+path;
+            remove.setAttribute("aria-label",remove.title);
+            remove.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
+            row.append(button,remove);
+            group.append(row);
             if(!group.parentNode) list.append(group);
           }
           after=page.next;
