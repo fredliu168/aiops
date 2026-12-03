@@ -197,7 +197,7 @@ if (typeof document !== "undefined") {
     return prefix.every((n,i)=>parts[i]===n)?parts.slice(prefix.length):null;
   }
   function localName(label) {
-    const name=prompt(label);
+    const name=window.prompt(label);
     if(name===null) return null;
     if(!name || name==="." || name===".." || name.includes("/")) throw Error("请输入单个有效名称");
     return [...relative(current),name].join("/");
@@ -596,7 +596,7 @@ if (typeof document !== "undefined") {
   }
   window.addEventListener("hashchange", selectPage);
   selectPage();
-  const prompt = $("shell-command");
+  const shellInput = $("shell-command");
   const form = $("shell-form");
   const log = $("term-log");
   const screen = document.querySelector(".term-screen");
@@ -649,7 +649,7 @@ if (typeof document !== "undefined") {
       if (!terminal) initTerminal();
       requestAnimationFrame(() => { fitAddon.fit(); terminal.focus(); });
     } else {
-      prompt.focus();
+      shellInput.focus();
     }
   }
   function sendFrame(plain) {
@@ -752,18 +752,18 @@ if (typeof document !== "undefined") {
   };
   $("term-preset").onchange = event => {
     if (!event.target.value) return;
-    prompt.value = event.target.value;
+    shellInput.value = event.target.value;
     event.target.value = "";
     form.requestSubmit();
   };
   form.onsubmit = async event => {
     event.preventDefault();
-    const command = prompt.value.trim();
-    if (!key || !command || prompt.disabled || form.hidden) return;
+    const command = shellInput.value.trim();
+    if (!key || !command || shellInput.disabled || form.hidden) return;
     const dirtag = shellCwd ? " [" + shellCwd + "]" : "";
     terminalLine("shell" + dirtag + " $ " + command);
-    prompt.value = "";
-    prompt.disabled = $("term-preset").disabled = true;
+    shellInput.value = "";
+    shellInput.disabled = $("term-preset").disabled = true;
     try {
       const result = await call(key, {op: "shell", command, cwd: shellCwd || undefined});
       if (result.cwd) shellCwd = result.cwd;
@@ -773,16 +773,16 @@ if (typeof document !== "undefined") {
     } catch (error) {
       terminalLine(error.message, "term-error");
     } finally {
-      prompt.disabled = $("term-preset").disabled = false;
-      prompt.focus();
+      shellInput.disabled = $("term-preset").disabled = false;
+      shellInput.focus();
     }
   };
-  prompt.addEventListener("keydown", async event => {
+  shellInput.addEventListener("keydown", async event => {
     if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (!key || form.hidden || prompt.disabled) return;
+    if (!key || form.hidden || shellInput.disabled) return;
     event.preventDefault();
-    const value = prompt.value;
-    const caret = prompt.selectionStart ?? value.length;
+    const value = shellInput.value;
+    const caret = shellInput.selectionStart ?? value.length;
     const line = value.slice(0, caret);
     try {
       const result = await call(key, {op: "complete", line, cwd: shellCwd || undefined});
@@ -803,9 +803,9 @@ if (typeof document !== "undefined") {
       if (matches.length === 1 && !replacement.endsWith("/")) replacement += " ";
       const before = line.slice(0, line.length - token.length);
       const after = value.slice(caret);
-      prompt.value = before + replacement + after;
+      shellInput.value = before + replacement + after;
       const position = before.length + replacement.length;
-      prompt.setSelectionRange(position, position);
+      shellInput.setSelectionRange(position, position);
       if (matches.length > 1) terminalLine("补全: " + matches.slice(0, 40).join("  "), "term-meta");
     } catch { /* Completion is best-effort. */ }
   });
