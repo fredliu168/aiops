@@ -830,24 +830,39 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     return icon;
   }
 
-  function treeMetadata(entry) {
-    const info = document.createElement("span");
-    info.className = "pg-tree-meta";
-    const permission = document.createElement("span");
-    permission.textContent = entry.permissions || "—";
-    permission.title = "权限（所有者 / 用户组 / 其他用户）";
-    const modified = document.createElement("time");
-    if (entry.modified != null) {
-      const date = new Date(entry.modified * 1000);
-      modified.dateTime = date.toISOString();
-      modified.textContent = date.toLocaleString("zh-CN", {
-        year: "numeric", month: "2-digit", day: "2-digit",
-        hour: "2-digit", minute: "2-digit", hour12: false,
-      });
-    } else modified.textContent = "时间未知";
-    info.append(permission, modified);
-    return info;
+  const treeTip = document.createElement("div");
+  treeTip.className = "pg-tree-tip";
+  treeTip.hidden = true;
+  document.body.append(treeTip);
+
+  function hideTreeTip() {
+    treeTip.hidden = true;
   }
+
+  function attachTreeTip(row, entry, path) {
+    const modified = entry.modified == null ? "未知" : new Date(entry.modified * 1000).toLocaleString("zh-CN");
+    const description = "/" + path + "\n权限：" + (entry.permissions || "未知") + "\n修改时间：" + modified;
+    row.addEventListener("pointermove", event => {
+      if (event.pointerType === "touch" || event.target.closest(".pg-tree-action")) {
+        hideTreeTip();
+        return;
+      }
+      if (treeTip.textContent !== description) treeTip.textContent = description;
+      treeTip.hidden = false;
+      const { width, height } = treeTip.getBoundingClientRect();
+      function position(cursor, size, limit) {
+        return Math.max(4, cursor + 14 + size <= limit ? cursor + 14 : cursor - size - 10);
+      }
+      treeTip.style.left = position(event.clientX, width, innerWidth) + "px";
+      treeTip.style.top = position(event.clientY, height, innerHeight) + "px";
+    });
+    row.addEventListener("pointerleave", hideTreeTip);
+  }
+
+  window.addEventListener("scroll", hideTreeTip, true);
+  window.addEventListener("blur", hideTreeTip);
+  document.addEventListener("pointerdown", hideTreeTip, true);
+  document.addEventListener("dragstart", hideTreeTip, true);
 
   function treeAction(action, title, handler) {
     const button = document.createElement("button");
@@ -1052,8 +1067,8 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
           const name = document.createElement("span");
           name.className = "pg-tree-name";
           name.textContent = entry.name;
-          summary.title = "/" + full;
-          summary.append(icon, name, treeMetadata(entry), ...treeItemActions(entry, full, path, container));
+          attachTreeTip(summary, entry, full);
+          summary.append(icon, name, ...treeItemActions(entry, full, path, container));
           makeDraggable(summary, full);
           const children = document.createElement("div");
           children.className = "pg-tree-children";
@@ -1072,7 +1087,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
           const button = document.createElement("button");
           button.type = "button";
           button.className = "pg-tree-file";
-          button.title = "/" + full + " · " + (entry.bytes ?? 0) + " 字节";
+          attachTreeTip(row, entry, full);
           button.append(fileIcon(entry.name, false), document.createTextNode(entry.name));
           button.onclick = async () => {
             if (!files.preview) return;
@@ -1081,7 +1096,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
           };
           makeDraggable(button, full);
           const actions = treeItemActions(entry, full, path, container);
-          row.append(button, treeMetadata(entry), ...actions);
+          row.append(button, ...actions);
           container.append(row);
         }
       }
