@@ -657,10 +657,51 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     }
   }
 
+  function directoryRequest(text) {
+    if (/^(?:返回|回到|切换到)(?:上一级|上级)(?:目录)?$/.test(text)) return "..";
+    const match = /^(?:cd\s+|(?:请)?(?:切换(?:服务器)?目录(?:到|至)?|切换到|进入目录|打开目录|定位到)\s*)(.+)$/i.exec(text);
+    if (!match) return null;
+    let path = match[1].trim();
+    if (path === "根目录" || path === "主目录") return "/";
+    if (/^(["'`]).*\1$/.test(path)) path = path.slice(1, -1);
+    else if (/\s|[，。；;&|]/.test(path)) return null;
+    return path;
+  }
+
+  function resolveTreePath(path) {
+    const absolute = path.startsWith("/") || path === "~" || path.startsWith("~/");
+    const parts = absolute ? [] : treeBase.split("/").filter(Boolean);
+    for (const part of path.replace(/^~(?=\/|$)/, "").split("/")) {
+      if (part === "..") parts.pop();
+      else if (part && part !== ".") parts.push(part);
+    }
+    return parts.join("/");
+  }
+
   els.form.onsubmit = async event => {
     event.preventDefault();
     const text = els.prompt.value.trim();
     if (!text || busy) return;
+    const requested = directoryRequest(text);
+    if (requested !== null) {
+      const path = resolveTreePath(requested);
+      setBusy(true);
+      els.stop.hidden = true;
+      try {
+        const firstPage = await call(key(), {op:"home", path:path || ".", hide_hidden:!els.showHidden.checked});
+        await showToolDirectory(path, firstPage);
+        add("user", text, {completed:Date.now()});
+        add("assistant", "目录树已切换到 " + JSON.stringify("/" + path));
+        els.prompt.value = "";
+        save();
+      } catch (error) {
+        setStatus("无法切换目录：" + error.message);
+      } finally {
+        setBusy(false);
+        els.prompt.focus();
+      }
+      return;
+    }
     if (!config.models.length) { openConfig(); return; }
     followLatest = true;
     const pending = add("user", text, { completed: Date.now(), elapsed: 0, input: null, output: null });
@@ -1046,7 +1087,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     insertPath(path.replace(/^\//, ""));
   });
 
-  async function loadTree(path, container) {
+  async function loadTree(path, container, firstPage) {
     if (!connected()) return;
     const request = Symbol();
     pendingTreeLoads.set(container, request);
@@ -1056,10 +1097,11 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       let after = null;
       let entries = [];
       do {
-        const page = await call(key(), {
+        const page = firstPage ?? await call(key(), {
           op: "home", path: path || ".", after,
           hide_hidden: !els.showHidden.checked,
         });
+        firstPage = null;
         if (pendingTreeLoads.get(container) !== request) return;
         if (container === els.treeItems) treeLabel = page.home_label || "主目录";
         entries.push(...page.entries.filter(entry => entry.kind === "file" || entry.kind === "dir"));
@@ -1122,7 +1164,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     }
   }
 
-  function showToolDirectory(directory) {
+  function showToolDirectory(directory, firstPage) {
     let path = String(directory || "").trim();
     if (path === "~") path = "";
     else if (path.startsWith("~/")) path = path.slice(2);
@@ -1132,7 +1174,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     els.treeToggle.setAttribute("aria-expanded", "true");
     showTreePath(path);
     rememberTree();
-    loadTree(path, els.treeItems);
+    return loadTree(path, els.treeItems, firstPage);
   }
 
   const resizer = els.tree.querySelector(".pg-tree-resizer");
