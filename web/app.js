@@ -210,6 +210,11 @@ if (typeof document !== "undefined") {
     $("editerror").textContent="";
     $("editor").showModal();
   }
+  async function editTextFile(path) {
+    const bytes=decode((await call(key,{op:"read",path})).data);
+    const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
+    editor(path,"edit",text,await digest(bytes));
+  }
   $("append-mode").onclick=()=>{
     if(!confirm("切换为追加模式？编辑框将清空，原文件内容会保留。")) return;
     editing.mode="append";$("content").value="";$("title").textContent="追加文本";$("append-mode").hidden=true;$("content").focus();
@@ -219,7 +224,9 @@ if (typeof document !== "undefined") {
     try {
       const {path,mode,original}=editing, text=$("content").value;
       await call(key,mode==="create"?{op:"upload",path,data:encode(encoder.encode(text))}:{op:"edit",path,text,original,append:mode==="append"});
-      $("editor").close(); await list(current);
+      $("editor").close();
+      if(location.hash==="#playground") await playground?.refreshTree();
+      else await list(current);
     } catch(e){$("editerror").textContent=e.message;throw e;}
   });
   $("mkdir").onclick=()=>run(async()=>{const path=localName("新目录名称");if(path){await call(key,{op:"mkdir",path});await list(current);}});
@@ -319,18 +326,28 @@ if (typeof document !== "undefined") {
         const recursive=dir && confirm("同时删除目录内的所有内容？取消将仅尝试删除空目录。");
         await call(key,{op:"delete",path:target,recursive});await list(path);
       });
+      const rename=control("重命名",async()=>{
+        const name=prompt("输入新的文件名",entry.name);
+        if(name===null || name===entry.name) return;
+        if(!name.trim()) throw Error("文件名不能为空");
+        await call(key,{op:"rename",path:target,name:name.trim()});
+        await list(path);
+      });
       icon(download,"⇩","下载 "+entry.name);
       icon(remove,"🗑","删除 "+entry.name);
+      icon(rename,"✎","重命名 "+entry.name);
       download.disabled=!writable || !(file||dir);
       remove.disabled=!writable;
+      rename.disabled=!writable || !(file||dir);
       download.title=!writable?"请进入文件工作区下载":download.disabled?"此类型不支持下载":"下载 "+entry.name;
       remove.title=!writable?"请进入文件工作区删除":"删除 "+entry.name;
+      rename.title=!writable?"请进入文件工作区重命名":rename.disabled?"此类型不支持重命名":"重命名 "+entry.name;
       if(editable) {
         const edit=control("编辑",()=>openText("edit"));
         icon(edit,"✎","编辑 "+entry.name);
         actions.append(edit);
       }
-      actions.append(download,remove);
+      actions.append(rename,download,remove);
       $("items").append(row);
     }
     updateSelection();
@@ -734,7 +751,7 @@ if (typeof document !== "undefined") {
   $("disconnect").onclick=()=>{try{socket?.close();}catch{}rememberSession(null);key=null;location.reload();};
   $("up").onclick = () => run(() => list(current.slice(0,-1)));
   $("refresh").onclick = () => run(() => list(current));
-  async function uploadFile(file,parts,expectedId){
+  async function uploadFile(file,parts,expectedId,onProgress=()=>{}){
     if(file.size>10*1024**3) throw Error("文件超过 10 GiB");
     const chunk=4*1024**2, hashes=[];
     for(let pos=0;pos<file.size;pos+=chunk) {
@@ -749,6 +766,7 @@ if (typeof document !== "undefined") {
     const rid=expectedId ? ([...history.values()].find(r=>r.id===id && r.path===path && r.state!=="已完成")?.rid || crypto.randomUUID()) : crypto.randomUUID();
     const save=async state=>{
       progress("上传",file.name,offset,file.size);
+      onProgress(offset,file.size);
       await journal({rid,direction:"上传",path,name:file.name,offset,total:file.size,state,id});
     };
     runningUploads.add(rid);
@@ -803,7 +821,16 @@ if (typeof document !== "undefined") {
       await list(current);
     });
   };
-  playground = initPlayground({getKey:()=>key, call, encode, decode});
+  const playgroundPath = path => [...(workspace||"").split("/").filter(Boolean),...path.split("/").filter(Boolean)].join("/");
+  playground = initPlayground({getKey:()=>key, call, encode, decode, files:{
+    path:playgroundPath,
+    preview:(path,name)=>previewFile(playgroundPath(path),name),
+    download:(path,name,isDirectory)=>isDirectory?downloadFolder(playgroundPath(path),name):downloadFile(playgroundPath(path),name),
+    edit:path=>editTextFile(playgroundPath(path)),
+    remove:(path,recursive)=>call(key,{op:"delete",path:playgroundPath(path),recursive}),
+    mkdir:path=>call(key,{op:"mkdir",path:playgroundPath(path)}),
+    upload:(file,path,onProgress)=>uploadFile(file,playgroundPath(path).split("/"),undefined,onProgress),
+  }});
   let saved;
   try { saved=sessionStorage.getItem(sessionKey); } catch {}
   if(saved) login(saved);

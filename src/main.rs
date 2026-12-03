@@ -222,6 +222,10 @@ enum Operation {
         path: String,
         recursive: bool,
     },
+    Rename {
+        path: String,
+        name: String,
+    },
     Range {
         path: String,
         offset: u64,
@@ -486,6 +490,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         | Operation::Mkdir { path }
         | Operation::Edit { path, .. }
         | Operation::Delete { path, .. }
+        | Operation::Rename { path, .. }
         | Operation::Range { path, .. }
         | Operation::Part { path, .. }
         | Operation::List { path }
@@ -613,6 +618,34 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
                 }
             } else {
                 root.remove_file(path)?;
+            }
+            Ok(json!(true))
+        }
+        Operation::Rename { name, .. } => {
+            use std::ffi::OsStr;
+            if name.is_empty()
+                || name.trim() != name
+                || name == "."
+                || name == ".."
+                || name.contains('/')
+                || name.contains('\\')
+                || name.starts_with(".api-part-")
+                || name.starts_with(".api-ssh")
+                || Path::new(name).components().any(|c| !matches!(c, Component::Normal(_)))
+            {
+                return Err(io::Error::other("新文件名无效"));
+            }
+            let source = path.file_name().ok_or_else(|| io::Error::other("不能重命名工作目录"))?;
+            let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let dir = root.open_dir(parent)?;
+            if source == OsStr::new(name) {
+                return Ok(json!(true));
+            }
+            // hard_link is no-clobber, unlike rename which could replace an existing entry.
+            dir.hard_link(source, &dir, OsStr::new(name))?;
+            if let Err(error) = dir.remove_file(source) {
+                let _ = dir.remove_file(OsStr::new(name));
+                return Err(error);
             }
             Ok(json!(true))
         }
