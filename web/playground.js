@@ -945,40 +945,16 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
 
   async function uploadTreeFiles(fileList, destination, container) {
     if (uploadingTree) { setStatus("正在上传，请等待完成"); return; }
-    if (!files.upload) { setStatus("上传暂不可用"); return; }
     const selected = [...fileList];
     if (!selected.length) return;
     uploadingTree = true;
-    const progressBox = document.createElement("div");
-    progressBox.className = "pg-tree-progress";
-    const label = document.createElement("span");
-    const bar = document.createElement("progress");
-    bar.max = 100;
-    progressBox.append(label, bar);
-    els.tree.querySelector("header").after(progressBox);
-    const total = selected.reduce((sum, file) => sum + file.size, 0);
-    let done = 0;
-    const errors = [];
     try {
-      for (const file of selected) {
-        const path = [destination, file.name].filter(Boolean).join("/");
-        try {
-          label.textContent = file.name;
-          await files.upload(file, path, (loaded, size) => {
-            const percent = total ? Math.min(100, Math.floor((done + loaded) / total * 100)) : 100;
-            bar.value = percent;
-            label.textContent = file.name + " · " + percent + "%";
-          });
-        } catch (error) { errors.push(file.name + "：" + error.message); }
-        done += file.size;
-      }
-      bar.value = 100;
-      label.textContent = errors.length ? errors.join("；") : "上传完成";
-      await loadTree(destination, container);
-      if (!errors.length) setTimeout(() => progressBox.remove(), 2200);
+      await files.uploadBatch(selected, destination);
+    } catch (error) {
+      setStatus(error.message);
     } finally {
       uploadingTree = false;
-      if (!errors.length) setTimeout(() => progressBox.remove(), 2200);
+      await loadTree(destination, container);
     }
   }
 

@@ -816,7 +816,7 @@ if (typeof document !== "undefined") {
   $("disconnect").onclick=()=>{try{socket?.close();}catch{}rememberSession(null);key=null;location.reload();};
   $("up").onclick = () => run(() => list(current.slice(0,-1)));
   $("refresh").onclick = () => run(() => list(current));
-  async function uploadFile(file,parts,expectedId,onProgress=()=>{}){
+  async function uploadFile(file,parts,expectedId){
     if(file.size>10*1024**3) throw Error("文件超过 10 GiB");
     const chunk=4*1024**2, hashes=[];
     for(let pos=0;pos<file.size;pos+=chunk) {
@@ -831,7 +831,6 @@ if (typeof document !== "undefined") {
     const rid=expectedId ? ([...history.values()].find(r=>r.id===id && r.path===path && r.state!=="已完成")?.rid || crypto.randomUUID()) : crypto.randomUUID();
     const save=async state=>{
       progress("上传",file.name,offset,file.size);
-      onProgress(offset,file.size);
       await journal({rid,direction:"上传",path,name:file.name,offset,total:file.size,state,id});
     };
     runningUploads.add(rid);
@@ -898,11 +897,21 @@ if (typeof document !== "undefined") {
     edit:path=>editTextFile(playgroundPath(path)),
     remove:(path,recursive)=>call(key,{op:"delete",path:playgroundPath(path),recursive}),
     mkdir:path=>call(key,{op:"mkdir",path:playgroundPath(path)}),
-    upload:async(file,path,onProgress)=>{
+    uploadBatch:async(selected,destination)=>{
       if(busy) throw Error("当前有文件操作正在进行");
       busy=true;
-      try { return await uploadFile(file,playgroundPath(path).split("/"),undefined,onProgress); }
-      finally { busy=false; $("transfer").hidden=true; $("download-popup").hidden=true; }
+      const errors=[];
+      try {
+        for(const file of selected){
+          const path=[destination,file.name].filter(Boolean).join("/");
+          try { await uploadFile(file,playgroundPath(path).split("/")); }
+          catch(error){ errors.push(file.name+"："+error.message); }
+        }
+        if(errors.length) throw Error(errors.join("；"));
+      } finally {
+        busy=false;
+        $("transfer").hidden=true;
+      }
     },
   }});
   let saved;
