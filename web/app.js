@@ -590,17 +590,21 @@ if (typeof document !== "undefined") {
       if (version !== dashboardRevision) return;
       if (server) {
         const minutes = Math.floor(Number(data.uptime)/60);
-        const metrics = [
-          ["主机名",data.host],["内核",data.kernel],
-          ["运行时间",Math.floor(minutes/1440)+" 天 "+Math.floor(minutes%1440/60)+" 小时 "+minutes%60+" 分"],
-          ["平均负载（1 / 5 / 15 分钟）",data.load.join(" / ")],
-          ["内存（已用 / 总计）",formatFileSize(data.memory-data.available)+" / "+formatFileSize(data.memory)],
-          ["根分区（已用 / 总计）",formatFileSize(data.diskUsed)+" / "+formatFileSize(data.disk)]
-        ];
-        $("server-metrics").replaceChildren(...metrics.map(([label,value])=>{
-          const card=document.createElement("div"), title=document.createElement("dt"), body=document.createElement("dd");
-          title.textContent=label; body.textContent=value; card.append(title,body); return card;
-        }));
+        $("server-host").textContent=data.host;
+        $("server-kernel").textContent=data.kernel;
+        $("server-uptime").textContent=Math.floor(minutes/1440)+" 天 "+Math.floor(minutes%1440/60)+" 小时 "+minutes%60+" 分";
+        [1,5,15].forEach((period,index)=>{$("load-"+period).textContent=data.load[index] ?? "—";});
+        const usedMemory=Number.isFinite(data.available)?data.memory-data.available:null;
+        for(const [name,used,total] of [["memory",usedMemory,data.memory],["disk",data.diskUsed,data.disk]]){
+          const valid=Number.isFinite(used) && used>=0 && total>0 && used<=total;
+          const bar=$("server-"+name+"-bar");
+          bar.hidden=!valid;
+          const value=$("server-"+name+"-value");
+          if(valid){
+            bar.value=100*used/total;
+            value.textContent=formatFileSize(used)+" / "+formatFileSize(total)+" · "+bar.value.toFixed(1)+"%";
+          }else value.textContent="暂无数据";
+        }
       } else {
         dockerRows=data;
         renderDocker();
