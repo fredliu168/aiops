@@ -1,3 +1,5 @@
+import { initPlayground } from "./playground.js";
+
 const $ = id => document.getElementById(id);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -51,7 +53,7 @@ async function digest(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)), b=>b.toString(16).padStart(2,"0")).join("");
 }
 if (typeof document !== "undefined") {
-  let key, current = [], busy = false;
+  let key, current = [], busy = false, playground;
   function icon(button,symbol,label){
     button.classList.add("icon-action");
     button.setAttribute("aria-label",label);
@@ -501,13 +503,17 @@ if (typeof document !== "undefined") {
     $("upload-records").hidden=!records;
     if(records && key) reloadRecords().catch(e=>$("status").textContent=e.message);
     const shell = location.hash === "#shell";
+    const conversation = location.hash === "#playground";
     $("shell").hidden = !shell;
-    $("files").hidden = shell||records;
-    document.querySelector(".hero").hidden = shell||records;
+    $("playground").hidden = !conversation;
+    $("files").hidden = shell||records||conversation;
+    document.querySelector(".hero").hidden = shell||records||conversation;
+    const page = records?"#transfers":shell?"#shell":conversation?"#playground":"#files";
     for (const link of document.querySelectorAll(".topbar nav a")) {
-      if (link.hash === (records?"#transfers":shell?"#shell":"#files")) link.setAttribute("aria-current", "page");
+      if (link.hash === page) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
+    if (conversation && key) playground?.open();
   }
   window.addEventListener("hashchange", selectPage);
   selectPage();
@@ -793,6 +799,7 @@ if (typeof document !== "undefined") {
       await list(current);
     });
   };
+  playground = initPlayground({getKey:()=>key, call, encode, decode});
   let saved;
   try { saved=sessionStorage.getItem(sessionKey); } catch {}
   if(saved) login(saved);

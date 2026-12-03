@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod playground;
 mod terminal;
 
 const MAX_TOTAL: u64 = 10 * 1024 * 1024 * 1024;
@@ -40,7 +41,8 @@ const TERMINAL_GRACE: Duration = Duration::from_secs(60);
 const TERMINAL_MAX_PENDING: usize = 16;
 const TERMINAL_MAX_LIVE: usize = 4;
 
-struct App {
+pub(crate) struct App {
+    pub(crate) db: sqlx::SqlitePool,
     secret: [u8; 32],
     transfers: Mutex<HashMap<String, (Instant, Transfer)>>,
     root: Dir,
@@ -53,8 +55,7 @@ struct App {
     tickets: Mutex<HashMap<String, ([u8; 32], Instant)>>,
     live_terminals: Mutex<usize>,
 }
-type Shared = Arc<App>;
-
+pub(crate) type Shared = Arc<App>;
 
 fn random_id() -> String {
     let mut bytes = [0; 32];
@@ -78,13 +79,13 @@ async fn challenge(State(app): State<Shared>) -> Response {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Envelope {
+pub(crate) struct Envelope {
     challenge: String,
     iv: String,
     data: String,
 }
 
-fn cipher(secret: &[u8], challenge: &str, direction: &[u8]) -> Aes256Gcm {
+pub(crate) fn cipher(secret: &[u8], challenge: &str, direction: &[u8]) -> Aes256Gcm {
     let mut key = [0; 32];
     Hkdf::<Sha256>::new(Some(challenge.as_bytes()), secret)
         .expand(direction, &mut key)
@@ -117,6 +118,8 @@ async fn call(
         .map_err(|_| unauthorized)?;
     let result: io::Result<Value> = match serde_json::from_slice::<Operation>(&plain) {
         Ok(Operation::Terminal) => open_terminal(&app),
+        Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
+        Ok(op) if op.is_playground() => playground::operate(&app, op).await,
         Ok(op) => {
             let worker = app.clone();
             match tokio::task::spawn_blocking(move || {
@@ -240,12 +243,64 @@ enum Operation {
         path: String,
         data: String,
     },
+    #[serde(rename = "playground_config")]
+    PlaygroundConfig,
+    #[serde(rename = "playground_save_config")]
+    PlaygroundSaveConfig {
+        endpoint: String,
+        model: String,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        models: Option<Vec<String>>,
+    },
+    #[serde(rename = "playground_models")]
+    PlaygroundModels {
+        endpoint: String,
+        #[serde(default)]
+        key: Option<String>,
+    },
+    #[serde(rename = "playground_sessions")]
+    PlaygroundSessions,
+    #[serde(rename = "playground_session")]
+    PlaygroundSession {
+        id: String,
+    },
+    #[serde(rename = "playground_save_session")]
+    PlaygroundSaveSession {
+        id: String,
+        title: String,
+        messages: Vec<playground::Turn>,
+    },
+    #[serde(rename = "playground_delete_session")]
+    PlaygroundDeleteSession {
+        id: String,
+    },
+}
+
+impl Operation {
+    /// Async operations are routed before the blocking file/command executor.
+    fn is_playground(&self) -> bool {
+        matches!(
+            self,
+            Operation::PlaygroundConfig
+                | Operation::PlaygroundSaveConfig { .. }
+                | Operation::PlaygroundModels { .. }
+                | Operation::PlaygroundSessions
+                | Operation::PlaygroundSession { .. }
+                | Operation::PlaygroundSaveSession { .. }
+                | Operation::PlaygroundDeleteSession { .. }
+        )
+    }
 }
 
 fn validate_path(path: &Path) -> io::Result<()> {
     if path
         .components()
         .any(|c| c.as_os_str().to_string_lossy().starts_with(".api-part-"))
+        || path
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with(".api-ssh"))
         || path
             .components()
             .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
@@ -418,6 +473,15 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
+        Operation::PlaygroundConfig
+        | Operation::PlaygroundSaveConfig { .. }
+        | Operation::PlaygroundModels { .. }
+        | Operation::PlaygroundSessions
+        | Operation::PlaygroundSession { .. }
+        | Operation::PlaygroundSaveSession { .. }
+        | Operation::PlaygroundDeleteSession { .. } => {
+            return Err(io::Error::other("需要异步上下文"));
+        }
         Operation::Page { path, .. }
         | Operation::Mkdir { path }
         | Operation::Edit { path, .. }
@@ -434,7 +498,16 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         | Operation::Complete { .. }
         | Operation::Terminal
         | Operation::Transfer { .. }
-        | Operation::Home { .. } => unreachable!(),
+        | Operation::Home { .. }
+        | Operation::PlaygroundConfig
+        | Operation::PlaygroundSaveConfig { .. }
+        | Operation::PlaygroundModels { .. }
+        | Operation::PlaygroundSessions
+        | Operation::PlaygroundSession { .. }
+        | Operation::PlaygroundSaveSession { .. }
+        | Operation::PlaygroundDeleteSession { .. } => {
+            unreachable!()
+        }
         Operation::Range { offset, .. } => {
             use std::io::{Seek, SeekFrom};
             if !root.symlink_metadata(path)?.is_file() {
@@ -485,6 +558,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
                     }
                 ) && name.starts_with('.'))
                     || name.starts_with(".api-part-")
+                    || name.starts_with(".api-ssh")
                     || matches!(&op,Operation::Page {after:Some(cursor),..} if &name<=cursor)
                 {
                     continue;
@@ -1040,6 +1114,16 @@ fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Va
 /// The final `$PWD` is reported back over an extra pipe, so the web client can
 /// pass it as `cwd` on the next command and `cd` behaves like a shell session.
 fn run_shell(cwd: &Path, command: &str, requested: Option<&str>) -> io::Result<Value> {
+    run_shell_timeout(cwd, command, requested, SHELL_TIMEOUT)
+}
+
+/// Like [`run_shell`], but with an explicit timeout for other callers.
+pub(crate) fn run_shell_timeout(
+    cwd: &Path,
+    command: &str,
+    requested: Option<&str>,
+    limit: Duration,
+) -> io::Result<Value> {
     use std::os::unix::process::CommandExt;
     if command.trim().is_empty() {
         return Err(io::Error::other("命令为空"));
@@ -1094,7 +1178,7 @@ fn run_shell(cwd: &Path, command: &str, requested: Option<&str>) -> io::Result<V
         if let Some(status) = child.try_wait()? {
             break Some(status);
         }
-        if start.elapsed() >= SHELL_TIMEOUT {
+        if start.elapsed() >= limit {
             timed_out = true;
             terminal::kill(nix::unistd::Pid::from_raw(child.id() as i32));
             break child.wait().ok();
@@ -1156,7 +1240,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .or_else(|_| env::var("FILE_ROOT"))?,
     )?;
     let root_path = fs::canonicalize(env::var("FILE_ROOT")?)?;
+    // Keep state next to the managed files so a read-only root filesystem and a
+    // writable data mount work without extra configuration. An explicitly
+    // configured database path keeps whatever permissions its directory has.
+    let (db_path, private_state) = match env::var_os("PLAYGROUND_DB") {
+        Some(path) => (PathBuf::from(path), false),
+        None => (root_path.join(".api-ssh/playground.sqlite3"), true),
+    };
+    if let Some(parent) = db_path.parent() {
+        fs::create_dir_all(parent)?;
+        if private_state {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    let db = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&db_path)
+                .create_if_missing(true)
+                .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+                .busy_timeout(Duration::from_secs(5)),
+        )
+        .await?;
+    playground::initialize(&db).await?;
     let app = Arc::new(App {
+        db,
         transfers: Mutex::default(),
         home_label: home_path.display().to_string(),
         home_path: home_path.clone(),
@@ -1202,6 +1312,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .route(
+            "/vendor/marked.umd.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../web/vendor/marked.umd.js"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/purify.min.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../web/vendor/purify.min.js"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/marked-LICENSE",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                    include_str!("../web/vendor/marked-LICENSE"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/dompurify-LICENSE",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                    include_str!("../web/vendor/dompurify-LICENSE"),
+                )
+            }),
+        )
+        .route(
+            "/playground.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../web/playground.js"),
+                )
+            }),
+        )
+        .route(
             "/app.js",
             get(async || {
                 (
@@ -1214,6 +1369,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/data", post(binary))
         .route("/v1/challenge", post(challenge))
         .route("/v1/call", post(call))
+        .route("/v1/playground", post(playground::chat))
         .route("/v1/term", get(terminal_handler))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(axum::middleware::from_fn(security_headers))

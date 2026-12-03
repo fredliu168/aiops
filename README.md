@@ -51,6 +51,12 @@ Shell 页面有两种用法，命令都由本机进程直接执行，不经过 s
 
 终端帧同样加密：`/v1/call` 的 `terminal` 操作返回一次性会话 ID 和 32 字节随机盐，双方用 HKDF 从主密钥、盐和方向标签派生出请求/响应两个 AES-256-GCM 密钥。WebSocket 上的每条二进制帧为 12 字节 nonce 加 GCM 密文，序号从 0 严格递增，服务端拒绝乱序、重放或校验失败的帧。会话票据 60 秒内有效且只能使用一次；服务端同时最多 4 个终端会话，超出时返回 429。
 
+## Playground（AI 助手）
+
+Playground 页面用自然语言查询服务器状态、执行命令和读取文本文件，回复通过 `/v1/playground` 逐段加密流式返回。模型配置与历史会话保存在 `FILE_ROOT/.api-ssh/playground.sqlite3`，可用 `PLAYGROUND_DB` 覆盖路径；页面「模型设置」里填写 endpoint、模型名和密钥。
+
+AI 逻辑由 Node 工作进程执行：`PLAYGROUND_DIR` 指向包含 `agent.mjs` 的目录（默认 `playground`），`PLAYGROUND_NODE` 指定 node 可执行文件（默认取 `PATH` 里的 `node`）。部署时在该目录执行 `npm install`，需要 Node.js 22.19+。`deploy/start.sh` 会自动从 `~/.nvm` 选择最高版本的 v22 Node。
+
 ## 消息和身份
 
 网页和服务端分别使用 Web Crypto 与 Rust 的 aes-gcm、hkdf 库。服务端为每次调用签发 60 秒内有效的一次性随机挑战。双方用挑战、预共享密钥和方向标签派生 AES-256-GCM 请求及响应密钥。服务重启会清除所有未使用的挑战。外层 JSON 携带挑战、IV 和密文，业务操作和数据位于密文内。该应用层消息格式尚未经过独立安全审查。更换密钥文件后重启服务以启用新密钥。
