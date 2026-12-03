@@ -579,6 +579,14 @@ if (typeof document !== "undefined") {
   let dockerView = "containers", dashboardRevision = 0, changingDocker = false;
   let dockerRows = [], dockerPage = 0;
   const dockerPageSize = 50;
+  const selectedDocker = new Set();
+  const canDeleteDocker = item => dockerView==="images" || ["created","exited","dead"].includes(item.State);
+  function dockerCheckbox(label){
+    const box=document.createElement("input");
+    box.type="checkbox";
+    box.setAttribute("aria-label",label);
+    return box;
+  }
   let stateSort = 0;
   const stateOrder = ["running","restarting","paused","created","removing","exited","dead"];
   function stateRank(item) {
@@ -613,6 +621,8 @@ if (typeof document !== "undefined") {
         }
       } else {
         dockerRows=data;
+        const available=new Set(data.filter(canDeleteDocker).map(item=>item.ID));
+        for(const id of selectedDocker) if(!available.has(id))selectedDocker.delete(id);
         renderDocker();
       }
       note.textContent = "更新于 "+new Date().toLocaleTimeString("zh-CN");
@@ -633,6 +643,26 @@ if (typeof document !== "undefined") {
     $("docker-next").disabled=dockerPage>=pages-1;
     const columns=containers?["名称","镜像","状态","端口","操作"]:["仓库","标签","镜像 ID","大小","操作"];
     const header=document.createElement("tr");
+    const pageRows=rows.slice(dockerPage*dockerPageSize,(dockerPage+1)*dockerPageSize);
+    const selectable=pageRows.filter(canDeleteDocker);
+    const pickHead=document.createElement("th");
+    pickHead.className="pick-col";
+    const pickPage=dockerCheckbox("选择本页可删除项");
+    pickHead.append(pickPage); header.append(pickHead);
+    function syncSelection(){
+      const count=selectable.filter(item=>selectedDocker.has(item.ID)).length;
+      pickPage.disabled=!selectable.length || changingDocker;
+      pickPage.checked=!!count && count===selectable.length;
+      pickPage.indeterminate=!!count && count<selectable.length;
+      $("docker-bulk").disabled=!selectedDocker.size || changingDocker;
+      $("docker-bulk").textContent="删除已选 ("+selectedDocker.size+")";
+    }
+    pickPage.onchange=()=>{
+      for(const item of selectable) {
+        if(pickPage.checked) selectedDocker.add(item.ID); else selectedDocker.delete(item.ID);
+      }
+      renderDocker();
+    };
     for (const label of columns) {
       const th=document.createElement("th");
       if (containers && label==="状态") {
@@ -654,8 +684,17 @@ if (typeof document !== "undefined") {
     }
     $("docker-head").replaceChildren(header);
     const body=$("docker-body");body.replaceChildren();
-    for(const item of rows.slice(dockerPage*dockerPageSize,(dockerPage+1)*dockerPageSize)){
+    for(const item of pageRows){
       const row=body.insertRow();
+      const pick=row.insertCell();pick.className="pick-col";
+      const box=dockerCheckbox("选择 "+(item.Names || item.Repository+":"+item.Tag)+" "+item.ID.slice(-12));
+      box.checked=selectedDocker.has(item.ID);
+      box.disabled=changingDocker || !canDeleteDocker(item);
+      box.onchange=()=>{
+        if(box.checked) selectedDocker.add(item.ID); else selectedDocker.delete(item.ID);
+        renderDocker();
+      };
+      pick.append(box);
       const values=containers?[item.Names,item.Image,item.Status,item.Ports]:[item.Repository,item.Tag,item.ID.replace(/^sha256:/,"").slice(0,12),item.Size];
       values.forEach((value,index)=>{
         const cell=row.insertCell();
@@ -681,8 +720,31 @@ if (typeof document !== "undefined") {
         else {button("start","启动");button("remove","删除");}
       } else {button("save","导出");button("remove_image","删除");}
     }
-    if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=columns.length;cell.textContent=query?"没有匹配项":containers?"暂无容器":"暂无镜像";}
+    if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=columns.length+1;cell.textContent=query?"没有匹配项":containers?"暂无容器":"暂无镜像";}
+    syncSelection();
   }
+  $("docker-bulk").onclick=async()=>{
+    if(changingDocker || !selectedDocker.size)return;
+    const images=dockerView==="images";
+    const targets=new Map(dockerRows.filter(item=>selectedDocker.has(item.ID) && canDeleteDocker(item)).map(item=>[item.ID,item]));
+    const names=[...targets.values()].map(item=>(item.Names || item.Repository+":"+item.Tag)+" ["+item.ID.replace(/^sha256:/,"").slice(0,12)+"]");
+    if(!targets.size || !window.confirm("删除选中的 "+targets.size+" 个"+(images?"镜像":"容器")+"？\n"+names.join("\n")))return;
+    changingDocker=true;
+    renderDocker();
+    const failures=[];
+    let completed=0;
+    try {
+      for(const [id,item] of targets){
+        try {
+          await call(key,{op:"docker",action:images?"remove_image":"remove",id});
+          selectedDocker.delete(id);
+          completed++;
+        } catch(error){ failures.push((item.Names || id.slice(-12))+"："+error.message); }
+      }
+      await refreshDashboard();
+      $("docker-note").textContent="已删除 "+completed+" 项"+(failures.length?"；失败 "+failures.length+" 项："+failures.join("；"):"");
+    } finally { changingDocker=false;renderDocker(); }
+  };
   async function dockerAction(action,label,item={}) {
     if(changingDocker)return;
     const name=item.Names || (item.Repository ? item.Repository+":"+item.Tag : "");
@@ -697,10 +759,12 @@ if (typeof document !== "undefined") {
       await call(key,{op:"docker",action,id:item.ID || "",path:path.trim()});
       await refreshDashboard();
     }catch(error){$("docker-note").textContent=label+"失败："+error.message;}
-    finally{changingDocker=false;}
+    finally{changingDocker=false;renderDocker();}
   }
   for(const view of ["containers","images"]){
     $("docker-"+view).onclick=()=>{
+      if(changingDocker)return;
+      selectedDocker.clear();
       dockerView=view;
       dockerRows=[]; dockerPage=0; $("docker-search").value="";
       renderDocker();
@@ -766,7 +830,7 @@ if (typeof document !== "undefined") {
     event.target.value="";
     importImageFiles(files);
   };
-  $("docker-search").oninput=()=>{dockerPage=0;renderDocker();};
+  $("docker-search").oninput=()=>{selectedDocker.clear();dockerPage=0;renderDocker();};
   $("docker-prev").onclick=()=>{dockerPage--;renderDocker();};
   $("docker-next").onclick=()=>{dockerPage++;renderDocker();};
   $("docker-load").onclick=()=>dockerAction("load","导入");
