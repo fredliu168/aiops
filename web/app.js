@@ -270,9 +270,75 @@ if (typeof document !== "undefined") {
     for(const box of selection()) box.checked=$("select-all").checked;
     updateSelection();
   };
+  function tarHeader(name,size,type){
+    const block=new Uint8Array(512);
+    const put=(offset,text)=>block.set(encoder.encode(text),offset);
+    const octal=(value,width)=>value.toString(8).padStart(width-1,"0")+"\0";
+    put(0,name);put(100,octal(0o644,8));put(108,octal(0,8));put(116,octal(0,8));
+    put(124,octal(size,12));put(136,octal(Math.floor(Date.now()/1000),12));
+    put(148,"        ");put(156,type);put(257,"ustar\0");put(263,"00");
+    put(148,block.reduce((sum,b)=>sum+b,0).toString(8).padStart(6,"0")+"\0 ");
+    return block;
+  }
+  function paxField(key,value){
+    const body=" "+key+"="+value+"\n";
+    const bytes=encoder.encode(body).length;
+    let length=bytes+1;
+    while(bytes+String(length).length!==length) length=bytes+String(length).length;
+    return String(length)+body;
+  }
+  async function downloadArchive(boxes,signal){
+    const name="服务器文件.tar";
+    progress("下载",name,0,null);
+    const handle=window.showSaveFilePicker && await showSaveFilePicker({suggestedName:name});
+    const output=handle && await handle.createWritable();
+    const chunks=[];
+    let buffered=0;
+    async function write(bytes){
+      signal.throwIfAborted();
+      if(output) return output.write(bytes);
+      buffered+=bytes.length;
+      if(buffered>128*1024**2) throw Error("此浏览器支持的归档下载上限为 128 MB");
+      chunks.push(bytes);
+    }
+    const pad=size=>write(new Uint8Array((512-size%512)%512));
+    try{
+      const base=relative(current);
+      for(const [index,box] of boxes.entries()){
+        const openEntry=async total=>{
+          if(!output && buffered+total>128*1024**2) throw Error("此浏览器支持的归档下载上限为 128 MB");
+          const fields=encoder.encode(paxField("path",box.value)+paxField("size",String(total)));
+          await write(tarHeader("PaxHeaders/"+index,fields.length,"x"));
+          await write(fields);await pad(fields.length);
+          await write(tarHeader("file-"+index,total<8**11?total:0,"0"));
+          return {write,close:()=>pad(total),abort:async()=>{}};
+        };
+        await downloadFile([...base,box.value].join("/"),box.value,null,signal,openEntry);
+      }
+      await write(new Uint8Array(1024));
+      if(output) await output.close();
+      else {
+        const url=URL.createObjectURL(new Blob(chunks,{type:"application/x-tar"}));
+        const link=document.createElement("a");link.href=url;link.download=name;link.click();
+        setTimeout(()=>URL.revokeObjectURL(url),30000);
+      }
+    }catch(error){
+      if(output) await output.abort().catch(()=>{});
+      throw error;
+    }
+  }
   async function batch(remove,signal){
     const chosen=selection().filter(b=>b.checked);
     if(!chosen.length) return;
+    if(!remove && chosen.every(box=>box.dataset.kind==="file")){
+      if(chosen.length===1){
+        const name=chosen[0].value;
+        await downloadFile([...relative(current),name].join("/"),name,null,signal);
+      }else await downloadArchive(chosen,signal);
+      for(const box of chosen) box.checked=false;
+      updateSelection();
+      return;
+    }
     let dest;
     if(remove){
       const names=chosen.slice(0,5).map(b=>b.value).join("、");
@@ -473,10 +539,10 @@ if (typeof document !== "undefined") {
       return response;
     };
   }
-  async function downloadFile(path,name,directory,signal){
+  async function downloadFile(path,name,directory,signal,openEntry){
           signal.throwIfAborted();
           progress("下载",name,0,null);
-          const handle = directory ? await directory.getFileHandle(name,{create:true}) : window.showSaveFilePicker && await showSaveFilePicker({suggestedName:name});
+          const handle = openEntry ? null : directory ? await directory.getFileHandle(name,{create:true}) : window.showSaveFilePicker && await showSaveFilePicker({suggestedName:name});
           const direct=await openTransfer({direction:"download",path},signal);
           const info=await direct(0,null,true);
           const total=Number(info.headers.get("x-total")), version=info.headers.get("x-version");
@@ -504,7 +570,7 @@ if (typeof document !== "undefined") {
           }
           let offset=0, stream;
           try {
-          if (!directory && !window.showSaveFilePicker) {
+          if (!openEntry && !directory && !window.showSaveFilePicker) {
             if(total>4*1024**2) throw Error("大文件下载需要支持保存选择器的浏览器");
             const url=URL.createObjectURL(new Blob([await read(0)]));
             signal.throwIfAborted();
@@ -515,7 +581,7 @@ if (typeof document !== "undefined") {
           const cache = await navigator.storage.getDirectory();
             const cacheName=await digest(encoder.encode(JSON.stringify([location.origin,path,version,total])));
             const parts=await cache.getDirectoryHandle(cacheName,{create:true});
-            stream=await handle.createWritable();
+            stream=openEntry ? await openEntry(total) : await handle.createWritable();
             while(offset<total) {
               signal.throwIfAborted();
               const chunkName=String(offset);
