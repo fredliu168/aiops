@@ -290,7 +290,6 @@ if (typeof document !== "undefined") {
     cursor=next; $("more").hidden=!next;
     current = path;drawTree();
     $("workspace").textContent=home?"文件工作区":"返回 Home";
-    $("path").textContent = (home?"~/":"/")+path.join("/");
     $("up").disabled = !path.length;
     if(!after) $("items").replaceChildren();
     for (const entry of entries) {
