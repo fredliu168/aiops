@@ -995,6 +995,34 @@ if (typeof document !== "undefined") {
       }catch(error){$("nginx-note").textContent=error.message;throw error;}
     });
   }
+  const browseHistory=[];
+  let browseIndex=-1, browseRequest=0;
+  async function browse(raw,index=null){
+    const request=++browseRequest;
+    try{
+      const input=raw.trim();
+      const url=new URL(/^[a-z][a-z0-9+.-]*:/i.test(input)?input:"https://"+input);
+      if(!["http:","https:"].includes(url.protocol)) throw Error("请输入 HTTP 或 HTTPS 地址");
+      $("browse-note").textContent="服务器正在读取网页…";
+      const page=await call(key,{op:"browse",url:url.href});
+      if(request!==browseRequest)return;
+      const fragment=window.DOMPurify.sanitize(page.html,{RETURN_DOM_FRAGMENT:true,ALLOWED_TAGS:"p br hr h1 h2 h3 h4 h5 h6 ul ol li pre code blockquote strong em b i table thead tbody tr th td article section div span a".split(" "),ALLOWED_ATTR:["href"]});
+      $("browse-page").replaceChildren(fragment);
+      if(index===null){browseHistory.splice(browseIndex+1);browseIndex=browseHistory.push(page.url)-1;}
+      else {browseIndex=index;browseHistory[index]=page.url;}
+      $("browse-url").value=page.url;
+      $("browse-note").textContent=page.title+" · HTTP "+page.status;
+      $("browse-back").disabled=browseIndex<=0;
+      $("browse-next").disabled=browseIndex>=browseHistory.length-1;
+      $("browse-refresh").disabled=false;
+      $("browse-page").scrollTop=0;
+    }catch(error){if(request===browseRequest)$("browse-note").textContent="打开失败："+error.message;}
+  }
+  $("browse-form").onsubmit=e=>{e.preventDefault();browse($("browse-url").value);};
+  $("browse-back").onclick=()=>browse(browseHistory[browseIndex-1],browseIndex-1);
+  $("browse-next").onclick=()=>browse(browseHistory[browseIndex+1],browseIndex+1);
+  $("browse-refresh").onclick=()=>browse(browseHistory[browseIndex],browseIndex);
+  $("browse-page").onclick=e=>{const link=e.target.closest("a[href]");if(link){e.preventDefault();browse(link.href);}};
   function selectPage() {
     const records=location.hash==="#transfers";
     $("upload-records").hidden=!records;
@@ -1004,12 +1032,14 @@ if (typeof document !== "undefined") {
     $("shell").hidden = !shell;
     $("playground").hidden = !conversation;
     const server=!location.hash || location.hash==="#server", docker=location.hash==="#docker", nginx=location.hash==="#nginx";
+    const browser=location.hash==="#browser";
+    $("browser").hidden=!browser;
     $("nginx").hidden=!nginx;
     if(nginx && key)listNginx();
     $("server").hidden=!server; $("docker").hidden=!docker;
-    $("files").hidden = shell||records||conversation||server||docker||nginx;
+    $("files").hidden = shell||records||conversation||server||docker||nginx||browser;
     refreshDashboard();
-    const page = nginx?"#nginx":server?"#server":docker?"#docker":records?"#transfers":shell?"#shell":conversation?"#playground":"#files";
+    const page = browser?"#browser":nginx?"#nginx":server?"#server":docker?"#docker":records?"#transfers":shell?"#shell":conversation?"#playground":"#files";
     for (const link of document.querySelectorAll(".topbar nav a")) {
       if (link.hash === page) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");

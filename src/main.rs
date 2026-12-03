@@ -240,6 +240,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
+    Browse { url: String },
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },
     Docker { action: dashboard::Action, #[serde(default)] id: String, #[serde(default)] path: String },
@@ -529,6 +530,17 @@ async fn binary(
 
 fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     let path = match &op {
+        Operation::Browse { url } => {
+            if url.len() > 4096 { return Err(io::Error::other("网址过长")); }
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+            let _slot = SLOTS.try_acquire().map_err(|_| io::Error::other("浏览请求较多，请稍后重试"))?;
+            let output = Command::new("timeout").args(["25", "python3", "-I", "-c", include_str!("web_reader.py"), url]).output()?;
+            if !output.status.success() {
+                let reason = String::from_utf8_lossy(&output.stderr);
+                return Err(io::Error::other(if reason.trim().is_empty() { "网页请求超时" } else { reason.trim() }.to_owned()));
+            }
+            return Ok(serde_json::from_slice(&output.stdout)?);
+        }
         Operation::NginxCheck { reload } => {
             let checked = Command::new("nginx").arg("-t").output()?;
             let message = String::from_utf8_lossy(&checked.stderr).trim().to_owned();
@@ -574,7 +586,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     };
     validate_path(path)?;
     match &op {
-        Operation::NginxCheck { .. } | Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
+        Operation::Browse { .. } | Operation::NginxCheck { .. } | Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
         | Operation::Complete { .. }
         | Operation::Terminal
         | Operation::Transfer { .. }

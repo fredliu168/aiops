@@ -9,6 +9,7 @@ RUN cargo build --locked --release
 # process. The system prompt and tools are mediated by the Rust service; the
 # worker never listens on a socket.
 FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN npm pack @file-viewer/web-full@3.3.7 --pack-destination /tmp --silent && mkdir file-viewer && tar -xzf /tmp/file-viewer-web-full-3.3.7.tgz -C file-viewer --strip-components=2 package/dist && rm /tmp/file-viewer-web-full-3.3.7.tgz
 COPY playground/package.json playground/package-lock.json ./playground/
