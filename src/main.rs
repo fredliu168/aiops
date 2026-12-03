@@ -241,6 +241,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
     ServerStatus,
+    NginxCheck { #[serde(default)] reload: bool },
     Docker { action: dashboard::Action, #[serde(default)] id: String, #[serde(default)] path: String },
     Transfer {
         file: Transfer,
@@ -528,6 +529,18 @@ async fn binary(
 
 fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     let path = match &op {
+        Operation::NginxCheck { reload } => {
+            let checked = Command::new("nginx").arg("-t").output()?;
+            let message = String::from_utf8_lossy(&checked.stderr).trim().to_owned();
+            if !checked.status.success() { return Err(io::Error::other(message)); }
+            if *reload {
+                let applied = Command::new("systemctl").args(["reload", "nginx"]).output()?;
+                if !applied.status.success() {
+                    return Err(io::Error::other(String::from_utf8_lossy(&applied.stderr).trim().to_owned()));
+                }
+            }
+            return Ok(json!({"message":message}));
+        }
         Operation::ServerStatus => return dashboard::status(),
         Operation::Docker { action, id, path } => return dashboard::docker(root, action, id, path),
         Operation::Shell { command, cwd } => {
@@ -561,7 +574,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     };
     validate_path(path)?;
     match &op {
-        Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
+        Operation::NginxCheck { .. } | Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
         | Operation::Complete { .. }
         | Operation::Terminal
         | Operation::Transfer { .. }

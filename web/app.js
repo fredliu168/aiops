@@ -223,6 +223,7 @@ if (typeof document !== "undefined") {
       await call(key,mode==="create"?{op:"upload",path,data:encode(encoder.encode(text))}:{op:"edit",path,text,original,append:mode==="append"});
       $("editor").close();
       if(location.hash==="#playground") await playground?.refreshTree();
+      else if(location.hash==="#nginx") await listNginx();
       else await list(current);
     } catch(e){$("editerror").textContent=e.message;throw e;}
   });
@@ -594,7 +595,7 @@ if (typeof document !== "undefined") {
     return rank < 0 ? stateOrder.length : rank;
   }
   async function refreshDashboard() {
-    const server = location.hash === "#server";
+    const server = !location.hash || location.hash === "#server";
     const version = ++dashboardRevision;
     if (!key || (!server && location.hash !== "#docker")) return;
     const note = $(server ? "server-note" : "docker-note");
@@ -835,6 +836,50 @@ if (typeof document !== "undefined") {
   $("docker-next").onclick=()=>{dockerPage++;renderDocker();};
   $("docker-load").onclick=()=>dockerAction("load","导入");
   $("server-refresh").onclick=$("docker-refresh").onclick=refreshDashboard;
+  let nginxRevision=0;
+  async function listNginx(){
+    const revision=++nginxRevision;
+    const note=$("nginx-note");
+    note.textContent="正在读取配置目录…";
+    const list=document.createDocumentFragment(), errors=[];
+    for(const [dir,accept] of [
+      ["etc/nginx",name=>name==="nginx.conf"],
+      ["etc/nginx/conf.d",name=>name.endsWith(".conf")],
+      ["etc/nginx/sites-available",()=>true]
+    ]){
+      try {
+        let after=null;
+        do {
+          const page=await call(key,{op:"page",path:dir,after,hide_hidden:true});
+          if(revision!==nginxRevision)return;
+          for(const entry of page.entries){
+            if(entry.kind!=="file" || !accept(entry.name))continue;
+            const path=dir+"/"+entry.name;
+            list.append(control("/"+path,()=>editTextFile(path)));
+          }
+          after=page.next;
+        }while(after);
+      }catch(error){errors.push("/"+dir+"："+error.message);}
+    }
+    if(revision!==nginxRevision)return;
+    note.textContent=errors.join("\n") || (list.childNodes.length?"":"没有可编辑的配置文件");
+    $("nginx-list").replaceChildren(list);
+  }
+  $("nginx-refresh").onclick=()=>run(listNginx);
+  $("nginx-new").onclick=()=>run(async()=>{
+    const name=localName("新配置文件名（保存在 /etc/nginx/conf.d）");
+    if(name)editor("etc/nginx/conf.d/"+(name.endsWith(".conf")?name:name+".conf"),"create");
+  });
+  for(const reload of [false,true]){
+    $(reload?"nginx-reload":"nginx-check").onclick=()=>run(async()=>{
+      if(reload && !confirm("检查当前配置，并将它应用到运行中的 Nginx？"))return;
+      ++nginxRevision;
+      try{
+        const result=await call(key,{op:"nginxcheck",reload});
+        $("nginx-note").textContent=(reload?"已重载 Nginx":"配置检查通过")+"\n"+result.message;
+      }catch(error){$("nginx-note").textContent=error.message;throw error;}
+    });
+  }
   function selectPage() {
     const records=location.hash==="#transfers";
     $("upload-records").hidden=!records;
@@ -843,11 +888,13 @@ if (typeof document !== "undefined") {
     const conversation = location.hash === "#playground";
     $("shell").hidden = !shell;
     $("playground").hidden = !conversation;
-    const server=location.hash==="#server", docker=location.hash==="#docker";
+    const server=!location.hash || location.hash==="#server", docker=location.hash==="#docker", nginx=location.hash==="#nginx";
+    $("nginx").hidden=!nginx;
+    if(nginx && key)listNginx();
     $("server").hidden=!server; $("docker").hidden=!docker;
-    $("files").hidden = shell||records||conversation||server||docker;
+    $("files").hidden = shell||records||conversation||server||docker||nginx;
     refreshDashboard();
-    const page = server?"#server":docker?"#docker":records?"#transfers":shell?"#shell":conversation?"#playground":"#files";
+    const page = nginx?"#nginx":server?"#server":docker?"#docker":records?"#transfers":shell?"#shell":conversation?"#playground":"#files";
     for (const link of document.querySelectorAll(".topbar nav a")) {
       if (link.hash === page) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");

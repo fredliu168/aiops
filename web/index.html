@@ -163,6 +163,9 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 @media(max-width:760px){.server-panels{grid-template-columns:1fr}.server-info{grid-template-columns:1fr 1fr}.server-info>div:first-child{grid-column:1/-1}.server-panels,.server-info{margin-inline:12px}}
 #docker #docker-state-sort{background:transparent;color:inherit;border:0;padding:2px 0;margin:0;font:inherit;cursor:pointer}#docker #docker-state-sort:hover{color:#315aa4}
 #docker .pick-col{width:36px;min-width:36px;padding:6px;text-align:center}#docker .pick-col input{width:16px;height:16px;margin:0}#docker-bulk:not(:disabled){color:#ad4450}
+.topbar{align-items:center;gap:clamp(12px,2vw,32px);padding-block:8px;box-shadow:0 1px 4px #2033510d}.topbar .brand{font-size:18px}.topbar nav{gap:2px;padding:3px;background:#f3f5fa;border-radius:10px}.topbar nav a,.topbar nav a:not([aria-current]){padding:7px 12px;border:0;border-radius:7px;background:transparent;font-weight:500}.topbar nav a:hover{background:#e7ecf7}.topbar nav a[aria-current]{background:#fff;color:#334eab;box-shadow:0 1px 4px #34456b26}
+.nginx-tools{display:flex;flex-wrap:wrap;gap:5px;margin:14px 0}.nginx-tools button:last-child{color:#fff;background:#385bc1}#nginx-note{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace;color:#485e80}#nginx-list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #e6eaf3;border-radius:0;margin:0;padding:10px;background:white;color:#354f86}#nginx-list button:hover{background:#f4f7ff}
+@media(max-width:950px){.topbar{flex-wrap:wrap}.topbar nav{order:3;flex:0 0 100%}.topbar nav a{flex:none}.topbar .account{margin-left:auto}}
 </style>
 <main>
 <section id="login" aria-labelledby="login-title">
@@ -172,9 +175,13 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 <input id="secret" type="password" autocomplete="off" required autofocus pattern="[0-9a-fA-F]{64}" placeholder="64 位十六进制密钥">
 <button id="submit-login" type="submit">登录</button></form>
 <p role="status" id="login-status"></p></section>
-<div id="management" hidden><header class="topbar"><strong class="brand"><img src="/xingxun.svg" width="34" height="34" alt="">星巡AI智能运维</strong><nav aria-label="主导航"><a href="#files" aria-current="page">▱　文件管理</a><a href="#shell">Shell</a><a href="#playground">✦　Playground</a><a href="#transfers">传输记录</a><a href="#server">服务器状态</a><a href="#docker">容器与镜像</a></nav><div class="account"><p role="status" id="status"></p><div id="account-menu"><button id="avatar-trigger" class="avatar" aria-label="管理员账户" aria-controls="account-dropdown" aria-expanded="false">A</button><div id="account-dropdown" hidden><button id="disconnect">退出登录</button></div></div><span>管理员</span></div></header>
+<div id="management" hidden><header class="topbar"><strong class="brand"><img src="/xingxun.svg" width="34" height="34" alt="">星巡AI智能运维</strong><nav aria-label="主导航"><a href="#server" aria-current="page">状态</a><a href="#playground">Playground</a><a href="#nginx">Nginx 配置</a><a href="#files">文件管理</a><a href="#shell">Shell</a><a href="#transfers">传输记录</a><a href="#docker">容器与镜像</a></nav><div class="account"><p role="status" id="status"></p><div id="account-menu"><button id="avatar-trigger" class="avatar" aria-label="管理员账户" aria-controls="account-dropdown" aria-expanded="false">A</button><div id="account-dropdown" hidden><button id="disconnect">退出登录</button></div></div><span>管理员</span></div></header>
 <aside id="transfer" role="status" aria-label="上传进度" hidden><strong>上传进度</strong><div id="transfer-text"></div><progress id="transfer-bar" max="100" aria-label="上传进度"></progress></aside>
 <aside id="download-popup" aria-label="下载进度" hidden><strong>下载进度</strong><button type="button" id="cancel-download" style="float:right">取消下载</button><div id="download-text"></div><progress id="download-bar" max="100" aria-label="下载进度"></progress></aside>
+<section id="nginx" class="ops-page" hidden>
+<header><h2>Nginx 配置</h2><button id="nginx-refresh">刷新列表</button></header>
+<div class="nginx-tools"><button id="nginx-new">新建配置</button><button id="nginx-check">检查配置</button><button id="nginx-reload">检查并重载</button></div>
+<pre id="nginx-note" role="status"></pre><div id="nginx-list"></div></section>
 <section id="server" class="ops-page" hidden>
 <header><h2>服务器状态</h2><div class="docker-sync"><span id="server-note" role="status"></span><button id="server-refresh" title="刷新服务器状态" aria-label="刷新服务器状态">↻</button></div></header>
 <div class="server-info"><div><small>主机名</small><strong id="server-host">—</strong></div><div><small>内核版本</small><span id="server-kernel">—</span></div><div><small>运行时间</small><span id="server-uptime">—</span></div></div>
