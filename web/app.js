@@ -662,9 +662,66 @@ if (typeof document !== "undefined") {
       renderDocker();
       for(const tab of ["containers","images"]) $("docker-"+tab).setAttribute("aria-pressed",String(view===tab));
       $("docker-load").hidden=view!=="images";
+      $("image-drop").hidden=view!=="images";
       $("docker-head").replaceChildren();$("docker-body").replaceChildren();refreshDashboard();
     };
   }
+  async function importImageFiles(files){
+    if(!files.length) return;
+    const result=$("image-result");
+    if(changingDocker || busy){result.textContent="请等待当前操作完成";return;}
+    changingDocker=true;
+    busy=true;
+    $("image-pick").disabled=true;
+    const reports=[];
+    try {
+      for(const file of files){
+        let staging;
+        try {
+          if(!file.size || file.size>10*1024**3) throw Error("请选择非空且不超过 10 GiB 的镜像归档");
+          const folder=".image-import-"+crypto.randomUUID();
+          await call(key,{op:"mkdir",path:folder});
+          staging=folder;
+          const path=[folder,"image.tar"];
+          result.textContent=[...reports,"正在上传 "+file.name].join("\n");
+          await uploadFile(file,path,undefined,false);
+          progress("导入镜像",file.name,0,null);
+          result.textContent=[...reports,"Docker 正在导入 "+file.name].join("\n");
+          const loaded=await call(key,{op:"docker",action:"load",path:path.join("/")});
+          reports.push(file.name+" · "+(loaded || "导入完成"));
+        } catch(error){reports.push(file.name+" · 失败："+error.message);}
+        finally {
+          if(staging){
+            try { await call(key,{op:"delete",path:staging,recursive:true}); }
+            catch(error){ reports.push("临时目录 "+staging+" 清理失败："+error.message); }
+          }
+        }
+        result.textContent=reports.join("\n");
+      }
+      if(location.hash==="#docker") await refreshDashboard();
+    } finally {
+      $("transfer").hidden=true;
+      changingDocker=false;
+      busy=false;
+      $("image-pick").disabled=false;
+    }
+  }
+  const imageDrop=$("image-drop");
+  imageDrop.ondragover=event=>{
+    if(!event.dataTransfer.types.includes("Files"))return;
+    event.preventDefault();imageDrop.classList.add("dragging");
+  };
+  imageDrop.ondragleave=event=>{if(!imageDrop.contains(event.relatedTarget))imageDrop.classList.remove("dragging");};
+  imageDrop.ondrop=event=>{
+    event.preventDefault();imageDrop.classList.remove("dragging");
+    importImageFiles(Array.from(event.dataTransfer.files));
+  };
+  $("image-pick").onclick=()=>$("image-files").click();
+  $("image-files").onchange=event=>{
+    const files=Array.from(event.target.files);
+    event.target.value="";
+    importImageFiles(files);
+  };
   $("docker-search").oninput=()=>{dockerPage=0;renderDocker();};
   $("docker-prev").onclick=()=>{dockerPage--;renderDocker();};
   $("docker-next").onclick=()=>{dockerPage++;renderDocker();};
@@ -930,7 +987,7 @@ if (typeof document !== "undefined") {
   $("disconnect").onclick=()=>{try{socket?.close();}catch{}rememberSession(null);key=null;location.reload();};
   $("up").onclick = () => run(() => list(current.slice(0,-1)));
   $("refresh").onclick = () => run(() => list(current));
-  async function uploadFile(file,parts,expectedId){
+  async function uploadFile(file,parts,expectedId,keepRecord=true){
     if(file.size>10*1024**3) throw Error("文件超过 10 GiB");
     const chunk=4*1024**2, hashes=[];
     for(let pos=0;pos<file.size;pos+=chunk) {
@@ -945,7 +1002,7 @@ if (typeof document !== "undefined") {
     const rid=expectedId ? ([...history.values()].find(r=>r.id===id && r.path===path && r.state!=="已完成")?.rid || crypto.randomUUID()) : crypto.randomUUID();
     const save=async state=>{
       progress("上传",file.name,offset,file.size);
-      await journal({rid,direction:"上传",path,name:file.name,offset,total:file.size,state,id});
+      if(keepRecord) await journal({rid,direction:"上传",path,name:file.name,offset,total:file.size,state,id});
     };
     runningUploads.add(rid);
     try{
