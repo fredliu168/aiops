@@ -79,7 +79,7 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 .pg-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:30px}
 .pg-chip{display:inline-flex;align-items:center;gap:14px;background:#fff;border:1px solid #d6e0f7;border-radius:10px;padding:10px 14px;color:#2c456b;font-size:13px}.pg-chip span{color:#7990ba}
 .pg-turn{flex:none;max-width:90%;padding:14px 0;border:0}.pg-turn>strong{display:block;margin-bottom:5px;color:#50648c;font-size:13px}
-.pg-user{align-self:flex-end;margin:10px 0;padding:14px 18px;border-radius:16px 16px 4px 16px;background:#edf2ff}
+.pg-user-row{align-self:flex-end;max-width:90%;margin:10px 0;display:grid;justify-items:end}.pg-user-row>.pg-user{max-width:100%;min-width:0;padding:14px 18px;border-radius:16px 16px 4px 16px;background:#edf2ff}
 .pg-assistant{align-self:flex-start;width:100%;max-width:100%;padding:16px 0;border-bottom:1px solid #edf1f8}
 .pg-turn>p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.75}
 .pg-usage{display:block;color:#7c8ca8;font-size:12px;margin-top:8px}
@@ -105,7 +105,8 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 .pg-md blockquote>:last-child{margin-bottom:0}.pg-md hr{border:0;border-top:1px solid #dfe6ef;margin:1.25em 0}
 .pg-md a{color:#315aa4;text-underline-offset:.15em}.pg-md img{max-width:100%;height:auto}
 .pg-md>:first-child{margin-top:0}.pg-md>:last-child{margin-bottom:0}
-@media (hover:hover){.pg-user .pg-user-meta{opacity:0;pointer-events:none}.pg-user:hover .pg-user-meta,.pg-user:focus-within .pg-user-meta{opacity:1;pointer-events:auto}}
+.pg-user-row .pg-user-meta{justify-content:flex-end;gap:6px;margin:0;padding-top:3px}.pg-user-meta time{margin:0}
+@media (hover:hover){.pg-user-row .pg-user-meta{opacity:0;pointer-events:none}.pg-user-row:hover .pg-user-meta,.pg-user-row:has(:focus-visible) .pg-user-meta{opacity:1;pointer-events:auto}}
 
 #pg-form{width:min(920px,calc(100% - 40px));margin:0 auto;padding:12px;border:1px solid #cbd9f6;border-radius:18px;background:white;box-shadow:0 8px 36px #2032530b}
 #pg-form:focus-within{border-color:#8aa5ff}.pg-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

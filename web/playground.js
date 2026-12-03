@@ -155,18 +155,22 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     const { role, text, meta } = row.turn;
     const label = document.createElement("strong");
     label.textContent = role === "user" ? "你" : "AI";
-    row.className = "pg-turn pg-" + role;
-    row.replaceChildren(label, content(role, text));
     if (role === "user") {
+      row.className = "pg-user-row";
+      const bubble = document.createElement("div");
+      bubble.className = "pg-turn pg-user";
+      bubble.append(label, content(role, text));
       const footer = document.createElement("div");
       footer.className = "pg-user-meta pg-reply-tools";
       footer.append(actionButton("copy", "复制问题", () => copyText(row.turn.text)));
       const time = document.createElement("time");
       time.textContent = meta?.completed ? new Date(meta.completed).toLocaleTimeString("zh-CN", { hour12: false }) : "时间未记录";
       footer.append(time);
-      row.append(footer);
+      row.replaceChildren(bubble, footer);
       return;
     }
+    row.className = "pg-turn pg-" + role;
+    row.replaceChildren(label, content(role, text));
     const info = document.createElement("small");
     info.className = "pg-usage";
     const parts = [];
