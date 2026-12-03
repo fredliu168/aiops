@@ -28,8 +28,8 @@ export async function importSecret(hex) {
   return crypto.subtle.importKey("raw", Uint8Array.from(hex.match(/../g), s => parseInt(s, 16)), "HKDF", false, ["deriveKey"]);
 }
 
-export async function call(key, operation, base = "") {
-  const offer = await fetch(base + "/v1/challenge", {method: "POST", cache:"no-store"});
+export async function call(key, operation, base = "", signal) {
+  const offer = await fetch(base + "/v1/challenge", {method: "POST", signal, cache:"no-store"});
   if (!offer.ok) throw Error("无法建立连接");
   const {challenge} = await offer.json();
   async function derive(direction) {
@@ -38,7 +38,7 @@ export async function call(key, operation, base = "") {
   }
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({name:"AES-GCM",iv}, await derive("request"), encoder.encode(JSON.stringify(operation)));
-  const res = await fetch(base + "/v1/call", {method:"POST", headers:{"Content-Type":"application/json"},
+  const res = await fetch(base + "/v1/call", {method:"POST", signal, headers:{"Content-Type":"application/json"},
     body:JSON.stringify({challenge,iv:encode(iv),data:encode(new Uint8Array(data))})});
   if (!res.ok) throw Error(res.status === 401 ? "认证失败或请求已过期" : "请求失败 " + res.status);
   const reply = await res.json();
@@ -249,7 +249,7 @@ if (typeof document !== "undefined") {
     for(const box of selection()) box.checked=$("select-all").checked;
     updateSelection();
   };
-  async function batch(remove){
+  async function batch(remove,signal){
     const chosen=selection().filter(b=>b.checked);
     if(!chosen.length) return;
     let dest;
@@ -265,11 +265,12 @@ if (typeof document !== "undefined") {
     }
     const base=relative(current);
     for(const [index,box] of chosen.entries()){
+      signal?.throwIfAborted();
       const path=[...base,box.value].join("/"), dir=box.dataset.kind==="dir";
       try {
         if(remove) await call(key,{op:"delete",path,recursive:dir});
-        else if(dir) await downloadFolder(path,box.value,dest);
-        else await downloadFile(path,box.value,dest);
+        else if(dir) await downloadFolder(path,box.value,dest,signal);
+        else await downloadFile(path,box.value,dest,signal);
       } catch(e){throw Error("已完成 "+index+"/"+chosen.length+" 项，"+box.value+"："+e.message);}
       box.checked=false;
       if(remove) box.closest("tr").remove();
@@ -278,7 +279,7 @@ if (typeof document !== "undefined") {
     if(remove) await list(current);
   }
   $("bulk-delete").onclick=()=>run(()=>batch(true));
-  $("bulk-download").onclick=()=>run(()=>batch(false));
+  $("bulk-download").onclick=()=>run(()=>withDownload(signal=>batch(false,signal)));
   async function list(path, after=null) {
     const page=await call(key,{op:home?"home":"page",hide_hidden:!$("show-hidden").checked,path:path.join("/")||".",after});
     const {entries,next}=page;
@@ -323,7 +324,7 @@ if (typeof document !== "undefined") {
       cell(entry.modified===null?"—":new Date(entry.modified*1000).toLocaleString());
       const actions=cell("");
       actions.className="row-actions";
-      const download=control("下载",dir?()=>downloadFolder(target,entry.name):()=>downloadFile(target,entry.name));
+      const download=control("下载",()=>withDownload(signal=>(dir?downloadFolder:downloadFile)(target,entry.name,undefined,signal)));
       const remove=control("删除",async()=>{
         if(!confirm("删除 /"+target+"？")) return;
         const recursive=dir && confirm("同时删除目录内的所有内容？取消将仅尝试删除空目录。");
@@ -420,24 +421,41 @@ if (typeof document !== "undefined") {
       viewerController=lib.mountViewer($("viewer"),{file:new File(chunks,name),filename:name,options:{locale:"zh-CN"}});
     } catch(e){$("viewer").textContent=e.message;}
   }
-  async function openTransfer(file){
-    let {token}=await call(key,{op:"transfer",file});
+  let activeDownload;
+  $("cancel-download").onclick = () => {
+    activeDownload?.abort(new DOMException("下载已取消", "AbortError"));
+    $("cancel-download").disabled = true;
+  };
+  async function withDownload(action) {
+    const controller = new AbortController();
+    activeDownload = controller;
+    $("cancel-download").disabled = false;
+    try {
+      return await action(controller.signal);
+    } finally {
+      activeDownload = null;
+      $("download-popup").hidden = true;
+    }
+  }
+  async function openTransfer(file,signal){
+    let {token}=await call(key,{op:"transfer",file},"",signal);
     return async function chunk(offset,body,probe=false){
-      const send=()=>fetch("/v1/data",{method:"POST",cache:"no-store",headers:{
+      const send=()=>fetch("/v1/data",{method:"POST",signal,cache:"no-store",headers:{
         Authorization:"Bearer "+token,"X-Offset":String(offset),...(probe?{"X-Probe":"1"}:{})},body});
       let response=await send();
       if(response.status===401){
-        ({token}=await call(key,{op:"transfer",file}));
+        ({token}=await call(key,{op:"transfer",file},"",signal));
         response=await send();
       }
       if(!response.ok) throw Error(await response.text() || "文件传输失败");
       return response;
     };
   }
-  async function downloadFile(path,name,directory){
+  async function downloadFile(path,name,directory,signal){
+          signal.throwIfAborted();
           progress("下载",name,0,null);
           const handle = directory ? await directory.getFileHandle(name,{create:true}) : window.showSaveFilePicker && await showSaveFilePicker({suggestedName:name});
-          const direct=await openTransfer({direction:"download",path});
+          const direct=await openTransfer({direction:"download",path},signal);
           const info=await direct(0,null,true);
           const total=Number(info.headers.get("x-total")), version=info.headers.get("x-version");
           progress("下载",name,0,total);
@@ -462,21 +480,22 @@ if (typeof document !== "undefined") {
             if(received!==chunk.length) throw Error("下载分块长度错误");
             return chunk;
           }
+          let offset=0, stream;
+          try {
           if (!directory && !window.showSaveFilePicker) {
             if(total>4*1024**2) throw Error("大文件下载需要支持保存选择器的浏览器");
             const url=URL.createObjectURL(new Blob([await read(0)]));
+            signal.throwIfAborted();
             const a=document.createElement("a");a.href=url;a.download=name;a.click();
             setTimeout(()=>URL.revokeObjectURL(url),30000);await saveDownload(total,"已完成");return;
           }
 
           const cache = await navigator.storage.getDirectory();
-          let offset=0, stream;
-          try {
-
             const cacheName=await digest(encoder.encode(JSON.stringify([location.origin,path,version,total])));
             const parts=await cache.getDirectoryHandle(cacheName,{create:true});
             stream=await handle.createWritable();
             while(offset<total) {
+              signal.throwIfAborted();
               const chunkName=String(offset);
               const expected=Math.min(4*1024*1024,total-offset);
               const part=await parts.getFileHandle(chunkName,{create:true});
@@ -488,17 +507,20 @@ if (typeof document !== "undefined") {
                 if(bytes.length!==expected) throw Error("下载分块长度错误");
                 const w=await part.createWritable(); await w.write(bytes); await w.close();
               }
+              signal.throwIfAborted();
               await stream.write(bytes);
               offset+=bytes.length;
               progress("下载",name,offset,total);
               await saveDownload(offset,"传输中");
             }
+            signal.throwIfAborted();
             await stream.close(); stream=null;await saveDownload(total,"已完成");
             await cache.removeEntry(cacheName,{recursive:true});
           } catch(e){await saveDownload(offset,"待续传");throw e;} finally { if(stream) await stream.abort(); }
 
   }
-  async function downloadFolder(path,name,destination){
+  async function downloadFolder(path,name,destination,signal){
+    signal.throwIfAborted();
     if(!window.showDirectoryPicker) throw Error("请使用支持目录选择器的桌面浏览器下载文件夹");
     progress("下载",name,0,null);
     const parent=destination ?? await showDirectoryPicker({mode:"readwrite"});
@@ -506,15 +528,17 @@ if (typeof document !== "undefined") {
     async function copy(source,dest){
       let after=null;
       do{
-        const page=await call(key,{op:"page",path:source,after});
+        const page=await call(key,{op:"page",path:source,after},"",signal);
         for(const e of page.entries){
+          signal.throwIfAborted();
           const child=source+"/"+e.name;
           if(e.kind==="dir") await copy(child,await dest.getDirectoryHandle(e.name,{create:true}));
-          if(e.kind==="file") await downloadFile(child,e.name,dest);
+          if(e.kind==="file") await downloadFile(child,e.name,dest,signal);
         }
         after=page.next;
       }while(after);
     }
+    signal.throwIfAborted();
     await copy(path,await parent.getDirectoryHandle(name,{create:true}));
   }
   $("connect").onsubmit = e => {
@@ -868,7 +892,7 @@ if (typeof document !== "undefined") {
     download:async(path,name,isDirectory)=>{
       if(busy) throw Error("当前有文件操作正在进行");
       busy=true;
-      try { return await (isDirectory?downloadFolder(playgroundPath(path),name):downloadFile(playgroundPath(path),name)); }
+      try { return await withDownload(signal=>(isDirectory?downloadFolder:downloadFile)(playgroundPath(path),name,undefined,signal)); }
       finally { busy=false; $("transfer").hidden=true; $("download-popup").hidden=true; }
     },
     edit:path=>editTextFile(playgroundPath(path)),
