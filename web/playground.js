@@ -55,8 +55,9 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
   const treeStorageKey = "xunzhan.playground.tree.v1";
   let savedTree = {};
   try { savedTree = JSON.parse(sessionStorage.getItem(treeStorageKey) || "{}"); } catch {}
-  let treeBase = savedTree.base || "";
-  let treePath = savedTree.path || "";
+  let treeBase = "path" in savedTree ? "" : savedTree.base || "";
+  let treeLabel = "主目录";
+  const pendingTreeLoads = new WeakMap();
   const expandedTree = new Set(savedTree.expanded || []);
   let treeLoaded = false;
   let compositionEndedAt = -Infinity;
@@ -804,7 +805,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
   function rememberTree() {
     try {
       sessionStorage.setItem(treeStorageKey, JSON.stringify({
-        path: treePath, base: treeBase, expanded: [...expandedTree], hidden: els.tree.hidden,
+        base: treeBase, expanded: [...expandedTree], hidden: els.tree.hidden,
         showHidden: els.showHidden.checked, width: els.tree.style.getPropertyValue("--pg-tree-width"),
       }));
     } catch {}
@@ -954,14 +955,13 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       event.stopPropagation();
       target.classList.remove("pg-upload-target");
       const destination = typeof path === "function" ? path() : path;
-      showTreePath(destination);
       openTarget();
       uploadTreeFiles(dropped, destination, container);
     });
   }
 
   function showTreePath(path) {
-    treePath = path;
+    treeBase = path;
     rememberTree();
     const parts = path.split("/").filter(Boolean);
     els.treePath.replaceChildren();
@@ -969,11 +969,11 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
-      button.title = target ? "/" + target : "主目录";
+      button.title = target ? "/" + target : treeLabel;
       button.onclick = () => { showTreePath(target); loadTree(target, els.treeItems); };
       els.treePath.append(button);
     };
-    crumb("~", "");
+    crumb(treeLabel, "");
     parts.forEach((part, index) => {
       els.treePath.append(document.createTextNode(" › "));
       crumb(part, parts.slice(0, index + 1).join("/"));
@@ -1024,6 +1024,9 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
 
   async function loadTree(path, container) {
     if (!connected()) return;
+    const request = Symbol();
+    pendingTreeLoads.set(container, request);
+    if (container === els.treeItems) showTreePath(path);
     container.textContent = "正在读取…";
     try {
       let after = null;
@@ -1033,10 +1036,12 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
           op: "home", path: path || ".", after,
           hide_hidden: !els.showHidden.checked,
         });
-        entries.push(...page.entries);
+        if (pendingTreeLoads.get(container) !== request) return;
+        if (container === els.treeItems) treeLabel = page.home_label || "主目录";
+        entries.push(...page.entries.filter(entry => entry.kind === "file" || entry.kind === "dir"));
         after = page.next || null;
       } while (after);
-      if (container === els.treeItems) treeBase = path;
+      if (container === els.treeItems) showTreePath(path);
       container.replaceChildren();
       for (const entry of entries) {
         const full = path ? path + "/" + entry.name : entry.name;
@@ -1049,7 +1054,6 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
           name.textContent = entry.name;
           summary.title = "/" + full;
           summary.append(icon, name, treeMetadata(entry), ...treeItemActions(entry, full, path, container));
-          summary.onclick = () => showTreePath(full);
           makeDraggable(summary, full);
           const children = document.createElement("div");
           children.className = "pg-tree-children";
@@ -1083,6 +1087,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       }
       if (!entries.length) container.textContent = "没有可见项目";
     } catch (error) {
+      if (pendingTreeLoads.get(container) !== request) return;
       container.textContent = error.message;
       const retry = document.createElement("button");
       retry.type = "button";
@@ -1136,17 +1141,17 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
   els.tree.hidden = Boolean(savedTree.hidden);
   els.showHidden.checked = Boolean(savedTree.showHidden);
   els.treeToggle.setAttribute("aria-expanded", String(!els.tree.hidden));
-  setupTreeDrop(els.treeItems, () => treePath);
+  setupTreeDrop(els.treeItems, () => treeBase);
 
   els.treeToggle.onclick = () => {
     const open = els.tree.hidden;
     els.tree.hidden = !open;
     els.treeToggle.setAttribute("aria-expanded", String(open));
     rememberTree();
-    if (open && !treeLoaded) { treeLoaded = true; loadTree(treePath, els.treeItems); }
+    if (open && !treeLoaded) { treeLoaded = true; loadTree(treeBase, els.treeItems); }
   };
-  els.treeRefresh.onclick = () => loadTree(treePath, els.treeItems);
-  els.showHidden.onchange = () => { rememberTree(); loadTree(treePath, els.treeItems); };
+  els.treeRefresh.onclick = () => loadTree(treeBase, els.treeItems);
+  els.showHidden.onchange = () => { rememberTree(); loadTree(treeBase, els.treeItems); };
 
   els.historyToggle.onclick = () => {
     const open = els.history.hidden;
@@ -1184,13 +1189,13 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     else { welcome(); alignTranscript(); }
     if (!els.tree.hidden) {
       treeLoaded = true;
-      loadTree(treePath, els.treeItems);
+      loadTree(treeBase, els.treeItems);
     }
   }
 
   return {
     open() { start(); },
     modelLabel() { return plural(config.model); },
-    refreshTree() { return loadTree(treePath, els.treeItems); },
+    refreshTree() { return loadTree(treeBase, els.treeItems); },
   };
 }
