@@ -28,6 +28,7 @@ use std::{
 };
 
 mod dashboard;
+mod interactive;
 mod playground;
 mod terminal;
 
@@ -122,6 +123,7 @@ async fn call(
         journal(&app.db, &plain).await
     } else {
         match serde_json::from_slice::<Operation>(&plain) {
+            Ok(Operation::BrowserSession { url }) => interactive::ticket(url),
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
             Ok(op) if op.is_playground() => playground::operate(&app, op).await,
@@ -241,6 +243,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
     Browse { url: String },
+    BrowserSession { url: String },
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },
     Docker { action: dashboard::Action, #[serde(default)] id: String, #[serde(default)] path: String },
@@ -561,7 +564,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         Operation::Complete { line, cwd } => {
             return run_complete(app, line, cwd.as_deref());
         }
-        Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
+        Operation::BrowserSession { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
         Operation::PlaygroundConfig
@@ -588,7 +591,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     match &op {
         Operation::Browse { .. } | Operation::NginxCheck { .. } | Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
         | Operation::Complete { .. }
-        | Operation::Terminal
+        | Operation::BrowserSession { .. } | Operation::Terminal
         | Operation::Transfer { .. }
         | Operation::Home { .. }
         | Operation::PlaygroundConfig
@@ -1534,6 +1537,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/challenge", post(challenge))
         .route("/v1/call", post(call))
         .route("/v1/playground", post(playground::chat))
+        .route("/v1/browser", get(interactive::connect))
         .route("/v1/term", get(terminal_handler))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(axum::middleware::from_fn(security_headers))

@@ -1023,6 +1023,57 @@ if (typeof document !== "undefined") {
   $("browse-next").onclick=()=>browse(browseHistory[browseIndex+1],browseIndex+1);
   $("browse-refresh").onclick=()=>browse(browseHistory[browseIndex],browseIndex);
   $("browse-page").onclick=e=>{const link=e.target.closest("a[href]");if(link){e.preventDefault();browse(link.href);}};
+  const remoteStart=$("interactive-start"), remoteStop=$("interactive-stop");
+  const remoteScreen=$("interactive-screen"), remoteNote=$("interactive-note");
+  let remoteClient=null, remoteGeneration=0;
+  function endRemote(message){
+    ++remoteGeneration;
+    const client=remoteClient;
+    remoteClient=null;
+    client?.disconnect();
+    remoteScreen.replaceChildren();
+    remoteScreen.hidden=remoteStop.hidden=true;
+    remoteStart.disabled=false;
+    $("browse-form").hidden=false;
+    $("browse-page").hidden=$("browse-note").hidden=false;
+    remoteNote.textContent=message;
+  }
+  remoteStart.onclick=async()=>{
+    const generation=++remoteGeneration;
+    remoteStart.disabled=true;
+    remoteStop.hidden=false;
+    remoteNote.textContent="正在启动服务器浏览器…";
+    try{
+      if(!window.isSecureContext)throw Error("请通过 HTTPS 或本机 SSH 隧道打开管理页面");
+      const input=$("browse-url").value.trim();
+      const url=input?new URL(/^[a-z][a-z0-9+.-]*:/i.test(input)?input:"https://"+input):null;
+      if(url && !["https:","http:"].includes(url.protocol))throw Error("请输入 HTTP 或 HTTPS 网址");
+      const {default:RFB}=await import("/file-viewer/remote-vnc/core/rfb.js");
+      if(generation!==remoteGeneration)return;
+      const {session}=await call(key,{op:"browsersession",url:url?.href||""});
+      if(generation!==remoteGeneration)return;
+      const endpoint=new URL("/v1/browser",location.href);
+      endpoint.protocol=location.protocol==="https:"?"wss:":"ws:";
+      endpoint.searchParams.set("s",session);
+      remoteScreen.hidden=false;
+      $("browse-form").hidden=$("browse-page").hidden=$("browse-note").hidden=true;
+      const client=new RFB(remoteScreen,endpoint.href);
+      remoteClient=client;
+      client.scaleViewport=true;
+      client.addEventListener("connect",()=>{
+        if(remoteClient!==client)return;
+        remoteNote.textContent="交互中 · 可在下方地址栏切换网站。会话最长 1 小时。";
+        client.focus();
+      });
+      client.addEventListener("disconnect",()=>{
+        if(remoteClient===client)endRemote("连接已关闭。可重新打开交互浏览器。");
+      });
+    }catch(error){
+      if(generation===remoteGeneration)endRemote("打开失败："+error.message);
+    }
+  };
+  remoteStop.onclick=()=>endRemote("会话已结束。");
+  window.addEventListener("pagehide",()=>endRemote("会话已结束。"));
   function selectPage() {
     const records=location.hash==="#transfers";
     $("upload-records").hidden=!records;
