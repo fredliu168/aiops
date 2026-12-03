@@ -326,18 +326,43 @@ if (typeof document !== "undefined") {
         const recursive=dir && confirm("同时删除目录内的所有内容？取消将仅尝试删除空目录。");
         await call(key,{op:"delete",path:target,recursive});await list(path);
       });
-      const rename=control("重命名",async()=>{
-        const name=prompt("输入新的文件名",entry.name);
-        if(name===null || name===entry.name) return;
-        if(!name.trim()) { $("status").textContent="文件名不能为空"; return; }
-        await run(async()=>{await call(key,{op:"rename",path:target,name:name.trim()});await list(path);});
+      const rename=control("重命名",()=>{
+        const existing=title.querySelector("input");
+        if(existing) { existing.focus(); return; }
+        const original=[...title.childNodes];
+        const form=document.createElement("form");
+        const input=document.createElement("input");
+        input.value=entry.name;
+        input.required=true;
+        input.setAttribute("aria-label","新文件名");
+        const save=document.createElement("button");
+        save.type="submit"; save.textContent="保存";
+        const cancel=document.createElement("button");
+        cancel.type="button"; cancel.textContent="取消";
+        cancel.onclick=()=>{title.replaceChildren(...original);rename.focus();};
+        input.onkeydown=e=>{if(e.key==="Escape") cancel.click();};
+        form.onsubmit=e=>{
+          e.preventDefault();
+          const name=input.value;
+          if(name===entry.name) { cancel.click(); return; }
+          run(async()=>{
+            save.disabled=cancel.disabled=input.disabled=true;
+            try {
+              await call(key,{op:"rename",path:target,name});
+              await list(path);
+            } finally { save.disabled=cancel.disabled=input.disabled=false; }
+          });
+        };
+        form.append(input,save,cancel);
+        title.replaceChildren(form);
+        input.focus(); input.select();
       });
       icon(download,"⇩","下载 "+entry.name);
       icon(remove,"🗑","删除 "+entry.name);
-      icon(rename,"↪","重命名 "+entry.name);
+      icon(rename,"🏷","重命名 "+entry.name);
       download.disabled=!writable || !(file||dir);
       remove.disabled=!writable;
-      rename.disabled=!writable || !(file||dir);
+      rename.disabled=!writable || !file;
       download.title=!writable?"请进入文件工作区下载":download.disabled?"此类型不支持下载":"下载 "+entry.name;
       remove.title=!writable?"请进入文件工作区删除":"删除 "+entry.name;
       rename.title=!writable?"请进入文件工作区重命名":rename.disabled?"此类型不支持重命名":"重命名 "+entry.name;
@@ -822,7 +847,6 @@ if (typeof document !== "undefined") {
   };
   const playgroundPath = path => [...(workspace||"").split("/").filter(Boolean),...path.split("/").filter(Boolean)].join("/");
   playground = initPlayground({getKey:()=>key, call, encode, decode, files:{
-    path:playgroundPath,
     preview:(path,name)=>previewFile(playgroundPath(path),name),
     download:async(path,name,isDirectory)=>{
       if(busy) throw Error("当前有文件操作正在进行");
@@ -833,7 +857,12 @@ if (typeof document !== "undefined") {
     edit:path=>editTextFile(playgroundPath(path)),
     remove:(path,recursive)=>call(key,{op:"delete",path:playgroundPath(path),recursive}),
     mkdir:path=>call(key,{op:"mkdir",path:playgroundPath(path)}),
-    upload:(file,path,onProgress)=>uploadFile(file,playgroundPath(path).split("/"),undefined,onProgress),
+    upload:async(file,path,onProgress)=>{
+      if(busy) throw Error("当前有文件操作正在进行");
+      busy=true;
+      try { return await uploadFile(file,playgroundPath(path).split("/"),undefined,onProgress); }
+      finally { busy=false; $("transfer").hidden=true; }
+    },
   }});
   let saved;
   try { saved=sessionStorage.getItem(sessionKey); } catch {}

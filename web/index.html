@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>巡栈 · 远程文件管理</title>
+<title>栈控 · 远程服务器管理</title>
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#203039;font:16px/1.6 system-ui,sans-serif}main{max-width:860px;margin:8vh auto;padding:24px}h1{font-size:32px;margin:0}small{color:#52646b}section{margin-top:24px;background:white;border:1px solid #d1dadd;border-radius:12px;padding:24px}button,input{font:inherit;padding:6px 12px;border:1px solid #a3b5ba;border-radius:6px}button{cursor:pointer;background:#f2f6f6;color:#18454b}button[type=submit]{background:#175960;color:white}button:disabled{opacity:.45}input[type=password]{width:min(100%,32em)}.row,li{display:flex;flex-wrap:wrap;gap:10px;align-items:center}li{justify-content:space-between;border-top:1px solid #e1e6e8;padding:10px 0;overflow-wrap:anywhere}ul{padding:0}code{overflow-wrap:anywhere}#status{min-height:1.6em;color:#465d65}
@@ -56,34 +56,34 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 #tree .folder-name{font-size:13px;gap:8px;font-weight:normal;text-align:left;min-height:32px}.folder-name:before{width:15px;height:12px;background:#efd08b;border-radius:2px;box-shadow:inset 0 -2px #cfa04c}
 .branches{border:0;margin:0;padding-left:15px}#tree .folder-row[aria-current]{background:#e9effc;box-shadow:inset 2px 0 #6d88c8}
 #status{min-height:0;margin:0;max-width:min(32vw,360px);font-size:13px;overflow-wrap:anywhere;text-align:right}.account button{white-space:nowrap}@media(max-width:600px){.topbar{flex-wrap:wrap;row-gap:2px}.topbar nav a{padding-inline:8px}.account{padding-block:5px}#status{max-width:36vw}}#preview{width:min(1100px,96vw);border:1px solid #b5bfce;border-radius:10px}#viewer{height:74vh}.preview-head{display:flex;align-items:center;justify-content:space-between}#status{max-width:35vw;overflow-wrap:anywhere;font-size:13px}#upload-history>div{padding:10px;border-bottom:1px solid #dde3ec}#preview.maximized[open]{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;display:flex;flex-direction:column;border-radius:0}#preview.maximized #viewer{flex:1;min-height:0;height:auto}.preview-head strong{min-width:0;overflow-wrap:anywhere}.preview-head>div{flex:none}#preview-close{min-width:36px;min-height:36px;padding:2px 8px;font-size:23px;line-height:1;vertical-align:middle}
-#playground{margin-top:16px}
-.pg-banner{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:24px;border-radius:16px;padding:26px 32px;min-height:150px;color:#fff;background:linear-gradient(105deg,#1d2c5e,#2b4a8d 65%,#4368b5)}
-.pg-banner:after{content:"";position:absolute;inset:0 0 0 62%;background:radial-gradient(#ffffff30 1px,transparent 1px) 0 0/13px 13px;pointer-events:none}
-.pg-banner h1{margin:6px 0;font-size:30px}.pg-banner p{margin:0;font-size:14px;color:#e6ecfb}.pg-banner small{color:#bfd0f4;font:600 13px monospace}
-.pg-art{z-index:1;display:grid;place-items:center;width:82px;height:82px;margin-right:5vw;border-radius:22px;background:#ffffff1a;border:2px solid #a8c1ff;color:#fff;font-size:40px}
-.pg-shell{display:flex;gap:14px;height:calc(100dvh - 292px);min-height:500px;margin-top:16px}
-.pg-history{flex:none;width:230px;display:flex;flex-direction:column;background:#f9fafc;border:1px solid #dbe3ef;border-radius:12px;overflow:hidden}
+#playground{margin-top:16px;padding:0;border:0;background:transparent}
+.pg-title-group{display:flex;align-items:baseline;gap:8px;margin-right:8px}.pg-title-group h1{margin:0;color:#233451;font-size:18px;line-height:1.3}.pg-title-group small{color:#71809b;font:600 11px monospace}
+.pg-shell{display:flex;gap:0;height:calc(100dvh - 120px);min-height:500px;margin-top:0;border:1px solid #dbe3ef;border-radius:14px;background:#fff;overflow:hidden}
+.pg-history{order:1;flex:none;width:230px;display:flex;flex-direction:column;background:#f9fafc;border-right:1px solid #e1e7f0;overflow:hidden}
 .pg-history[hidden]{display:none}.pg-history header{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid #e6ebf5}.pg-history h2{font-size:15px;margin:0}
 .pg-history header button{border:0;background:none;color:#607291;font-size:20px;line-height:1;padding:2px 6px}
 .pg-history-list{overflow:auto;padding:6px}.pg-history-row{display:flex;align-items:center;border-radius:8px;margin-bottom:3px}.pg-history-row[data-current="true"]{background:#eaf0ff}
 .pg-history-open{flex:1;min-width:0;display:grid;gap:3px;text-align:left;border:0;background:none;padding:8px 9px;color:#293953}
 .pg-history-open strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pg-history-open small{color:#6b7d99;font-size:11px}
 .pg-history-remove{border:0;background:none;color:#a63435;font-size:12px;padding:5px}
-.pg-workspace{flex:1;min-width:0;display:flex;flex-direction:column;background:#fff;border:1px solid #dbe3ef;border-radius:12px;overflow:hidden}
+.pg-workspace{order:2;flex:1;min-width:0;display:flex;flex-direction:column;background:#fff;overflow:hidden}
 .pg-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid #e6ebf5}
 .pg-toolbar button{font-size:13px;padding:6px 11px;background:white;border:1px solid #ced9e7;color:#293953}
 .pg-toolbar button[aria-expanded="true"]{background:#edf1ff;color:#334fca}
-.pg-status{margin-left:auto;color:#64759a;font-size:12px;max-width:45%;overflow-wrap:anywhere}
+.pg-status{margin-right:auto;color:#64759a;font-size:12px;max-width:45%;overflow-wrap:anywhere}.pg-status:empty{display:none}
 .pg-transcript{flex:1;min-height:0;position:relative}.pg-scroll{height:100%;overflow:auto}
-.pg-log{max-width:900px;min-height:100%;margin:0 auto;display:flex;flex-direction:column;padding:18px 24px}
-.pg-welcome{margin:auto;display:grid;justify-items:center;text-align:center;color:#7282a0;padding:24px 0}
+.pg-log{width:min(920px,calc(100% - 40px));max-width:920px;min-height:100%;margin:0 auto;display:flex;flex-direction:column;padding:20px 4px}
+.pg-welcome{margin:auto;display:grid;justify-items:center;text-align:center;color:#7282a0;padding:24px 0;max-width:620px}
+.pg-welcome:before{content:"✦";display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:#eef2ff;color:#4966d8;font-size:25px}
 .pg-welcome h3{margin:10px 0 4px;font-size:26px;color:#233451}.pg-welcome p{margin:0;font-size:14px}
-.pg-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:20px}
-.pg-chip{background:#fff;border:1px solid #d6e0f7;border-radius:10px;padding:8px 12px;color:#2c456b;font-size:13px}
-.pg-turn{flex:none;padding:14px 0;border-bottom:1px solid #edf1f8}.pg-turn>strong{display:block;margin-bottom:5px;color:#50648c;font-size:13px}
+.pg-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:30px}
+.pg-chip{display:inline-flex;align-items:center;gap:14px;background:#fff;border:1px solid #d6e0f7;border-radius:10px;padding:10px 14px;color:#2c456b;font-size:13px}.pg-chip span{color:#7990ba}
+.pg-turn{flex:none;max-width:90%;padding:14px 0;border:0}.pg-turn>strong{display:block;margin-bottom:5px;color:#50648c;font-size:13px}
+.pg-user{align-self:flex-end;margin:10px 0;padding:14px 18px;border-radius:16px 16px 4px 16px;background:#edf2ff}
+.pg-assistant{align-self:flex-start;width:100%;max-width:100%;padding:16px 0;border-bottom:1px solid #edf1f8}
 .pg-turn>p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.75}
 .pg-usage{display:block;color:#7c8ca8;font-size:12px;margin-top:8px}
-.pg-reply-tools{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}.pg-reply-tools button{border:1px solid #d8e1ef;background:#fff;color:#4b6288;border-radius:6px;padding:2px 8px;font-size:12px}
+.pg-reply-tools{display:flex;align-items:center;gap:4px;margin-top:6px;flex-wrap:wrap}.pg-reply-tools button{display:grid;place-items:center;width:34px;height:32px;margin:0;padding:7px;border:0;background:transparent;color:#60718b;border-radius:6px}.pg-reply-tools button:hover,.pg-reply-tools button[aria-pressed="true"]{background:#eef2fa;color:#3656aa}.pg-reply-tools svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.pg-reply-tools time{margin-left:auto;color:#8190a6;font-size:11px}
 .pg-process{background:#f7f9ff;border:1px solid #e4eaf7;border-radius:9px;padding:8px 12px;margin:0 0 10px;font-size:13px;color:#52678d}
 .pg-process summary{cursor:pointer;color:#3f5680}.pg-process p{margin:6px 0 0}
 .pg-process pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;background:#fff;border:1px solid #e8edf7;border-radius:6px;padding:8px;margin:6px 0 0;font-size:12px}
@@ -94,22 +94,30 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 .pg-md pre{background:#f5f8fd;border:1px solid #e3eaf6;border-radius:9px;padding:12px 14px;overflow:auto;margin:8px 0}.pg-md pre code{background:none;padding:0}
 .pg-md table{display:block;overflow:auto;margin:8px 0;border-collapse:collapse;font-size:14px}.pg-md th,.pg-md td{border:1px solid #e3eaf6;padding:7px 10px;white-space:nowrap;background:#fff}.pg-md th{background:#f5f8fd}
 .pg-md blockquote{margin:8px 0;border-left:3px solid #b9cdf0;padding-left:12px;color:#5d6f8d}.pg-md a{color:#315aa4}
-#pg-form{padding:10px 16px 4px;border-top:1px solid #e6ebf5}
-#pg-prompt{display:block;width:100%;min-height:62px;max-height:180px;padding:10px 12px;border:1px solid #ced9e7;border-radius:10px;resize:vertical;font:inherit;outline:none}
-#pg-prompt:focus{border-color:#8aa5ff}.pg-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}
-.pg-controls button{border:1px solid #d6e0f7;background:#fff;border-radius:8px;padding:6px 11px;color:#2c456b;font-size:13px}
-#pg-model{margin-left:auto;max-width:40%;border:1px solid #d6e0f7;border-radius:8px;padding:6px 9px;background:#fff;color:#2c456b;font-size:13px}
+#pg-form{width:min(920px,calc(100% - 40px));margin:0 auto;padding:12px;border:1px solid #cbd9f6;border-radius:18px;background:white;box-shadow:0 8px 36px #2032530b}
+#pg-form:focus-within{border-color:#8aa5ff}.pg-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#pg-prompt{display:block;width:100%;min-height:80px;max-height:180px;padding:10px 8px;border:0;border-radius:10px;resize:vertical;font:inherit;outline:none;background:transparent}
+.pg-controls button{border:1px solid #d6e0f7;background:#fff;border-radius:20px;padding:7px 12px;color:#2c456b;font-size:13px}
+#pg-model{margin-left:auto;max-width:40%;border:1px solid #d6e0f7;border-radius:20px;padding:7px 12px;background:#fff;color:#2c456b;font-size:13px}
 .pg-controls .primary{background:#175960;border-color:#175960;color:#fff}
-.pg-footer{text-align:center;color:#71809b;padding:0 0 8px;font-size:11px}
+.pg-controls #pg-stop{background:#fff7f5;border-color:#efc8bf;color:#a53e31}
+.pg-controls button:focus-visible,.pg-toolbar button:focus-visible,.pg-chip:focus-visible{outline:3px solid #9eb4ff;outline-offset:2px}
+.pg-controls button[hidden]{display:none}
+.pg-footer{width:min(920px,calc(100% - 40px));margin-inline:auto;text-align:center;color:#71809b;padding:4px 2px 6px;font-size:11px}
 .pg-bottom{position:absolute;right:22px;bottom:12px;width:36px;height:36px;border:1px solid #bbc9e2;border-radius:50%;background:#ffffffe8;color:#334e7a;font-size:20px;line-height:1;padding:0;box-shadow:0 3px 12px #25395524}.pg-bottom[hidden]{display:none}
-.pg-tree{flex:none;width:270px;display:flex;flex-direction:column;background:#fff;border:1px solid #dbe3ef;border-radius:12px;overflow:hidden}.pg-tree[hidden]{display:none}
+.pg-tree{position:relative;order:0;flex:none;width:var(--pg-tree-width,280px);display:flex;flex-direction:column;background:#fafbfd;border-right:1px solid #e1e7f0;overflow:hidden}.pg-tree[hidden]{display:none}
+.pg-tree-resizer{position:absolute;z-index:4;top:0;right:-4px;bottom:0;width:8px;cursor:col-resize;touch-action:none}.pg-tree-resizer:hover,.pg-tree-resizer:focus-visible{background:#4869d633;outline:none}
 .pg-tree header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid #e6ebf5}.pg-tree header strong{font-size:14px}.pg-tree-hidden{display:flex;align-items:center;gap:3px;font-size:11px;color:#6b7d99;white-space:nowrap}.pg-tree-hidden input{accent-color:#315aa4}
 .pg-tree header button{border:1px solid #ced9e7;background:#fff;border-radius:6px;padding:2px 8px;color:#4b6288}
 .pg-tree-path{display:flex;flex-wrap:wrap;gap:2px;padding:6px 10px;border-bottom:1px solid #eef2f8;font-size:12px;color:#5d718f}.pg-tree-path button{border:0;background:none;color:#216ad2;padding:2px;font-size:12px}
-.pg-tree-items{flex:1;overflow:auto;padding:4px 6px}.pg-tree-items details{margin:1px 0}.pg-tree-items summary{cursor:pointer;list-style:none}.pg-tree-items summary::-webkit-details-marker{display:none}.pg-tree-items .pg-tree-children{padding-left:14px}
-.pg-tree-item{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;text-align:left;padding:4px 6px;border-radius:5px;color:#344d74;font-size:13px;overflow-wrap:anywhere}.pg-tree-item:hover{background:#eef3fd}
-.pg-tree-item:before{content:"▤";color:#8093ae;flex:none}.pg-tree-items summary .pg-tree-item:before{content:"▱";color:#bb851c}
+.pg-tree-items{flex:1;min-height:0;overflow:auto;padding:4px 12px 18px}.pg-tree-items details{margin:1px 0}.pg-tree-items summary{display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;color:#3c5374;font-size:14px;padding:7px 0;line-height:1.6}.pg-tree-items summary::-webkit-details-marker{display:none}.pg-tree-items summary:before{content:"▸";width:8px;flex:none;font-size:11px}.pg-tree-items details[open]>summary:before{content:"▾"}.pg-tree-items summary:hover,.pg-tree-file-row:hover{background:#edf3ff;border-radius:5px}.pg-tree-items .pg-tree-children{padding-left:14px;border-left:1px solid #e5eaf2;margin-left:4px}
+.pg-tree-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pg-file-icon{display:inline-block;width:23px;flex:none;font-size:17px;vertical-align:baseline}.pg-folder-icon{position:relative;width:18px;height:13px;margin-right:7px;border-radius:2px;background:linear-gradient(#b1ecff,#61c3e9 50%,#4cadd9);font-size:0;flex:none}.pg-folder-icon:before{content:"";position:absolute;left:0;top:-3px;width:8px;height:4px;border-radius:2px 2px 0 0;background:#86cfee}.pg-folder-icon:after{content:"";position:absolute;left:1px;right:1px;top:1px;height:1px;background:#e9faff}
+.pg-tree-file-row{display:flex;align-items:center;flex-wrap:wrap;border-radius:4px}.pg-tree-file{display:flex;align-items:center;flex:1;min-width:0;gap:4px;overflow-wrap:anywhere;border:0;background:transparent;text-align:left;font-size:14px;padding:7px 0 7px 13px;line-height:1.6;color:#526781}.pg-tree-file:hover{background:#edf3ff}.pg-tree-meta{display:flex;flex:0 0 100%;order:10;justify-content:space-between;gap:1px;padding:0 4px 4px 28px;color:#8190a6;font-size:10px;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}.pg-tree-meta>span{font-family:monospace}.pg-tree-meta>span{opacity:0;transition:opacity .15s}.pg-tree-items summary:hover>.pg-tree-meta>span,.pg-tree-items summary:focus-within>.pg-tree-meta>span,.pg-tree-file-row:hover>.pg-tree-meta>span,.pg-tree-file-row:focus-within>.pg-tree-meta>span{opacity:1}
+.pg-tree-action{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;min-width:26px;flex:none;padding:3px!important;margin:0 2px;border:0;background:transparent;color:#56729b;border-radius:4px;opacity:0}.pg-tree-action svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.pg-tree-items summary:hover>.pg-tree-action,.pg-tree-items summary:focus-within>.pg-tree-action,.pg-tree-file-row:hover>.pg-tree-action,.pg-tree-file-row:focus-within>.pg-tree-action{opacity:1}.pg-tree-action:hover{background:#dce7fa}.pg-tree-items [draggable=true]{cursor:grab}.pg-tree-items [draggable=true]:active{cursor:grabbing}.pg-upload-target{outline:2px dashed #4d79dd;background:#edf3ff}.pg-tree-progress{padding:8px 12px;font-size:12px;overflow-wrap:anywhere}.pg-tree-progress progress{display:block;width:100%;margin-top:6px}
+.pg-path-drop{border-color:#4a70e8!important;box-shadow:0 0 0 3px #4a70e82a!important}
 .pg-tree-hint{margin:0;padding:6px 10px;border-top:1px solid #eef2f8;color:#8a99b1;font-size:11px}
+.pg-button-notice{position:fixed;z-index:30;max-width:min(420px,90vw);padding:7px 11px;border-radius:7px;background:#203451;color:white;font-size:12px;box-shadow:0 3px 16px #2034512a;overflow-wrap:anywhere}
+.pg-edit-dialog{width:min(720px,94vw);border:1px solid #b5bfce;border-radius:12px;padding:20px;color:#293953}.pg-edit-dialog::backdrop{background:#0f1d3355}.pg-edit-dialog form{display:grid;gap:10px}.pg-edit-dialog label{display:grid;gap:6px;font-size:14px}.pg-edit-dialog textarea{width:100%;resize:vertical;padding:10px;border:1px solid #cbd5e2;border-radius:8px;font:14px/1.6 ui-monospace,monospace}.pg-edit-dialog button{padding:7px 12px;border:1px solid #d6e0f7;border-radius:8px;background:#fff;color:#2c456b}.pg-edit-dialog button.primary{background:#365bd7;border-color:#365bd7;color:#fff}
 #pg-config-dialog{width:min(580px,94vw);border:1px solid #b5bfce;border-radius:12px;padding:20px;color:#293953}#pg-config-dialog::backdrop{background:#0f1d3355}
 #pg-config-dialog h2{margin:0 0 14px;font-size:20px}#pg-config-dialog form{display:grid;gap:10px}
 #pg-config-dialog label{display:grid;gap:4px;font-size:13px;color:#405681}#pg-config-dialog input:not([type=checkbox]){font:inherit;padding:7px 9px;border:1px solid #a3b5ba;border-radius:6px;width:100%}
@@ -117,17 +125,18 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 .pg-model-list{display:grid;gap:4px;max-height:28vh;overflow:auto}.pg-model-list label{display:flex!important;align-items:center;gap:7px;color:#293953!important}
 .pg-model-fetch{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pg-model-hint{color:#64759a;font-size:12px}
 .pg-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
-@media(max-width:1000px){.pg-shell{height:auto;min-height:0;flex-wrap:wrap}.pg-workspace{height:calc(100dvh - 230px);min-height:480px}.pg-tree{width:100%;height:280px;order:3}.pg-history:not([hidden]){position:fixed;inset:70px auto 20px 12px;z-index:5;width:min(260px,84vw);box-shadow:6px 0 24px #1b2a341c}}
-@media(max-width:600px){.pg-banner{padding:18px;min-height:110px}.pg-art{display:none}.pg-log{padding:14px}.pg-shell{gap:8px}.pg-workspace{height:calc(100dvh - 320px);min-height:380px}.pg-toolbar{padding:7px 9px;gap:4px}.pg-toolbar button{padding:5px 8px;font-size:12px}}
+@media(hover:none){.pg-tree-action,.pg-tree-meta>span{opacity:1}}
+@media(max-width:1000px){.pg-shell{height:auto;min-height:0;flex-wrap:wrap}.pg-workspace{order:1;height:calc(100dvh - 175px);min-height:480px}.pg-tree{order:3;width:100%;height:280px}.pg-history:not([hidden]){position:fixed;inset:70px auto 20px 12px;z-index:5;width:min(260px,84vw);box-shadow:6px 0 24px #1b2a341c}.pg-tree-resizer{display:none}}
+@media(max-width:600px){.pg-log{width:calc(100% - 20px);padding:14px 0}.pg-shell{gap:0}.pg-workspace{height:calc(100dvh - 170px);min-height:380px}.pg-toolbar{padding:7px 9px;gap:4px}.pg-toolbar button{padding:5px 8px;font-size:12px}.pg-title-group{flex-basis:100%;margin:0 0 2px}.pg-status{order:1;flex-basis:100%;max-width:100%;margin:0;text-align:left}#pg-form{width:calc(100% - 20px);padding:8px}.pg-footer{width:calc(100% - 20px);text-align:left;padding:0 12px 6px}.pg-controls{gap:6px}.pg-controls button{padding:6px 8px}#pg-model{max-width:100%;flex:1;min-width:0}.pg-tree{width:100%}}
 </style>
 <main>
 <section id="login" aria-labelledby="login-title">
-<h1 id="login-title">登录巡栈</h1>
+<h1 id="login-title">登录栈控</h1>
 <form id="connect"><label for="secret">连接密钥</label>
 <input id="secret" type="password" autocomplete="off" required autofocus pattern="[0-9a-fA-F]{64}" placeholder="64 位十六进制密钥">
 <button id="submit-login" type="submit">登录</button></form>
 <p role="status" id="login-status"></p></section>
-<div id="management" hidden><header class="topbar"><strong class="brand"><span aria-hidden="true">▤</span>巡栈</strong><nav aria-label="主导航"><a href="#files" aria-current="page">▱　文件管理</a><a href="#shell">Shell</a><a href="#playground">✦　Playground</a><a href="#transfers">传输记录</a></nav><div class="account"><p role="status" id="status"></p><span class="avatar" aria-hidden="true">A</span><span>管理员</span><button id="disconnect">退出登录</button></div></header>
+<div id="management" hidden><header class="topbar"><strong class="brand"><span aria-hidden="true">▤</span>栈控</strong><nav aria-label="主导航"><a href="#files" aria-current="page">▱　文件管理</a><a href="#shell">Shell</a><a href="#playground">✦　Playground</a><a href="#transfers">传输记录</a></nav><div class="account"><p role="status" id="status"></p><span class="avatar" aria-hidden="true">A</span><span>管理员</span><button id="disconnect">退出登录</button></div></header>
 <div class="hero"><div><small id="target"></small><h1 id="management-title" tabindex="-1">文件管理</h1><p>浏览目录、编辑和传输文件。单文件上限 10 GiB。</p></div><div class="hero-folder" aria-hidden="true"><i></i></div></div>
 <section id="upload-records" hidden><h2>传输记录</h2><div id="upload-history"></div></section><section id="files"><div class="browser"><nav aria-label="目录树"><header class="tree-heading"><h2>目录</h2><button id="tree-refresh" aria-label="刷新目录树" title="刷新目录树">↻</button></header><div id="tree"></div><button id="workspace">文件工作区</button></nav><div id="file-panel"><div id="drop-cover" aria-hidden="true"><strong>松开以上传到当前目录</strong></div><div id="transfer" role="status" hidden><span id="transfer-text"></span><progress id="transfer-bar" max="100" aria-label="文件传输进度"></progress></div><div id="crumbs" aria-label="当前路径"></div><p>当前目录 <code id="path"></code></p>
 <div class="row"><button id="newfile">新建文本</button><button id="mkdir">新建目录</button><button id="up">上一级</button><button id="refresh">刷新</button><label class="upload-label">上传文件<input id="upload" type="file" multiple></label><button id="folder">上传文件夹</button></div><div class="row batch"><button id="bulk-download" disabled>下载所选</button><button id="bulk-delete" disabled>删除所选</button><label><input type="checkbox" id="show-hidden"> 显示隐藏项</label><small id="count" aria-live="polite">已选 0 项</small></div><div class="scroll-table"><table><thead><tr><th><input id="select-all" type="checkbox" aria-label="全选当前已加载项目"></th><th>名称</th><th>类型</th><th>大小</th><th title="所有者、所属组、其他用户的读写执行权限">读写权限</th><th>修改时间</th><th>操作</th></tr></thead><tbody id="items"></tbody></table><p id="empty" hidden>目录为空</p></div><button id="more" hidden>加载更多</button></div></div></section>
@@ -137,16 +146,15 @@ tr:has(td input:checked){background:#edf3ff}td:first-child,th:first-child{width:
 <select id="term-preset" aria-label="选择单次命令" hidden><option value="">选择命令</option><option>date</option><option>uname</option><option>whoami</option></select></header>
 <div class="term-screen"><div id="term-xterm" hidden></div><div id="term-log" role="log" aria-label="命令记录"></div><form id="shell-form"><label for="shell-command">shell $</label><input id="shell-command" aria-label="终端命令，按回车执行" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="任意命令，如 date; uname"></form></div></div></section>
 <section id="playground" hidden aria-labelledby="playground-title">
-<div class="pg-banner"><div><small id="pg-host"></small><h1 id="playground-title">Playground</h1><p>用自然语言查询服务器状态、执行命令和读取文件，回复会逐字显示。</p></div><div class="pg-art" aria-hidden="true">✦</div></div>
 <div class="pg-shell">
 <aside class="pg-history" id="pg-history" aria-label="历史会话" hidden><header><h2>历史会话</h2><button type="button" id="pg-history-close" aria-label="收起历史会话">×</button></header><div class="pg-history-list" id="pg-history-list"></div></aside>
 <div class="pg-workspace">
-<header class="pg-toolbar"><button type="button" id="pg-history-toggle" aria-controls="pg-history" aria-expanded="false">历史会话</button><button type="button" id="pg-new">＋ 新对话</button><button type="button" id="pg-tree-toggle" aria-controls="pg-tree" aria-expanded="false">目录树</button><button type="button" id="pg-config">模型设置</button><span class="pg-status" id="pg-status" role="status"></span></header>
+<header class="pg-toolbar"><div class="pg-title-group"><h1 id="playground-title">Playground</h1><small id="pg-host"></small></div><button type="button" id="pg-history-toggle" aria-controls="pg-history" aria-expanded="false">历史会话</button><button type="button" id="pg-new">＋ 新对话</button><button type="button" id="pg-tree-toggle" aria-controls="pg-tree" aria-expanded="false">目录树</button><button type="button" id="pg-config">模型设置</button></header>
 <div class="pg-transcript"><div class="pg-scroll" id="pg-scroll"><div class="pg-log" id="pg-log" role="log" aria-label="Playground 对话" aria-live="polite"></div></div><button type="button" class="pg-bottom" id="pg-bottom" aria-label="跳到最新消息" title="跳到最新消息" hidden>↓</button></div>
-<form id="pg-form"><textarea id="pg-prompt" rows="2" maxlength="8000" aria-label="管理请求" placeholder="询问服务器状态，或输入管理请求…"></textarea><div class="pg-controls"><button type="button" id="pg-clear">⌫ 清空对话</button><select id="pg-model" aria-label="对话模型"></select><button type="submit" class="primary" id="pg-send">发送 ↗</button></div></form>
+<form id="pg-form"><textarea id="pg-prompt" rows="2" maxlength="8000" aria-label="管理请求" placeholder="询问服务器状态，或输入管理请求…"></textarea><div class="pg-controls"><button type="button" id="pg-clear">⌫ 清空对话</button><span class="pg-status" id="pg-status" role="status"></span><select id="pg-model" aria-label="对话模型"></select><button type="button" id="pg-stop" hidden>停止生成</button><button type="submit" class="primary" id="pg-send">发送 ↗</button></div></form>
 <footer class="pg-footer"><small>Enter 发送 · Shift + Enter 换行</small></footer>
 </div>
-<aside class="pg-tree" id="pg-tree" aria-label="服务器目录树" hidden><header><strong>服务器目录</strong><label class="pg-tree-hidden" title="显示以点开头的隐藏项目"><input type="checkbox" id="pg-tree-show-hidden"> 显示隐藏</label><button type="button" id="pg-tree-refresh" aria-label="刷新目录树" title="刷新目录树">↻</button></header><nav class="pg-tree-path" id="pg-tree-path" aria-label="目录路径"></nav><div class="pg-tree-items" id="pg-tree-items"></div><p class="pg-tree-hint">点击项目把路径加入输入框</p></aside>
+<aside class="pg-tree" id="pg-tree" aria-label="服务器目录树"><div class="pg-tree-resizer" role="separator" aria-label="调整目录树宽度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="520" tabindex="0"></div><header><strong>服务器目录</strong><label class="pg-tree-hidden" title="显示以点开头的隐藏项目"><input type="checkbox" id="pg-tree-show-hidden"> 显示隐藏</label><button type="button" id="pg-tree-refresh" aria-label="刷新目录树" title="刷新目录树">↻</button></header><nav class="pg-tree-path" id="pg-tree-path" aria-label="目录路径"></nav><div class="pg-tree-items" id="pg-tree-items"></div><p class="pg-tree-hint">拖动文件路径到输入框；拖动文件到目录以上传</p></aside>
 </div>
 <dialog id="pg-config-dialog"><h2>模型配置</h2><form id="pg-config-form"><label>OpenAI 兼容 API 基础地址<input name="endpoint" type="url" required placeholder="https://api.openai.com/v1"></label><label>API Key<input name="key" type="password" autocomplete="new-password" placeholder="本地免密模型可留空"></label><fieldset><legend>加入 Playground 的模型</legend><div class="pg-model-list" id="pg-model-list"></div></fieldset><div class="pg-model-fetch"><button type="button" id="pg-fetch-models">刷新模型列表</button><span class="pg-model-hint" id="pg-model-hint" role="status"></span></div><label>手动添加模型 ID<input id="pg-custom-model" maxlength="200"></label><button type="button" id="pg-add-model">加入模型</button><div class="pg-dialog-actions"><button type="button" id="pg-config-cancel">取消</button><button type="submit" class="primary">保存配置</button></div></form></dialog>
 </section>

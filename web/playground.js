@@ -7,7 +7,7 @@
 
 const $id = id => document.getElementById(id);
 
-export function initPlayground({ getKey, call, encode, decode }) {
+export function initPlayground({ getKey, call, encode, decode, files = {} }) {
   const els = {
     section: $id("playground"),
     host: $id("pg-host"),
@@ -32,6 +32,7 @@ export function initPlayground({ getKey, call, encode, decode }) {
     clear: $id("pg-clear"),
     model: $id("pg-model"),
     send: $id("pg-send"),
+    stop: $id("pg-stop"),
     dialog: $id("pg-config-dialog"),
     configForm: $id("pg-config-form"),
     modelList: $id("pg-model-list"),
@@ -51,7 +52,12 @@ export function initPlayground({ getKey, call, encode, decode }) {
   let saving = Promise.resolve();
   let historyRevision = 0;
   let followLatest = true;
-  let treeBase = "";
+  const treeStorageKey = "xunzhan.playground.tree.v1";
+  let savedTree = {};
+  try { savedTree = JSON.parse(sessionStorage.getItem(treeStorageKey) || "{}"); } catch {}
+  let treeBase = savedTree.base || "";
+  let treePath = savedTree.path || "";
+  const expandedTree = new Set(savedTree.expanded || []);
   let treeLoaded = false;
   let compositionEndedAt = -Infinity;
 
@@ -119,10 +125,18 @@ export function initPlayground({ getKey, call, encode, decode }) {
     return body;
   }
 
-  function actionButton(label, title, handler) {
+  const actionPaths = {
+    copy: "M8 8h12v13H8z M16 5V3H3v13h2",
+    source: "m7 8-4 4 4 4 m10-8 4 4-4 4 m-4-12-3 16",
+    retry: "M20 5v5h-5 M20 10a8 8 0 1 0 0 5",
+    edit: "m4 16-1 5 5-1L20 8l-4-4z M14 6l4 4",
+    delete: "M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
+  };
+  function actionButton(action, title, handler) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = label;
+    button.dataset.replyAction = action;
+    button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${actionPaths[action]}"></path></svg>`;
     button.title = title;
     button.setAttribute("aria-label", title);
     button.onclick = handler;
@@ -140,8 +154,18 @@ export function initPlayground({ getKey, call, encode, decode }) {
     const { role, text, meta } = row.turn;
     const label = document.createElement("strong");
     label.textContent = role === "user" ? "你" : "AI";
+    row.className = "pg-turn pg-" + role;
     row.replaceChildren(label, content(role, text));
-    if (role === "user") return;
+    if (role === "user") {
+      const footer = document.createElement("div");
+      footer.className = "pg-user-meta pg-reply-tools";
+      footer.append(actionButton("copy", "复制问题", () => copyText(row.turn.text)));
+      const time = document.createElement("time");
+      time.textContent = meta?.completed ? new Date(meta.completed).toLocaleTimeString("zh-CN", { hour12: false }) : "时间未记录";
+      footer.append(time);
+      row.append(footer);
+      return;
+    }
     const info = document.createElement("small");
     info.className = "pg-usage";
     const parts = [];
@@ -154,10 +178,11 @@ export function initPlayground({ getKey, call, encode, decode }) {
     const tools = document.createElement("div");
     tools.className = "pg-reply-tools";
     tools.append(
-      actionButton("复制", "复制回复", () => copyText(row.turn.text)),
-      actionButton("原文", "查看 Markdown 原文", () => toggleSource(row)),
-      actionButton("重试", "重新生成这条回复", () => retryTurn(row)),
-      actionButton("删除", "删除这条回复", () => deleteTurn(row)),
+      actionButton("copy", "复制回复", () => copyText(row.turn.text)),
+      actionButton("source", "查看 Markdown 原文", () => toggleSource(row)),
+      actionButton("retry", "重新生成这条回复", () => retryTurn(row)),
+      actionButton("edit", "编辑回复", () => editReply(row)),
+      actionButton("delete", "删除这条回复", () => deleteTurn(row)),
     );
     row.append(info, tools);
   }
@@ -168,6 +193,44 @@ export function initPlayground({ getKey, call, encode, decode }) {
     const next = content(showingSource ? "assistant" : "user", row.turn.text);
     next.dataset.source = String(!showingSource);
     currentBody.replaceWith(next);
+  }
+
+  function editReply(row) {
+    if (busy) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "pg-edit-dialog";
+    const form = document.createElement("form");
+    form.method = "dialog";
+    const label = document.createElement("label");
+    label.textContent = "回复原文";
+    const textarea = document.createElement("textarea");
+    textarea.rows = 12;
+    textarea.value = row.turn.text;
+    textarea.setAttribute("aria-label", "回复原文");
+    const buttons = document.createElement("div");
+    buttons.className = "pg-dialog-actions";
+    const cancel = document.createElement("button");
+    cancel.value = "cancel";
+    cancel.textContent = "取消";
+    const saveButton = document.createElement("button");
+    saveButton.value = "save";
+    saveButton.className = "primary";
+    saveButton.textContent = "保存";
+    label.append(textarea);
+    buttons.append(cancel, saveButton);
+    form.append(label, buttons);
+    dialog.append(form);
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => {
+      if (dialog.returnValue === "save" && textarea.value.trim()) {
+        row.turn.text = textarea.value.trim();
+        renderTurn(row);
+        save();
+      }
+      dialog.remove();
+    }, { once: true });
+    dialog.showModal();
+    textarea.focus();
   }
 
   async function copyText(text) {
@@ -233,11 +296,15 @@ export function initPlayground({ getKey, call, encode, decode }) {
     hint.textContent = "想了解这台服务器的什么？";
     const chips = document.createElement("div");
     chips.className = "pg-chips";
-    for (const prompt of ["查看主目录", "查询系统信息", "查看磁盘占用"]) {
+    for (const prompt of ["查看显卡信息", "列出已停止的容器", "查看主目录"]) {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "pg-chip";
-      chip.textContent = prompt;
+      chip.append(document.createTextNode(prompt));
+      const arrow = document.createElement("span");
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "›";
+      chip.append(arrow);
       chip.onclick = () => {
         els.prompt.value = prompt;
         els.prompt.focus({ preventScroll: true });
@@ -252,11 +319,14 @@ export function initPlayground({ getKey, call, encode, decode }) {
 
   let busy = false;
 
+  els.stop.onclick = () => controller?.abort();
+
   function setBusy(on) {
     busy = on;
     els.historyList.inert = on;
     els.clear.disabled = on;
-    els.send.disabled = on;
+    els.send.hidden = on;
+    els.stop.hidden = !on;
     els.config.disabled = on;
     els.newChat.disabled = on;
     els.historyToggle.disabled = on;
@@ -724,15 +794,182 @@ export function initPlayground({ getKey, call, encode, decode }) {
 
   // ---------------------------------------------------------------- file tree
 
+  const svgPaths = {
+    download: "M12 3v12 m-5-5 5 5 5-5 M4 16v5h16v-5",
+    edit: "m4 16-1 5 5-1L20 8l-4-4z M14 6l4 4",
+    delete: "M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
+  };
+  let uploadingTree = false;
+
+  function rememberTree() {
+    try {
+      sessionStorage.setItem(treeStorageKey, JSON.stringify({
+        path: treePath, base: treeBase, expanded: [...expandedTree], hidden: els.tree.hidden,
+        showHidden: els.showHidden.checked, width: els.tree.style.getPropertyValue("--pg-tree-width"),
+      }));
+    } catch {}
+  }
+
+  function fileIcon(name, directory) {
+    const ext = name.split(".").pop().toLowerCase();
+    let symbol = "📄", type = "文件";
+    if (directory) { symbol = "📁"; type = "文件夹"; }
+    else if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp"].includes(ext)) { symbol = "🖼️"; type = "图片"; }
+    else if (["zip", "tar", "gz", "xz", "bz2", "7z", "rar"].includes(ext)) { symbol = "📦"; type = "压缩包"; }
+    else if (["js", "ts", "jsx", "tsx", "py", "rs", "go", "java", "c", "cpp", "h", "html", "css", "sh"].includes(ext)) { symbol = "📜"; type = "代码"; }
+    else if (["json", "yaml", "yml", "toml", "ini", "conf", "xml", "env"].includes(ext)) { symbol = "⚙️"; type = "配置文件"; }
+    else if (["mp4", "mkv", "webm", "mov", "avi"].includes(ext)) { symbol = "🎞️"; type = "视频"; }
+    else if (["mp3", "wav", "flac", "ogg", "m4a"].includes(ext)) { symbol = "🎵"; type = "音频"; }
+    else if (["pdf", "doc", "docx", "md", "txt"].includes(ext)) { symbol = "📝"; type = "文档"; }
+    const icon = document.createElement("span");
+    icon.className = "pg-file-icon" + (directory ? " pg-folder-icon" : "");
+    icon.textContent = symbol;
+    icon.title = type;
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+  }
+
+  function treeMetadata(entry) {
+    const info = document.createElement("span");
+    info.className = "pg-tree-meta";
+    const permission = document.createElement("span");
+    permission.textContent = entry.permissions || "—";
+    permission.title = "权限（所有者 / 用户组 / 其他用户）";
+    const modified = document.createElement("time");
+    if (entry.modified != null) {
+      const date = new Date(entry.modified * 1000);
+      modified.dateTime = date.toISOString();
+      modified.textContent = date.toLocaleString("zh-CN", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false,
+      });
+    } else modified.textContent = "时间未知";
+    info.append(permission, modified);
+    return info;
+  }
+
+  function treeAction(action, title, handler) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pg-tree-action";
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${svgPaths[action]}"></path></svg>`;
+    button.onclick = async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (uploadingTree) return;
+      button.disabled = true;
+      try { await handler(); }
+      catch (error) { treeNotice(button, error.message); }
+      finally { button.disabled = false; }
+    };
+    return button;
+  }
+
+  function treeNotice(anchor, message) {
+    setStatus(message);
+    const rect = anchor.getBoundingClientRect();
+    const tip = document.createElement("span");
+    tip.className = "pg-button-notice";
+    tip.textContent = message;
+    document.body.append(tip);
+    tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, rect.left + rect.width / 2 - tip.offsetWidth / 2)) + "px";
+    tip.style.top = Math.max(8, rect.top - tip.offsetHeight - 8) + "px";
+    setTimeout(() => tip.remove(), 2200);
+  }
+
+  function treeItemActions(entry, full, parent, container) {
+    const directory = entry.kind === "dir";
+    const actions = [];
+    if (!directory && entry.kind === "file" && entry.bytes <= 4 * 1024 ** 2 && files.edit) {
+      actions.push(treeAction("edit", "编辑 " + entry.name, () => files.edit(full)));
+    }
+    if ((directory || entry.kind === "file") && files.download) {
+      actions.push(treeAction("download", directory ? "下载文件夹" : "下载文件", () => files.download(full, entry.name, directory)));
+    }
+    if ((directory || entry.kind === "file") && files.remove) {
+      actions.push(treeAction("delete", "删除 " + entry.name, async () => {
+        if (!confirm("删除「" + entry.name + "」？" + (directory ? "目录内的所有内容会一并删除。" : "此操作无法撤销。"))) return;
+        await files.remove(full, directory);
+        await loadTree(parent, container);
+      }));
+    }
+    return actions;
+  }
+
+  async function uploadTreeFiles(fileList, destination, container) {
+    if (uploadingTree) { setStatus("正在上传，请等待完成"); return; }
+    if (!files.upload) { setStatus("上传暂不可用"); return; }
+    const selected = [...fileList];
+    if (!selected.length) return;
+    uploadingTree = true;
+    const progressBox = document.createElement("div");
+    progressBox.className = "pg-tree-progress";
+    const label = document.createElement("span");
+    const bar = document.createElement("progress");
+    bar.max = 100;
+    progressBox.append(label, bar);
+    els.tree.querySelector("header").after(progressBox);
+    const total = selected.reduce((sum, file) => sum + file.size, 0);
+    let done = 0;
+    const errors = [];
+    try {
+      for (const file of selected) {
+        const path = [destination, file.name].filter(Boolean).join("/");
+        try {
+          label.textContent = file.name;
+          await files.upload(file, path, (loaded, size) => {
+            const percent = total ? Math.min(100, Math.floor((done + loaded) / total * 100)) : 100;
+            bar.value = percent;
+            label.textContent = file.name + " · " + percent + "%";
+          });
+        } catch (error) { errors.push(file.name + "：" + error.message); }
+        done += file.size;
+      }
+      bar.value = 100;
+      label.textContent = errors.length ? errors.join("；") : "上传完成";
+      await loadTree(destination, container);
+      if (!errors.length) setTimeout(() => progressBox.remove(), 2200);
+    } finally {
+      uploadingTree = false;
+      if (!errors.length) setTimeout(() => progressBox.remove(), 2200);
+    }
+  }
+
+  function setupTreeDrop(target, path, container = els.treeItems, openTarget = () => {}) {
+    target.addEventListener("dragover", event => {
+      if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      target.classList.add("pg-upload-target");
+    });
+    target.addEventListener("dragleave", event => {
+      if (!target.contains(event.relatedTarget)) target.classList.remove("pg-upload-target");
+    });
+    target.addEventListener("drop", event => {
+      const dropped = [...event.dataTransfer.files];
+      if (!dropped.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      target.classList.remove("pg-upload-target");
+      const destination = typeof path === "function" ? path() : path;
+      showTreePath(destination);
+      openTarget();
+      uploadTreeFiles(dropped, destination, container);
+    });
+  }
+
   function showTreePath(path) {
-    treeBase = path;
+    treePath = path;
+    rememberTree();
     const parts = path.split("/").filter(Boolean);
     els.treePath.replaceChildren();
     const crumb = (label, target) => {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
-      button.title = target ? "/" + target : "/";
+      button.title = target ? "/" + target : "主目录";
       button.onclick = () => { showTreePath(target); loadTree(target, els.treeItems); };
       els.treePath.append(button);
     };
@@ -757,53 +994,94 @@ export function initPlayground({ getKey, call, encode, decode }) {
     els.prompt.focus({ preventScroll: true });
   }
 
+  function makeDraggable(element, path) {
+    element.draggable = true;
+    element.addEventListener("dragstart", event => {
+      event.stopPropagation();
+      event.dataTransfer.effectAllowed = "copy";
+      event.dataTransfer.setData("application/x-xunzhan-path", "/" + path);
+      event.dataTransfer.setData("text/plain", "/" + path);
+    });
+  }
+
+  const workspace = els.section.querySelector(".pg-workspace");
+  workspace.addEventListener("dragover", event => {
+    if (!Array.from(event.dataTransfer.types).includes("application/x-xunzhan-path") || els.prompt.disabled) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    els.form.classList.add("pg-path-drop");
+  });
+  workspace.addEventListener("dragleave", event => {
+    if (!workspace.contains(event.relatedTarget)) els.form.classList.remove("pg-path-drop");
+  });
+  workspace.addEventListener("drop", event => {
+    els.form.classList.remove("pg-path-drop");
+    const path = event.dataTransfer.getData("application/x-xunzhan-path");
+    if (!path || els.prompt.disabled) return;
+    event.preventDefault();
+    insertPath(path.replace(/^\//, ""));
+  });
+
   async function loadTree(path, container) {
     if (!connected()) return;
     container.textContent = "正在读取…";
     try {
-      const page = await call(key(), {
-        op: "home",
-        path: path || ".",
-        hide_hidden: !els.showHidden.checked,
-      });
+      let after = null;
+      let entries = [];
+      do {
+        const page = await call(key(), {
+          op: "home", path: path || ".", after,
+          hide_hidden: !els.showHidden.checked,
+        });
+        entries.push(...page.entries);
+        after = page.next || null;
+      } while (after);
+      if (container === els.treeItems) treeBase = path;
       container.replaceChildren();
-      for (const entry of page.entries) {
+      for (const entry of entries) {
         const full = path ? path + "/" + entry.name : entry.name;
         if (entry.kind === "dir") {
           const details = document.createElement("details");
           const summary = document.createElement("summary");
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "pg-tree-item";
-          button.textContent = entry.name;
-          button.title = "/" + full;
-          button.onclick = event => {
-            event.preventDefault();
-            showTreePath(full);
-            insertPath(full);
-          };
-          summary.append(button);
+          const icon = fileIcon(entry.name, true);
+          const name = document.createElement("span");
+          name.className = "pg-tree-name";
+          name.textContent = entry.name;
+          summary.title = "/" + full;
+          summary.append(icon, name, treeMetadata(entry), ...treeItemActions(entry, full, path, container));
+          summary.onclick = () => showTreePath(full);
+          makeDraggable(summary, full);
           const children = document.createElement("div");
           children.className = "pg-tree-children";
           details.append(summary, children);
+          setupTreeDrop(summary, full, children, () => { details.open = true; details.dataset.loaded = "true"; });
           details.ontoggle = () => {
-            if (details.open && details.dataset.loaded !== "true") {
-              details.dataset.loaded = "true";
-              loadTree(full, children);
-            }
+            if (details.open) expandedTree.add(full); else expandedTree.delete(full);
+            rememberTree();
+            if (details.open && details.dataset.loaded !== "true") { details.dataset.loaded = "true"; loadTree(full, children); }
           };
+          if (expandedTree.has(full)) details.open = true;
           container.append(details);
         } else {
+          const row = document.createElement("div");
+          row.className = "pg-tree-file-row";
           const button = document.createElement("button");
           button.type = "button";
-          button.className = "pg-tree-item";
-          button.textContent = entry.name;
+          button.className = "pg-tree-file";
           button.title = "/" + full + " · " + (entry.bytes ?? 0) + " 字节";
-          button.onclick = () => insertPath(full);
-          container.append(button);
+          button.append(fileIcon(entry.name, false), document.createTextNode(entry.name));
+          button.onclick = async () => {
+            if (!files.preview) return;
+            try { await files.preview(full, entry.name); }
+            catch (error) { treeNotice(button, error.message); }
+          };
+          makeDraggable(button, full);
+          const actions = treeItemActions(entry, full, path, container);
+          row.append(button, treeMetadata(entry), ...actions);
+          container.append(row);
         }
       }
-      if (!page.entries.length) container.textContent = "没有项目";
+      if (!entries.length) container.textContent = "没有可见项目";
     } catch (error) {
       container.textContent = error.message;
       const retry = document.createElement("button");
@@ -824,20 +1102,51 @@ export function initPlayground({ getKey, call, encode, decode }) {
     treeLoaded = true;
     els.treeToggle.setAttribute("aria-expanded", "true");
     showTreePath(path);
+    rememberTree();
     loadTree(path, els.treeItems);
   }
+
+  const resizer = els.tree.querySelector(".pg-tree-resizer");
+  function resizeTree(width) {
+    const maximum = Math.min(520, Math.max(180, els.section.clientWidth - 360));
+    const value = Math.round(Math.max(180, Math.min(maximum, width)));
+    els.tree.style.setProperty("--pg-tree-width", value + "px");
+    resizer.setAttribute("aria-valuenow", String(value));
+    rememberTree();
+  }
+  resizer.onpointerdown = event => {
+    if (event.button !== 0 || matchMedia("(max-width:1000px)").matches) return;
+    event.preventDefault();
+    const start = event.clientX, width = els.tree.getBoundingClientRect().width;
+    resizer.setPointerCapture(event.pointerId);
+    resizer.onpointermove = move => resizeTree(width + start - move.clientX);
+    const finish = () => { resizer.onpointermove = null; };
+    resizer.onpointerup = finish;
+    resizer.onpointercancel = finish;
+    resizer.onlostpointercapture = finish;
+  };
+  resizer.onkeydown = event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const width = els.tree.getBoundingClientRect().width;
+    resizeTree(event.key === "Home" ? 220 : event.key === "End" ? 520 : width + (event.key === "ArrowLeft" ? 20 : -20));
+  };
+  if (/^\d+px$/.test(savedTree.width || "")) els.tree.style.setProperty("--pg-tree-width", savedTree.width);
+  resizer.setAttribute("aria-valuenow", String(Number.parseInt(els.tree.style.getPropertyValue("--pg-tree-width"), 10) || 280));
+  els.tree.hidden = Boolean(savedTree.hidden);
+  els.showHidden.checked = Boolean(savedTree.showHidden);
+  els.treeToggle.setAttribute("aria-expanded", String(!els.tree.hidden));
+  setupTreeDrop(els.treeItems, () => treePath);
 
   els.treeToggle.onclick = () => {
     const open = els.tree.hidden;
     els.tree.hidden = !open;
     els.treeToggle.setAttribute("aria-expanded", String(open));
-    if (open && !treeLoaded) {
-      treeLoaded = true;
-      loadTree(treeBase, els.treeItems);
-    }
+    rememberTree();
+    if (open && !treeLoaded) { treeLoaded = true; loadTree(treePath, els.treeItems); }
   };
-  els.treeRefresh.onclick = () => loadTree(treeBase, els.treeItems);
-  els.showHidden.onchange = () => loadTree(treeBase, els.treeItems);
+  els.treeRefresh.onclick = () => loadTree(treePath, els.treeItems);
+  els.showHidden.onchange = () => { rememberTree(); loadTree(treePath, els.treeItems); };
 
   els.historyToggle.onclick = () => {
     const open = els.history.hidden;
@@ -875,12 +1184,13 @@ export function initPlayground({ getKey, call, encode, decode }) {
     else { welcome(); alignTranscript(); }
     if (!els.tree.hidden) {
       treeLoaded = true;
-      loadTree(treeBase, els.treeItems);
+      loadTree(treePath, els.treeItems);
     }
   }
 
   return {
     open() { start(); },
     modelLabel() { return plural(config.model); },
+    refreshTree() { return loadTree(treePath, els.treeItems); },
   };
 }
