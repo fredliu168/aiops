@@ -23,7 +23,7 @@ if (mode === "client") {
     pages.set(route, {mime, data: await readFile(new URL("../web/" + file, import.meta.url))});
   }
 }
-const policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+const policy = "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
   `connect-src 'self' ws://${authority} wss://${authority}; ` +
   "object-src 'none'; frame-ancestors 'none'; base-uri 'none'";
 
