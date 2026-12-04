@@ -26,16 +26,16 @@ KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" cargo run --locked --release
 镜像内包含 Rust 服务、Node.js 22、Playground 的 npm 依赖和文件预览组件（file viewer），不需要在目标机安装 Rust 或 Node。构建需要能访问 crates.io 和 npm registry；国内网络可先配置 Cargo/npm 镜像或给 Docker 构建配置代理。
 
 ```sh
-./deploy/build-image.sh api-ssh:0.1.0
-# 等价于：docker build -t api-ssh:0.1.0 .
+./deploy/build-image.sh xingxun-aiops:0.1.0
+# 等价于：docker build -t xingxun-aiops:0.1.0 .
 ```
 
 离线导入到目标机：
 
 ```sh
-docker save api-ssh:0.1.0 | gzip > api-ssh-image.tar.gz
+docker save xingxun-aiops:0.1.0 | gzip > xingxun-aiops-image.tar.gz
 # 目标机
-docker load < api-ssh-image.tar.gz
+docker load < xingxun-aiops-image.tar.gz
 ```
 
 运行示例（服务只绑回环地址，通过 SSH 隧道访问）：
@@ -45,7 +45,7 @@ demo_dir=$(mktemp -d)
 mkdir "$demo_dir/data"
 (umask 077 && openssl rand -hex 32 > "$demo_dir/key")
 sudo chown 65532:65532 "$demo_dir/data" "$demo_dir/key"
-docker run -d --name api-ssh-test --restart unless-stopped --read-only   --cap-drop ALL --security-opt no-new-privileges   -p 127.0.0.1:18010:8010   --mount "type=bind,src=$demo_dir/data,dst=/data"   --mount "type=bind,src=$demo_dir/key,dst=/run/secrets/api-key,readonly"   api-ssh:0.1.0
+docker run -d --name xingxun-aiops-test --restart unless-stopped --read-only   --cap-drop ALL --security-opt no-new-privileges   -p 127.0.0.1:18010:8010   --mount "type=bind,src=$demo_dir/data,dst=/data"   --mount "type=bind,src=$demo_dir/key,dst=/run/secrets/api-key,readonly"   xingxun-aiops:0.1.0
 curl --fail http://127.0.0.1:18010/health
 ```
 
@@ -94,4 +94,4 @@ node tests/smoke.mjs
 
 在「浏览器」输入公网网址并点击「打开交互浏览器」。网页在服务器上的 Firefox 中运行，可使用 JavaScript、表单、密码登录和站内跳转。地址栏留空会打开空白页。通过本机 SSH 隧道或 HTTPS 使用此功能。每个连接使用独立临时配置，结束会话、刷新管理页面或断开连接都会清除该浏览器的 Cookie 和站点数据。每台服务器最多同时运行两个会话，单次最长一小时。
 
-当前交互模式配套于 Linux 宿主机的 api-ssh 服务，工作目录为 `/opt/api-ssh`。安装 Docker、nsenter、iptables 和 ip 后，在宿主机执行 `sudo sh deploy/browser/install.sh` 安装浏览器镜像、会话启动脚本及 noVNC 前端资源。服务进程需要运行宿主机启动脚本的权限。浏览器以普通用户运行，临时配置位于内存文件系统，对外访问限公网 IPv4 的 HTTP/HTTPS 标准端口。远程画面和键鼠输入经 AES-256-GCM 逐帧加密后通过同源 WebSocket 传输。每次会话用 HKDF-SHA-256 分别派生收发密钥，并校验帧序号和认证标签。使用反向代理时需保留 Host 并转发 WebSocket Upgrade。
+当前交互模式配套于 Linux 宿主机的星巡 AIOps 服务，工作目录为 `/opt/xingxun-aiops`。安装 Docker、nsenter、iptables 和 ip 后，在宿主机执行 `sudo sh deploy/browser/install.sh` 安装浏览器镜像、会话启动脚本及 noVNC 前端资源。服务进程需要运行宿主机启动脚本的权限。浏览器以普通用户运行，临时配置位于内存文件系统，对外访问限公网 IPv4 的 HTTP/HTTPS 标准端口。远程画面和键鼠输入经 AES-256-GCM 逐帧加密后通过同源 WebSocket 传输。每次会话用 HKDF-SHA-256 分别派生收发密钥，并校验帧序号和认证标签。使用反向代理时需保留 Host 并转发 WebSocket Upgrade。

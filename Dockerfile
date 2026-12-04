@@ -32,7 +32,7 @@ RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi
 RUN npm pack @file-viewer/web-full@3.3.7 --pack-destination /tmp --silent && mkdir file-viewer && tar -xzf /tmp/file-viewer-web-full-3.3.7.tgz -C file-viewer --strip-components=2 package/dist && rm /tmp/file-viewer-web-full-3.3.7.tgz
 COPY playground/package.json playground/package-lock.json ./playground/
 RUN cd playground && npm ci --omit=dev --ignore-scripts
-COPY --from=build /src/target/release/api-ssh /usr/local/bin/api-ssh
+COPY --from=build /src/target/release/xingxun-aiops /usr/local/bin/xingxun-aiops
 COPY playground/agent.mjs playground/models.mjs ./playground/
 # The worker runs as an unprivileged UID; keep its sources readable.
 RUN chmod -R a+rX /app/playground
@@ -42,4 +42,4 @@ USER 65532:65532
 EXPOSE 8010
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:8010/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-ENTRYPOINT ["/usr/local/bin/api-ssh"]
+ENTRYPOINT ["/usr/local/bin/xingxun-aiops"]

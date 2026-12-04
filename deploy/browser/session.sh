@@ -15,7 +15,7 @@ if [ "${2:-}" = stop ]; then cleanup; exit; fi
 install -d -m 0700 /run/xingxun-browser
 install -d -m 0700 -o 1000 -g 1000 "$dir"
 trap cleanup EXIT
-docker run -d --rm --name "$name" --network bridge --cap-drop ALL --security-opt no-new-privileges --read-only --memory 1g --cpus 1.5 --pids-limit 320 --shm-size 192m --tmpfs /tmp:rw,nosuid,nodev,size=300m,mode=1777 --sysctl net.ipv6.conf.all.disable_ipv6=1 --mount "type=bind,src=$dir,dst=/session" api-ssh:interactive-browser >/dev/null
+docker run -d --rm --name "$name" --network bridge --cap-drop ALL --security-opt no-new-privileges --read-only --memory 1g --cpus 1.5 --pids-limit 320 --shm-size 192m --tmpfs /tmp:rw,nosuid,nodev,size=300m,mode=1777 --sysctl net.ipv6.conf.all.disable_ipv6=1 --mount "type=bind,src=$dir,dst=/session" xingxun-aiops:interactive-browser >/dev/null
 pid=$(docker inspect --format '{{.State.Pid}}' "$name")
 rule(){ nsenter -t "$pid" -n iptables "$@"; }
 rule -P OUTPUT DROP

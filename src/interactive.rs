@@ -11,7 +11,7 @@ static TICKETS: LazyLock<Mutex<HashMap<String, (Instant, String)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SLOTS: Semaphore = Semaphore::const_new(2);
 const TTL: Duration = Duration::from_secs(30);
-const HELPER: &str = "/opt/api-ssh/browser-session.sh";
+const HELPER: &str = "/opt/xingxun-aiops/browser-session.sh";
 
 pub(super) fn ticket(url: String) -> io::Result<Value> {
     let url = if url.is_empty() {

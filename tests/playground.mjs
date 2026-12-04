@@ -90,12 +90,12 @@ await once(probe,"listening");
 const port = probe.address().port;
 await new Promise(resolve => probe.close(resolve));
 const base = "http://127.0.0.1:" + port;
-const dir = await mkdtemp(join(tmpdir(),"api-ssh-playground-"));
+const dir = await mkdtemp(join(tmpdir(),"xingxun-aiops-playground-"));
 const secret = randomBytes(32).toString("hex");
 await mkdir(join(dir,"data"));
 await writeFile(join(dir,"data","hello.txt"),"FILE_TOOL_OK");
 await writeFile(join(dir,"key"),secret,{mode:0o600});
-const child = spawn("target/debug/api-ssh",[],{env:{...process.env,
+const child = spawn("target/debug/xingxun-aiops",[],{env:{...process.env,
   LISTEN:"127.0.0.1:"+port,KEY_FILE:join(dir,"key"),BROWSE_HOME:join(dir,"data"),FILE_ROOT:join(dir,"data"),
   PLAYGROUND_DB:join(dir,"playground.sqlite3")}});
 try {

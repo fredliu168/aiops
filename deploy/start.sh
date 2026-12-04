@@ -12,12 +12,12 @@ if [ -f service.pid ] && kill -0 "$(cat service.pid)" 2>/dev/null; then
   kill "$(cat service.pid)" 2>/dev/null || true
   sleep 0.8
 fi
-setsid ./api-ssh >service.log 2>&1 </dev/null &
+setsid ./xingxun-aiops >service.log 2>&1 </dev/null &
 i=0
 while [ "$i" -lt 20 ]; do
   if curl -fsS "http://127.0.0.1:18013/health" >/dev/null 2>&1; then
     pid=$(ss -ltnp 2>/dev/null | sed -n 's/.*127\.0\.0\.1:18013.*pid=\([0-9]*\).*/\1/p' | head -1)
-    [ -n "$pid" ] || pid=$(pgrep -f "$PWD/api-ssh" | head -1)
+    [ -n "$pid" ] || pid=$(pgrep -f "$PWD/xingxun-aiops" | head -1)
     [ -n "$pid" ] && echo "$pid" > service.pid
     echo " OK (pid ${pid:-unknown})"
     exit 0
