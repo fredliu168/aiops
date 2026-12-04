@@ -114,10 +114,18 @@ pub struct Turn {
 
 #[derive(Deserialize, Serialize, Clone)]
 struct ReplyMeta {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    process: Vec<ProcessEntry>,
     completed: u64,
     elapsed: u64,
     input: Option<u64>,
     output: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+struct ProcessEntry {
+    kind: String,
+    text: String,
 }
 
 #[derive(Deserialize)]

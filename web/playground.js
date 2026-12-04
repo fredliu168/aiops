@@ -201,6 +201,20 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     }
     row.className = "pg-turn pg-" + role;
     row.replaceChildren(content(role, text));
+    if (meta?.process?.length) {
+      const details = document.createElement("details");
+      details.className = "pg-process";
+      const summary = document.createElement("summary");
+      summary.textContent = "思考与执行过程";
+      const body = document.createElement("div");
+      for (const entry of meta.process) {
+        const item = document.createElement(entry.kind === "tool" ? "p" : "pre");
+        item.textContent = entry.text;
+        body.append(item);
+      }
+      details.append(summary, body);
+      row.prepend(details);
+    }
     const info = document.createElement("small");
     info.className = "pg-usage";
     const parts = [];
@@ -653,9 +667,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
         if (!draft) {
           draft = document.createElement("div");
           draft.className = "pg-turn";
-          const label = document.createElement("strong");
-          label.textContent = "AI";
-          draft.append(label, document.createElement("p"));
+          draft.append(document.createElement("p"));
           details.after(draft);
         }
         draft.lastChild.append(document.createTextNode(event.text));
@@ -665,12 +677,15 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       }, controller.signal);
       draft?.remove();
       beginOutput();
+      reply.meta = {...reply.meta, process:Array.from(content.children, item => ({
+        kind:item.tagName === "P" ? "tool" : "thinking", text:item.textContent
+      }))};
       const row = previous || add("assistant", reply.text, reply.meta);
       if (previous) {
         Object.assign(row.turn, { text: reply.text, meta: reply.meta });
         renderTurn(row);
       }
-      if (content.childElementCount) row.prepend(details); else details.remove();
+      details.remove();
       setStatus("");
       alignTranscript();
       save();
