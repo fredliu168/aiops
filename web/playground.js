@@ -412,7 +412,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       requestKey,
       encoder.encode(JSON.stringify({
         model: els.model.value || config.model,
-        messages: history.map(({ role, text }) => ({ role, text })),
+        messages: history.slice(-24).map(({ role, text }) => ({ role, text })),
       })),
     );
     const response = await fetch("/v1/playground", {
