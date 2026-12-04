@@ -23,22 +23,36 @@ KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" cargo run --locked --release
 
 ## Linux 测试机镜像部署
 
-在有 Docker 的 Linux 测试机上，从项目目录执行。示例将服务端口绑定到回环地址。宿主机密钥和数据目录需要允许容器进程的 UID 65532 读取密钥、读写数据。
+镜像内包含 Rust 服务、Node.js 22、Playground 的 npm 依赖和文件预览组件（file viewer），不需要在目标机安装 Rust 或 Node。构建需要能访问 crates.io 和 npm registry；国内网络可先配置 Cargo/npm 镜像或给 Docker 构建配置代理。
 
 ```sh
-docker build -t api-ssh:0.1.0 .
+./deploy/build-image.sh api-ssh:0.1.0
+# 等价于：docker build -t api-ssh:0.1.0 .
+```
+
+离线导入到目标机：
+
+```sh
+docker save api-ssh:0.1.0 | gzip > api-ssh-image.tar.gz
+# 目标机
+docker load < api-ssh-image.tar.gz
+```
+
+运行示例（服务只绑回环地址，通过 SSH 隧道访问）：
+
+```sh
 demo_dir=$(mktemp -d)
 mkdir "$demo_dir/data"
 (umask 077 && openssl rand -hex 32 > "$demo_dir/key")
 sudo chown 65532:65532 "$demo_dir/data" "$demo_dir/key"
-docker run -d --name api-ssh-test --restart unless-stopped --read-only \
-  --cap-drop ALL --security-opt no-new-privileges \
-  -p 127.0.0.1:8010:8010 \
-  --mount "type=bind,src=$demo_dir/data,dst=/data" \
-  --mount "type=bind,src=$demo_dir/key,dst=/run/secrets/api-key,readonly" \
-  api-ssh:0.1.0
-curl --fail http://127.0.0.1:8010/health
+docker run -d --name api-ssh-test --restart unless-stopped --read-only   --cap-drop ALL --security-opt no-new-privileges   -p 127.0.0.1:18010:8010   --mount "type=bind,src=$demo_dir/data,dst=/data"   --mount "type=bind,src=$demo_dir/key,dst=/run/secrets/api-key,readonly"   api-ssh:0.1.0
+curl --fail http://127.0.0.1:18010/health
 ```
+
+- 数据目录挂载到 `/data`，Playground 的模型配置和历史会话保存在 `/data/.api-ssh/playground.sqlite3`。
+- `PLAYGROUND_DIR=/app/playground` 已在镜像里设置；AI 工作进程用镜像自带的 `node` 启动。
+- 文件管理页的「Docker 管理」需要访问宿主机 Docker；如要启用，额外挂载 `-v /var/run/docker.sock:/var/run/docker.sock`，并自行在镜像里安装 `docker` CLI（镜像未内置）。
+- 容器以 UID 65532 运行；宿主机密钥文件和数据目录需要允许该 UID 读取和写入。
 
 浏览器在管理员电脑运行时，可通过 SSH 本地转发访问内置网页。例如连接测试机后保持该会话打开。
 

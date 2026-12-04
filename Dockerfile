@@ -22,4 +22,6 @@ ENV BROWSE_HOME=/data LISTEN=0.0.0.0:8010 FILE_ROOT=/data KEY_FILE=/run/secrets/
     PLAYGROUND_DIR=/app/playground
 USER 65532:65532
 EXPOSE 8010
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:8010/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 ENTRYPOINT ["/usr/local/bin/api-ssh"]
