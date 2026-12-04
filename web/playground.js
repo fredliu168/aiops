@@ -199,8 +199,12 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       row.replaceChildren(bubble, footer);
       return;
     }
-    row.className = "pg-turn pg-" + role;
-    row.replaceChildren(content(role, text));
+    row.className = "pg-assistant-row";
+    row.tabIndex = 0;
+    const replyBody = document.createElement("div");
+    replyBody.className = "pg-turn pg-assistant";
+    replyBody.append(content(role, text));
+    row.replaceChildren(replyBody);
     if (meta?.process?.length) {
       const details = document.createElement("details");
       details.className = "pg-process";
@@ -213,7 +217,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
         body.append(item);
       }
       details.append(summary, body);
-      row.prepend(details);
+      replyBody.prepend(details);
     }
     const info = document.createElement("small");
     info.className = "pg-usage";
@@ -237,7 +241,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
   }
 
   function toggleSource(row) {
-    const currentBody = row.querySelector(":scope > .pg-md, :scope > p");
+    const currentBody = row.querySelector(".pg-assistant > .pg-md, .pg-assistant > p");
     const showingSource = currentBody?.dataset.source === "true";
     const next = content(showingSource ? "assistant" : "user", row.turn.text);
     next.dataset.source = String(!showingSource);
