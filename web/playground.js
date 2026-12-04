@@ -629,6 +629,12 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       details.hidden = !content.childElementCount;
     }
     if (previous) previous.before(details); else els.log.append(details);
+    // Wait for the process panel to enter layout before moving the transcript.
+    requestAnimationFrame(() => {
+      if (!followLatest || !details.isConnected) return;
+      els.scroll.scrollTo({top:els.scroll.scrollHeight, behavior:"smooth"});
+      els.bottom.hidden = true;
+    });
     let thinking = null;
     let draft = null;
     controller = new AbortController();
