@@ -679,6 +679,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
 
   els.form.onsubmit = async event => {
     event.preventDefault();
+    if (uploadingTree) { setStatus("请等待附件上传完成"); return; }
     const text = els.prompt.value.trim();
     if (!text || busy) return;
     const requested = directoryRequest(text);
@@ -1067,6 +1068,52 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       event.dataTransfer.setData("text/plain", "/" + path);
     });
   }
+
+  async function uploadPromptAttachments(selected) {
+    if (!selected.length || busy || uploadingTree) return;
+    const destination = treeBase;
+    uploadingTree = true;
+    els.send.disabled = true;
+    setStatus("正在上传附件…");
+    try {
+      await files.uploadBatch(selected, destination);
+      for (const file of selected) insertPath([destination, file.name].filter(Boolean).join("/"));
+      setStatus("附件已上传，发送消息后可引用这些文件");
+    } catch (error) {
+      setStatus("附件上传失败：" + error.message);
+    } finally {
+      uploadingTree = false;
+      els.send.disabled = busy;
+    }
+  }
+  els.form.addEventListener("dragover", event => {
+    if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "copy";
+    els.form.classList.add("pg-path-drop");
+  });
+  els.form.addEventListener("dragleave", event => {
+    if (!els.form.contains(event.relatedTarget)) els.form.classList.remove("pg-path-drop");
+  });
+  els.form.addEventListener("drop", event => {
+    const selected = Array.from(event.dataTransfer.files);
+    if (!selected.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    els.form.classList.remove("pg-path-drop");
+    uploadPromptAttachments(selected);
+  });
+  els.prompt.addEventListener("paste", event => {
+    const images = Array.from(event.clipboardData?.items || [])
+      .filter(item => item.kind === "file" && item.type.startsWith("image/"))
+      .map(item => item.getAsFile()).filter(Boolean)
+      .map(file => new File([file], "粘贴图片-" + crypto.randomUUID() + "." +
+        (file.type.split("/")[1]?.replace("jpeg", "jpg") || "png"), {type:file.type}));
+    if (!images.length) return;
+    event.preventDefault();
+    uploadPromptAttachments(images);
+  });
 
   const workspace = els.section.querySelector(".pg-workspace");
   workspace.addEventListener("dragover", event => {
