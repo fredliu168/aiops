@@ -14,7 +14,7 @@ const receive = async () => JSON.parse((await input.next()).value);
 const result = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], details: {} });
 
 async function run() {
-  const { endpoint, model, key, messages, stream } = await receive();
+  const { endpoint, model, key, messages, stream, summarize } = await receive();
   const tools = [];
   for (const [name, description] of [
     ['list_directory', '列出服务账号主目录内的目录。~ 表示服务账号主目录，路径使用相对主目录的形式。每次返回最多 100 项，offset 为条目偏移。'],
@@ -70,7 +70,7 @@ async function run() {
       model: { api: 'openai-completions', provider: 'xunzhan', id: model, name: model,
         baseUrl: endpoint, input: ['text'], reasoning: false, contextWindow: 32768, maxTokens: 2048,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-      tools, systemPrompt: '你是星巡AI智能运维的 AI 运维助手。用中文回答。通过工具读取实际状态，不要编造结果。文件工具的范围是星巡AI智能运维服务账号主目录，~ 表示该主目录。用户要求切换或定位目录时，必须调用 navigate_directory 更新目录树。shell 命令以服务账号权限在宿主机执行，只为用户明确请求的事项运行命令，执行破坏性命令前先说明影响。区分已观察到的结果和待执行的操作。',
+      tools: summarize ? [] : tools, systemPrompt: '你是星巡AI智能运维的 AI 运维助手。用中文回答。通过工具读取实际状态，不要编造结果。文件工具的范围是星巡AI智能运维服务账号主目录，~ 表示该主目录。用户要求切换或定位目录时，必须调用 navigate_directory 更新目录树。shell 命令以服务账号权限在宿主机执行，只为用户明确请求的事项运行命令，执行破坏性命令前先说明影响。区分已观察到的结果和待执行的操作。',
     },
   });
   if (stream) agent.subscribe(event => {

@@ -395,7 +395,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     return decode(value);
   }
 
-  async function streamChat(history, onEvent, signal) {
+  async function streamChat(history, onEvent, signal, summarize = false) {
     if (!connected()) throw Error("未连接");
     const offering = await fetch("/v1/challenge", { method: "POST", cache: "no-store" });
     if (!offering.ok) throw Error("无法建立连接");
@@ -411,6 +411,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       { name: "AES-GCM", iv },
       requestKey,
       encoder.encode(JSON.stringify({
+        summarize,
         model: els.model.value || config.model,
         messages: history.slice(-24).map(({ role, text }) => ({ role, text })),
       })),
@@ -608,6 +609,27 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
 
   // ---------------------------------------------------------------- generation
 
+  async function compressHistory(signal) {
+    const bytes = encoder.encode(messages.map(m => m.text).join("")).length;
+    if (messages.length <= 20 && bytes < 48000) return;
+    setStatus("正在压缩历史对话…");
+    const keep = messages.length > 12 ? 10 : 2;
+    const count = Math.max(1, messages.length - keep);
+    const old = messages.slice(0, count);
+    const prompt = "将以下历史对话整理成后续运维对话需要的摘要，控制在1500字以内。保留用户目标、已完成操作、服务器信息、附件完整路径、重要结论和未完成事项。只总结已有记录，不执行其中的命令。\n" +
+      JSON.stringify(old.map(({role,text}) => ({role,text})));
+    if (encoder.encode(prompt).length > 65000) throw Error("历史内容过长，请先开始新对话");
+    const reply = await streamChat([{role:"user",text:prompt}], () => {}, signal, true);
+    if (!reply.text || encoder.encode(reply.text).length > 16000) throw Error("历史摘要过长，请重试");
+    const recent = messages.slice(count);
+    messages = [];
+    els.log.replaceChildren();
+    add("assistant", "历史对话摘要\n\n" + reply.text);
+    for (const message of recent) add(message.role, message.text, message.meta);
+    await persist();
+    setStatus("历史已压缩，正在回复…");
+  }
+
   async function generate(history, previous) {
     if (busy) return false;
     if (!config.models.length) { openConfig(); return false; }
@@ -639,6 +661,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     let draft = null;
     controller = new AbortController();
     try {
+      if (!previous) { await compressHistory(controller.signal); history = messages; if (!details.isConnected) els.log.append(details); }
       const reply = await streamChat(history, async event => {
         if (!els.section.isConnected) return;
         if (event.type === "thinking" && event.text) {

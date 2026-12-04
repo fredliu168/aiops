@@ -131,6 +131,8 @@ struct ProcessEntry {
 #[derive(Deserialize)]
 pub struct Chat {
     #[serde(default)]
+    summarize: bool,
+    #[serde(default)]
     model: Option<String>,
     messages: Vec<Turn>,
 }
@@ -631,12 +633,13 @@ pub async fn chat(State(app): State<Shared>, Json(msg): Json<Envelope>) -> Respo
     let (sender, receiver) = mpsc::channel::<Result<Bytes, std::convert::Infallible>>(32);
     let app = app.clone();
     let challenge = msg.challenge.clone();
+    let summarize = request.summarize;
     let messages = request.messages;
     tokio::spawn(async move {
         let _permit = permit;
         let mut seq = 0u64;
         let initial =
-            json!({"endpoint":endpoint,"model":model,"key":key,"messages":messages,"stream":true});
+            json!({"endpoint":endpoint,"model":model,"key":key,"messages":messages,"stream":true,"summarize":summarize});
         if input
             .write_all(format!("{initial}\n").as_bytes())
             .await
