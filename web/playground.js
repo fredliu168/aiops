@@ -122,6 +122,30 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
     }
+    for (const pre of body.querySelectorAll("pre")) {
+      const code = pre.querySelector("code");
+      if (!code) continue;
+      const wrapper = document.createElement("div");
+      wrapper.className = "pg-code-block";
+      pre.replaceWith(wrapper);
+      const button = actionButton("copy", "复制代码", async () => {
+        button.disabled = true;
+        const copied = await copyText(code.textContent);
+        if (copied) {
+          button.querySelector("path").setAttribute("d", "M5 12l4 4L19 6");
+          button.title = "已复制";
+          button.setAttribute("aria-label", "已复制");
+          setTimeout(() => {
+            button.querySelector("path").setAttribute("d", actionPaths.copy);
+            button.title = "复制代码";
+            button.setAttribute("aria-label", "复制代码");
+            button.disabled = false;
+          }, 1500);
+        } else button.disabled = false;
+      });
+      button.className = "pg-code-copy";
+      wrapper.append(pre, button);
+    }
     return body;
   }
 
@@ -252,8 +276,10 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       }
       setStatus("已复制");
       setTimeout(() => { if (els.status.textContent === "已复制") setStatus(""); }, 1500);
+      return true;
     } catch {
       setStatus("复制失败，请重试");
+      return false;
     }
   }
 
