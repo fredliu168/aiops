@@ -185,13 +185,11 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
 
   function renderTurn(row) {
     const { role, text, meta } = row.turn;
-    const label = document.createElement("strong");
-    label.textContent = role === "user" ? "你" : "AI";
     if (role === "user") {
       row.className = "pg-user-row";
       const bubble = document.createElement("div");
       bubble.className = "pg-turn pg-user";
-      bubble.append(label, content(role, text));
+      bubble.append(content(role, text));
       const footer = document.createElement("div");
       footer.className = "pg-user-meta pg-reply-tools";
       footer.append(actionButton("copy", "复制问题", () => copyText(row.turn.text)));
@@ -202,7 +200,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
       return;
     }
     row.className = "pg-turn pg-" + role;
-    row.replaceChildren(label, content(role, text));
+    row.replaceChildren(content(role, text));
     const info = document.createElement("small");
     info.className = "pg-usage";
     const parts = [];
