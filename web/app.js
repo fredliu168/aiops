@@ -1505,6 +1505,10 @@ if (typeof document !== "undefined") {
   };
   const playgroundPath = path => [...(workspace||"").split("/").filter(Boolean),...path.split("/").filter(Boolean)].join("/");
   playground = initPlayground({getKey:()=>key, call, encode, decode, files:{
+    attachmentPath:path=>({
+      absolute:homeLabel.replace(/\/$/,"")+"/"+playgroundPath(path),
+      relative:playgroundPath(path)
+    }),
     preview:(path,name)=>previewFile(playgroundPath(path),name),
     download:async(path,name,isDirectory)=>{
       if(busy) throw Error("当前有文件操作正在进行");

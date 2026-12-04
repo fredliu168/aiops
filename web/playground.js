@@ -1103,7 +1103,17 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     setStatus("正在上传附件…");
     try {
       await files.uploadBatch(selected, destination);
-      for (const file of selected) insertPath([destination, file.name].filter(Boolean).join("/"));
+      for (const file of selected) {
+        const path = [destination, file.name].filter(Boolean).join("/");
+        const location = files.attachmentPath(path);
+        const note = "\n已上传附件 " + JSON.stringify(file.name) +
+          "，服务器绝对路径：" + JSON.stringify(location.absolute) +
+          "，文件工具相对主目录路径：" + JSON.stringify(location.relative) +
+          "。请直接使用此路径读取附件。\n";
+        const start = els.prompt.selectionStart ?? els.prompt.value.length;
+        els.prompt.setRangeText(note, start, els.prompt.selectionEnd ?? start, "end");
+        els.prompt.dispatchEvent(new Event("input", {bubbles:true}));
+      }
       setStatus("附件已上传，发送消息后可引用这些文件");
     } catch (error) {
       setStatus("附件上传失败：" + error.message);
