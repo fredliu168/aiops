@@ -23,7 +23,11 @@ if ! command -v nginx >/dev/null || ! command -v openssl >/dev/null; then
   apt-get update
   apt-get install -y nginx openssl
 fi
-openssl x509 -in "$cert" -checkip "$server_ip" -noout
+match=$(openssl x509 -in "$cert" -checkip "$server_ip" -noout)
+if [[ $match != *"does match certificate"* ]]; then
+  echo "证书与部署 IP 不匹配：$server_ip" >&2
+  exit 1
+fi
 openssl x509 -in "$cert" -checkend 0 -noout
 [[ $(openssl x509 -in "$cert" -pubkey -noout) == "$(openssl pkey -in "$key" -pubout)" ]] || { echo '证书和私钥不匹配'; exit 1; }
 if docker inspect "$name" >/dev/null 2>&1 || [[ -e $config ]]; then
@@ -47,6 +51,11 @@ chown 65532:65532 "$root/data" "$root/secrets/api-key"
 chmod 0600 "$root/secrets/api-key"
 docker load -i "$archive"
 docker image inspect "$tag" >/dev/null
+# Validate thread creation before creating a restarting service container.
+docker run --rm --entrypoint node --cap-drop ALL --security-opt no-new-privileges "$tag"   -e 'const {Worker}=require("node:worker_threads"); new Worker("process.exit(0)",{eval:true})' || {
+    echo '容器无法创建线程。请检查并更新 Docker、containerd 和 libseccomp，再重试。' >&2
+    exit 1
+  }
 docker run -d --name "$name" --restart unless-stopped --read-only \
   --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /tmp:rw,nosuid,nodev,size=256m \
