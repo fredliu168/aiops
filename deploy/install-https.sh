@@ -10,6 +10,11 @@ archive=$2
 cert=$3
 key=$4
 port=7906
+security_args=(--security-opt no-new-privileges)
+if [[ ${SECCOMP_COMPAT:-0} == 1 ]]; then
+  echo '已启用兼容模式：关闭本容器的 seccomp 系统调用过滤。'
+  security_args+=(--security-opt seccomp=unconfined)
+fi
 root=/opt/xingxun-aiops
 tag=xingxun-aiops:02d5a35
 name=xingxun-aiops
@@ -52,12 +57,12 @@ chmod 0600 "$root/secrets/api-key"
 docker load -i "$archive"
 docker image inspect "$tag" >/dev/null
 # Validate thread creation before creating a restarting service container.
-docker run --rm --entrypoint node --cap-drop ALL --security-opt no-new-privileges "$tag"   -e 'const {Worker}=require("node:worker_threads"); new Worker("process.exit(0)",{eval:true})' || {
+docker run --rm --entrypoint node --cap-drop ALL "${security_args[@]}" "$tag"   -e 'const {Worker}=require("node:worker_threads"); new Worker("process.exit(0)",{eval:true})' || {
     echo '容器无法创建线程。请检查并更新 Docker、containerd 和 libseccomp，再重试。' >&2
     exit 1
   }
 docker run -d --name "$name" --restart unless-stopped --read-only \
-  --cap-drop ALL --security-opt no-new-privileges \
+  --cap-drop ALL "${security_args[@]}" \
   --tmpfs /tmp:rw,nosuid,nodev,size=256m \
   -p 127.0.0.1:18010:8010 \
   --mount "type=bind,src=$root/data,dst=/data" \
