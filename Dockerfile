@@ -19,7 +19,12 @@ RUN cargo build --locked --release
 # process. The system prompt and tools are mediated by the Rust service; the
 # worker never listens on a socket.
 FROM ${NODE_IMAGE}
-RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
+# Optional Debian apt mirror host, e.g. mirrors.tencentyun.com
+ARG APT_MIRROR=
+RUN if [ -n "$APT_MIRROR" ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list 2>/dev/null || true; \
+    fi && \
+    apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # Optional npm registry mirror, e.g. https://registry.npmmirror.com
 ARG NPM_REGISTRY=
