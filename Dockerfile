@@ -1,4 +1,8 @@
-FROM rust:bookworm AS build
+# Registry mirrors can be selected without editing the file, e.g.
+#   --build-arg RUST_IMAGE=mirror.ccs.tencentyun.com/library/rust:bookworm
+ARG RUST_IMAGE=rust:bookworm
+ARG NODE_IMAGE=node:22-bookworm-slim
+FROM ${RUST_IMAGE} AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
@@ -8,7 +12,7 @@ RUN cargo build --locked --release
 # The runtime image includes Node because the Playground worker is a Node/Pi
 # process. The system prompt and tools are mediated by the Rust service; the
 # worker never listens on a socket.
-FROM node:22-bookworm-slim
+FROM ${NODE_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN npm pack @file-viewer/web-full@3.3.7 --pack-destination /tmp --silent && mkdir file-viewer && tar -xzf /tmp/file-viewer-web-full-3.3.7.tgz -C file-viewer --strip-components=2 package/dist && rm /tmp/file-viewer-web-full-3.3.7.tgz
