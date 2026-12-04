@@ -1312,6 +1312,8 @@ if (typeof document !== "undefined") {
       const scheme = location.protocol === "https:" ? "wss" : "ws";
       if (terminal) terminal.reset();
       socket = new WebSocket(scheme + "://" + location.host + "/v1/term?s=" + encodeURIComponent(session));
+      const activeSocket = socket;
+      let receiveQueue = Promise.resolve();
       socket.binaryType = "arraybuffer";
       socket.onopen = () => {
         terminalView(true);
@@ -1321,13 +1323,23 @@ if (typeof document !== "undefined") {
         view.setUint16(1, terminal.cols); view.setUint16(3, terminal.rows);
         sendFrame(hello);
       };
-      socket.onmessage = async event => {
-        try { terminalFrame(await openFrame(event.data)); }
-        catch (error) { endTerminal(); terminalLine("终端数据校验失败：" + error.message, "term-error"); }
+      socket.onmessage = event => {
+        receiveQueue = receiveQueue.then(async () => {
+          if (socket !== activeSocket) return;
+          const plain = await openFrame(event.data);
+          if (socket === activeSocket) terminalFrame(plain);
+        }).catch(error => {
+          if (socket !== activeSocket) return;
+          endTerminal();
+          terminalLine("终端数据校验失败：" + error.message, "term-error");
+        });
       };
       socket.onclose = () => {
-        socket = null;
-        if (live) { terminalView(false); terminalLine("终端连接已断开", "term-error"); }
+        receiveQueue.then(() => {
+          if (socket !== activeSocket) return;
+          socket = null;
+          if (live) { terminalView(false); terminalLine("终端连接已断开", "term-error"); }
+        });
       };
       socket.onerror = () => {};
     } catch (error) {
