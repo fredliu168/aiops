@@ -3,6 +3,12 @@
 ARG RUST_IMAGE=rust:bookworm
 ARG NODE_IMAGE=node:22-bookworm-slim
 FROM ${RUST_IMAGE} AS build
+# Optional Cargo sparse-registry mirror, e.g. https://rsproxy.cn
+ARG CARGO_MIRROR=
+RUN if [ -n "$CARGO_MIRROR" ]; then \
+      mkdir -p "$CARGO_HOME" && \
+      printf '[source.crates-io]\nreplace-with = "mirror"\n[source.mirror]\nregistry = "sparse+%s/index/"\n' "$CARGO_MIRROR" > "$CARGO_HOME/config.toml"; \
+    fi
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
@@ -15,6 +21,9 @@ RUN cargo build --locked --release
 FROM ${NODE_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# Optional npm registry mirror, e.g. https://registry.npmmirror.com
+ARG NPM_REGISTRY=
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi
 RUN npm pack @file-viewer/web-full@3.3.7 --pack-destination /tmp --silent && mkdir file-viewer && tar -xzf /tmp/file-viewer-web-full-3.3.7.tgz -C file-viewer --strip-components=2 package/dist && rm /tmp/file-viewer-web-full-3.3.7.tgz
 COPY playground/package.json playground/package-lock.json ./playground/
 RUN cd playground && npm ci --omit=dev --ignore-scripts
