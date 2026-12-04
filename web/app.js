@@ -76,20 +76,35 @@ if (typeof document !== "undefined") {
     container.replaceChildren();
     for(const r of [...history.values()].reverse()){
       const line=document.createElement("div");
-      line.textContent=(r.direction||"上传")+" · "+r.path+" · "+r.state+" · "+formatFileSize(r.offset)+" / "+formatFileSize(r.total);
+      line.className="transfer-row";
+      const item=document.createElement("div");item.className="transfer-file";
+      const direction=document.createElement("span");direction.className="transfer-dir";
+      direction.textContent=r.direction==="下载"?"↓":"↑";direction.title=r.direction||"上传";direction.setAttribute("aria-label",direction.title);
+      const name=document.createElement("b");name.textContent=r.name||r.path.split("/").pop();name.title=r.path;
+      const path=document.createElement("small");path.textContent="/"+r.path.split("/").slice(0,-1).join("/");path.title=path.textContent;
+      item.append(direction,name,path);
+      const state=document.createElement("span");state.textContent=r.state;
+      state.className="transfer-state"+(r.state==="已完成"?" done":r.state==="待续传"?" paused":"");
+      const size=document.createElement("span");size.className="transfer-size";
+      size.textContent=r.state==="已完成"?formatFileSize(r.total):formatFileSize(r.offset)+" / "+formatFileSize(r.total);
+      if(r.state!=="已完成" && r.total>0){
+        const bar=document.createElement("progress");bar.max=r.total;bar.value=r.offset;bar.setAttribute("aria-label","传输进度");size.append(bar);
+      }
+      line.append(item,state,size);
       if(r.direction!=="下载" && r.state==="待续传"){
-        const label=document.createElement("label");label.textContent=" 选择原文件续传 ";
-        const input=document.createElement("input");input.type="file";
+        const resume=document.createElement("button");resume.className="transfer-resume";resume.textContent="选择文件续传";
+        const input=document.createElement("input");input.type="file";input.hidden=true;
+        resume.onclick=()=>input.click();
         input.onchange=()=>run(async()=>{
           const file=input.files[0];
           if(!file || file.size!==r.total || file.name!==r.name) throw Error("请选择原文件");
           await uploadFile(file,r.path.split("/"),r.id);await list(current);
         });
-        label.append(input);line.append(label);
+        line.append(resume,input);
       }
       container.append(line);
     }
-    if(!history.size) container.textContent="暂无传输记录";
+    if(!history.size){const empty=document.createElement("p");empty.className="transfer-empty";empty.textContent="暂无传输记录";container.append(empty);}
   }
   const runningUploads=new Set();
   async function reloadRecords(){
@@ -274,7 +289,7 @@ if (typeof document !== "undefined") {
     const block=new Uint8Array(512);
     const put=(offset,text)=>block.set(encoder.encode(text),offset);
     const octal=(value,width)=>value.toString(8).padStart(width-1,"0")+"\0";
-    put(0,name);put(100,octal(0o644,8));put(108,octal(0,8));put(116,octal(0,8));
+    put(0,name);put(100,octal(type==="5"?0o755:0o644,8));put(108,octal(0,8));put(116,octal(0,8));
     put(124,octal(size,12));put(136,octal(Math.floor(Date.now()/1000),12));
     put(148,"        ");put(156,type);put(257,"ustar\0");put(263,"00");
     put(148,block.reduce((sum,b)=>sum+b,0).toString(8).padStart(6,"0")+"\0 ");
@@ -287,8 +302,7 @@ if (typeof document !== "undefined") {
     while(bytes+String(length).length!==length) length=bytes+String(length).length;
     return String(length)+body;
   }
-  async function downloadArchive(boxes,signal){
-    const name="服务器文件.tar";
+  async function downloadArchive(entries,name,signal){
     progress("下载",name,0,null);
     const handle=window.showSaveFilePicker && await showSaveFilePicker({suggestedName:name});
     const output=handle && await handle.createWritable();
@@ -303,18 +317,35 @@ if (typeof document !== "undefined") {
     }
     const pad=size=>write(new Uint8Array((512-size%512)%512));
     try{
-      const base=relative(current);
-      for(const [index,box] of boxes.entries()){
-        const openEntry=async total=>{
-          if(!output && buffered+total>128*1024**2) throw Error("此浏览器支持的归档下载上限为 128 MB");
-          const fields=encoder.encode(paxField("path",box.value)+paxField("size",String(total)));
-          await write(tarHeader("PaxHeaders/"+index,fields.length,"x"));
-          await write(fields);await pad(fields.length);
-          await write(tarHeader("file-"+index,total<8**11?total:0,"0"));
-          return {write,close:()=>pad(total),abort:async()=>{}};
-        };
-        await downloadFile([...base,box.value].join("/"),box.value,null,signal,openEntry);
+      let index=0;
+      async function header(path,size,type){
+        const fields=encoder.encode(paxField("path",path)+paxField("size",String(size)));
+        await write(tarHeader("PaxHeaders/"+index,fields.length,"x"));
+        await write(fields);await pad(fields.length);
+        await write(tarHeader("entry-"+index++,size<8**11?size:0,type));
       }
+      async function add(source,path,kind){
+        signal.throwIfAborted();
+        if(kind==="dir"){
+          await header(path+"/",0,"5");
+          let after=null;
+          do{
+            const page=await call(key,{op:"page",path:source,after},"",signal);
+            for(const child of page.entries){
+              if(child.kind==="dir"||child.kind==="file")
+                await add(source+"/"+child.name,path+"/"+child.name,child.kind);
+            }
+            after=page.next;
+          }while(after);
+        }else{
+          await downloadFile(source,path.split("/").pop(),null,signal,async total=>{
+            if(!output && buffered+total>128*1024**2)throw Error("此浏览器支持的归档下载上限为 128 MB");
+            await header(path,total,"0");
+            return {write,close:()=>pad(total),abort:async()=>{}};
+          });
+        }
+      }
+      for(const entry of entries)await add(entry.path,entry.name,entry.kind);
       await write(new Uint8Array(1024));
       if(output) await output.close();
       else {
@@ -330,34 +361,23 @@ if (typeof document !== "undefined") {
   async function batch(remove,signal){
     const chosen=selection().filter(b=>b.checked);
     if(!chosen.length) return;
-    if(!remove && chosen.every(box=>box.dataset.kind==="file")){
-      if(chosen.length===1){
-        const name=chosen[0].value;
-        await downloadFile([...relative(current),name].join("/"),name,null,signal);
-      }else await downloadArchive(chosen,signal);
-      for(const box of chosen) box.checked=false;
+    if(!remove){
+      const entries=chosen.map(box=>({name:box.value,kind:box.dataset.kind,path:[...relative(current),box.value].join("/")}));
+      const first=entries[0];
+      if(entries.length===1 && first.kind==="file") await downloadFile(first.path,first.name,null,signal);
+      else await downloadArchive(entries,entries.length===1?first.name+".tar":"服务器文件.tar",signal);
+      for(const box of chosen)box.checked=false;
       updateSelection();
       return;
     }
-    let dest;
-    if(remove){
-      const names=chosen.slice(0,5).map(b=>b.value).join("、");
-      if(!confirm("删除选中的 "+chosen.length+" 项（"+names+(chosen.length>5?"…":"")+"）？选中的文件夹及其内容也会被删除。")) return;
-    }else{
-      if(!window.showDirectoryPicker) throw Error("批量下载需要支持目录选择器的浏览器");
-      progress("下载","已选 "+chosen.length+" 项",0,null);
-      dest=await showDirectoryPicker({mode:"readwrite"});
-      const names=new Set(chosen.map(b=>b.value));
-      for await(const name of dest.keys()) if(names.has(name)) throw Error("保存目录已有同名项目："+name);
-    }
+    const names=chosen.slice(0,5).map(b=>b.value).join("、");
+    if(!confirm("删除选中的 "+chosen.length+" 项（"+names+(chosen.length>5?"…":"")+"）？选中的文件夹及其内容也会被删除。")) return;
     const base=relative(current);
     for(const [index,box] of chosen.entries()){
       signal?.throwIfAborted();
       const path=[...base,box.value].join("/"), dir=box.dataset.kind==="dir";
       try {
-        if(remove) await call(key,{op:"delete",path,recursive:dir});
-        else if(dir) await downloadFolder(path,box.value,dest,signal);
-        else await downloadFile(path,box.value,dest,signal);
+        await call(key,{op:"delete",path,recursive:dir});
       } catch(e){throw Error("已完成 "+index+"/"+chosen.length+" 项，"+box.value+"："+e.message);}
       box.checked=false;
       if(remove) box.closest("tr").remove();
@@ -607,27 +627,8 @@ if (typeof document !== "undefined") {
           } catch(e){await saveDownload(offset,"待续传");throw e;} finally { if(stream) await stream.abort(); }
 
   }
-  async function downloadFolder(path,name,destination,signal){
-    signal.throwIfAborted();
-    if(!window.showDirectoryPicker) throw Error("请使用支持目录选择器的桌面浏览器下载文件夹");
-    progress("下载",name,0,null);
-    const parent=destination ?? await showDirectoryPicker({mode:"readwrite"});
-    for await(const existing of parent.keys()) if(existing===name) throw Error("目标已存在，请选择其他保存目录");
-    async function copy(source,dest){
-      let after=null;
-      do{
-        const page=await call(key,{op:"page",path:source,after},"",signal);
-        for(const e of page.entries){
-          signal.throwIfAborted();
-          const child=source+"/"+e.name;
-          if(e.kind==="dir") await copy(child,await dest.getDirectoryHandle(e.name,{create:true}));
-          if(e.kind==="file") await downloadFile(child,e.name,dest,signal);
-        }
-        after=page.next;
-      }while(after);
-    }
-    signal.throwIfAborted();
-    await copy(path,await parent.getDirectoryHandle(name,{create:true}));
+  function downloadFolder(path,name,_destination,signal){
+    return downloadArchive([{path,name,kind:"dir"}],name+".tar",signal);
   }
   $("connect").onsubmit = e => {
     e.preventDefault();

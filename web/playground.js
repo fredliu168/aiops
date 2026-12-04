@@ -10,7 +10,6 @@ const $id = id => document.getElementById(id);
 export function initPlayground({ getKey, call, encode, decode, files = {} }) {
   const els = {
     section: $id("playground"),
-    host: $id("pg-host"),
     history: $id("pg-history"),
     historyList: $id("pg-history-list"),
     historyToggle: $id("pg-history-toggle"),
@@ -1244,7 +1243,6 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
   async function start() {
     if (started || !connected()) return;
     started = true;
-    els.host.textContent = location.host;
     try {
       await loadConfig();
     } catch (error) {
