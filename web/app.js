@@ -655,7 +655,7 @@ if (typeof document !== "undefined") {
       $("management").hidden=false;
       $("term-connect").disabled=false;
       shellCwd=null;
-      $("status").textContent="已连接";
+      $("status").textContent="已连接 "+location.host;
       selectPage();
       document.querySelector(".topbar nav a[aria-current]")?.focus();
     } catch(e) {
@@ -1430,7 +1430,7 @@ if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", event => {
     if (!accountMenu.contains(event.target)) showAccountMenu(false);
   });
-  $("disconnect").onclick=()=>{try{socket?.close();}catch{}rememberSession(null);key=null;location.reload();};
+  $("disconnect").onclick=()=>{try{socket?.close();}catch{}rememberSession(null);sessionStorage.removeItem(sessionSecrets);key=null;location.reload();};
   $("up").onclick = () => run(() => list(current.slice(0,-1)));
   $("refresh").onclick = () => run(() => list(current));
   async function uploadFile(file,parts,expectedId,keepRecord=true){
@@ -1531,8 +1531,105 @@ if (typeof document !== "undefined") {
       }
     },
   }});
+  const profileStore="xingxun.hosts.v1", sessionSecrets="xingxun.host-keys.v1";
+  const hostDialog=$("host-dialog"), hostForm=$("host-form");
+  let editingHost=null;
+  function profiles(){return JSON.parse(localStorage.getItem(profileStore)||"[]");}
+  function tabKeys(){return JSON.parse(sessionStorage.getItem(sessionSecrets)||"{}");}
+  function hostOrigin(raw){
+    const input=raw.trim();
+    const local=/^(localhost|127(?:\.\d+){3}|\[::1\])(:\d+)?\/?$/i.test(input);
+    const url=new URL(input.includes("://")?input:(local?"http://":"https://")+input);
+    if(!["http:","https:"].includes(url.protocol)||url.username||url.password||url.pathname!=="/"||url.search||url.hash)
+      throw Error("请填写管理入口的 IP 或地址，可包含端口。");
+    if(url.protocol==="http:"&&!/^(localhost|127(?:\.\d+){3}|\[::1\])$/i.test(url.hostname))
+      throw Error("远程管理入口需要 HTTPS，也可以填写本机 SSH 隧道的地址。");
+    return url.origin;
+  }
+  function editHost(profile){
+    editingHost=profile?.origin||null;
+    $("host-name").value=profile?.name||"";
+    $("host-address").value=profile?.origin||"";
+    $("host-key").value=profile?(tabKeys()[profile.origin]||profile.secret||""):"";
+    $("host-remember").checked=Boolean(profile?.secret);
+    $("host-save").textContent=profile?"保存修改":"保存主机";
+  }
+  const launches=new Map();
+  function connectHost(profile){
+    const secret=tabKeys()[profile.origin]||profile.secret;
+    if(!secret){editHost(profile);$("host-key").focus();$("host-note").textContent="请输入此主机的密钥并保存。";return;}
+    const token=crypto.randomUUID();
+    const popup=window.open(profile.origin+"/#connect-host="+token,"_blank");
+    if(!popup){$("host-note").textContent="请允许本页面打开主机标签页。";return;}
+    launches.set(token,{popup,origin:profile.origin,secret});
+    setTimeout(()=>{
+      if(launches.delete(token))$("host-note").textContent="连接超时。请检查管理入口、隧道和目标主机的客户端版本。";
+    },30000);
+  }
+  function renderHosts(){
+    const list=$("host-list");list.replaceChildren();
+    for(const profile of profiles()){
+      const row=document.createElement("div");row.className="host-row";
+      const name=document.createElement("strong");name.textContent=profile.name||profile.origin;
+      if(profile.name){const address=document.createElement("small");address.textContent=profile.origin;name.append(address);}
+      row.append(name);
+      for(const [label,action] of [["连接",()=>connectHost(profile)],["编辑",()=>editHost(profile)],["删除",()=>{
+        if(!confirm("删除主机配置 "+profile.origin+"？"))return;
+        localStorage.setItem(profileStore,JSON.stringify(profiles().filter(p=>p.origin!==profile.origin)));
+        const keys=tabKeys();delete keys[profile.origin];sessionStorage.setItem(sessionSecrets,JSON.stringify(keys));
+        if(editingHost===profile.origin)editHost(null);
+        renderHosts();
+      }]]){
+        const button=document.createElement("button");button.textContent=label;button.onclick=action;row.append(button);
+      }
+      list.append(row);
+    }
+  }
+  function showHosts(){
+    editHost(null);renderHosts();$("host-note").textContent="";hostDialog.showModal();
+  }
+  $("manage-hosts").textContent=location.host;
+  $("manage-hosts").title="主机管理";
+  $("manage-hosts").setAttribute("aria-label","主机管理 · "+location.host);
+  $("login-hosts").onclick=$("manage-hosts").onclick=showHosts;
+  $("host-close").onclick=()=>hostDialog.close();
+  hostDialog.addEventListener("close",()=>editHost(null));
+  hostForm.onsubmit=e=>{
+    e.preventDefault();
+    try{
+      const origin=hostOrigin($("host-address").value),secret=$("host-key").value;
+      const all=profiles(),keys=tabKeys();
+      if(origin!==editingHost&&all.some(p=>p.origin===origin))throw Error("该管理地址已存在，请点击编辑。");
+      const profile={origin,name:$("host-name").value.trim()};
+      if($("host-remember").checked)profile.secret=secret;
+      if(editingHost)delete keys[editingHost];
+      keys[origin]=secret;
+      sessionStorage.setItem(sessionSecrets,JSON.stringify(keys));
+      localStorage.setItem(profileStore,JSON.stringify([...all.filter(p=>p.origin!==editingHost),profile]));
+      editHost(null);renderHosts();$("host-note").textContent="已保存。点击连接可打开该主机。";
+    }catch(error){$("host-note").textContent=error.message;}
+  };
+  // Release a credential only to the selected window at its exact configured origin.
+  const launchToken=location.hash.match(/^#connect-host=([a-f0-9-]{36})$/)?.[1];
+  const launcher=launchToken?window.opener:null;
+  window.addEventListener("message",event=>{
+    const msg=event.data;
+    if(!msg||typeof msg!=="object")return;
+    if(msg.type==="host-ready"){
+      const pending=launches.get(msg.token);
+      if(!pending||event.source!==pending.popup||event.origin!==pending.origin)return;
+      launches.delete(msg.token);
+      event.source.postMessage({type:"host-login",token:msg.token,secret:pending.secret},pending.origin);
+    }else if(msg.type==="host-login"&&launcher&&event.source===launcher&&msg.token===launchToken&&location.hash.startsWith("#connect-host=")){
+      window.history.replaceState(null,"","#server");window.opener=null;
+      // A same-origin popup inherits a snapshot of sessionStorage from its opener.
+      rememberSession(null);
+      login(msg.secret);
+    }
+  });
   let saved;
   try { saved=sessionStorage.getItem(sessionKey); } catch {}
-  if(saved) login(saved);
+  if(launcher)launcher.postMessage({type:"host-ready",token:launchToken},"*");
+  else if(saved) login(saved);
 
 }
