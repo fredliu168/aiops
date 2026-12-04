@@ -42,6 +42,15 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
     configCancel: $id("pg-config-cancel"),
   };
 
+  function sizePlayground() {
+    if (els.section.hidden) return;
+    const shell = els.section.querySelector(".pg-shell");
+    shell.style.setProperty("--pg-available-height",
+      Math.max(280, window.innerHeight - shell.getBoundingClientRect().top - 8) + "px");
+  }
+  window.addEventListener("resize", sizePlayground);
+  window.addEventListener("hashchange", sizePlayground);
+  new ResizeObserver(sizePlayground).observe(document.querySelector(".topbar"));
   let started = false;
   let config = { endpoint: "", model: "", hasKey: false, models: [] };
   let sessions = [];
