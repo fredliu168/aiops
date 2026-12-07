@@ -1169,6 +1169,19 @@ if (typeof document !== "undefined") {
   };
   remoteStop.onclick=()=>endRemote("会话已结束。");
   window.addEventListener("pagehide",()=>endRemote("会话已结束。"));
+  const treePanel = document.querySelector('#files nav[aria-label="目录树"]');
+  const treeLayoutStyle = document.createElement("style");
+  treeLayoutStyle.textContent = '#files nav[aria-label="目录树"]{display:flex;flex-direction:column;height:var(--file-tree-height,calc(100dvh - 100px));min-height:180px}#files .tree-heading{flex:none}#files #tree{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}';
+  document.head.append(treeLayoutStyle);
+  function sizeFileTree(){
+    if ($("files").hidden) return;
+    const top = treePanel.getBoundingClientRect().top;
+    const available = window.visualViewport?.height || window.innerHeight;
+    treePanel.style.setProperty("--file-tree-height", Math.max(180, available - top - 12) + "px");
+  }
+  window.addEventListener("resize", sizeFileTree);
+  window.visualViewport?.addEventListener("resize", sizeFileTree);
+  new ResizeObserver(sizeFileTree).observe(document.querySelector(".topbar"));
   function selectPage() {
     const records=location.hash==="#transfers";
     $("upload-records").hidden=!records;
@@ -1192,6 +1205,7 @@ if (typeof document !== "undefined") {
       else link.removeAttribute("aria-current");
     }
     if (conversation && key) playground?.open();
+    requestAnimationFrame(sizeFileTree);
   }
   window.addEventListener("hashchange", selectPage);
   selectPage();
