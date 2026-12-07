@@ -1185,6 +1185,60 @@ if (typeof document !== "undefined") {
   pathButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>';
   pathForm.append(pathInput, pathButton);
   document.querySelector("#file-panel > .row").append(pathForm);
+  const pathHints = document.createElement("datalist");
+  pathHints.id = "file-path-hints";
+  pathInput.setAttribute("list", pathHints.id);
+  pathForm.append(pathHints);
+  let completionRevision = 0;
+  pathInput.addEventListener("input", () => {
+    completionRevision++;
+    pathHints.replaceChildren();
+  });
+  pathInput.addEventListener("keydown", async event => {
+    if (event.key !== "Tab" || event.shiftKey) return;
+    event.preventDefault();
+    const raw = pathInput.value;
+    const revision = ++completionRevision;
+    try {
+      const slash = raw.lastIndexOf("/");
+      const prefix = slash < 0 ? "" : raw.slice(0, slash + 1);
+      const fragment = raw.slice(slash + 1);
+      const home = homeLabel.replace(/\/$/, "");
+      const clean = prefix === home + "/" ? "/" :
+        prefix.startsWith(home + "/") ? prefix.slice(home.length) : prefix;
+      const parts = clean.startsWith("/") || clean.startsWith("~") ? [] : [...current];
+      for (const part of clean.replace(/^~(?=\/|$)/, "").split("/")) {
+        if (part === "..") parts.pop();
+        else if (part && part !== ".") parts.push(part);
+      }
+      const matches = [];
+      let after = null;
+      do {
+        const page = await call(key, {op:"home", path:parts.join("/") || ".", after,
+          hide_hidden:!fragment.startsWith(".") && !$("show-hidden").checked});
+        for (const entry of page.entries) {
+          if (entry.kind === "dir" && entry.name.startsWith(fragment)) matches.push(entry.name);
+        }
+        after = page.next;
+      } while (after && revision === completionRevision);
+      if (revision !== completionRevision || pathInput.value !== raw) return;
+      pathHints.replaceChildren(...matches.map(name => {
+        const option = document.createElement("option");
+        option.value = prefix + name + "/";
+        return option;
+      }));
+      if (!matches.length) { $("status").textContent = "没有匹配的目录"; return; }
+      let common = matches[0];
+      for (const name of matches) {
+        while (!name.startsWith(common)) common = common.slice(0, -1);
+      }
+      pathInput.value = prefix + common + (matches.length === 1 ? "/" : "");
+      pathInput.setSelectionRange(pathInput.value.length, pathInput.value.length);
+      $("status").textContent = matches.length === 1 ? "目录已补齐" : "匹配目录：" + matches.join("、");
+    } catch (error) {
+      if (revision === completionRevision) $("status").textContent = "目录补全失败：" + error.message;
+    }
+  });
   pathForm.onsubmit = event => {
     event.preventDefault();
     run(async () => {
