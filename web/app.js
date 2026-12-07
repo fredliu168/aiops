@@ -1269,10 +1269,97 @@ if (typeof document !== "undefined") {
       }
     });
   };
+  const searchForm = document.createElement("form");
+  searchForm.id = "file-search-form";
+  const searchInput = document.createElement("input");
+  searchInput.placeholder = "搜索当前目录及子目录";
+  searchInput.setAttribute("aria-label", "搜索文件名");
+  searchInput.required = true;
+  const searchButton = document.createElement("button");
+  searchButton.type = "submit";
+  searchButton.className = "conf-icon";
+  searchButton.title = "查找文件";
+  searchButton.setAttribute("aria-label", "查找文件");
+  searchButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg>';
+  searchForm.append(searchInput, searchButton);
+  document.querySelector("#file-panel > .batch").append(searchForm);
+  const searchResults = document.createElement("dialog");
+  searchResults.className = "pg-edit-dialog";
+  searchResults.setAttribute("aria-label", "文件搜索结果");
+  const searchClose = document.createElement("button");
+  searchClose.type = "button";
+  searchClose.textContent = "关闭";
+  searchClose.onclick = () => searchResults.close();
+  const searchNote = document.createElement("p");
+  searchNote.setAttribute("role", "status");
+  const searchList = document.createElement("div");
+  searchResults.append(searchClose, searchNote, searchList);
+  document.body.append(searchResults);
+  let searchController;
+  searchResults.addEventListener("close", () => searchController?.abort());
+  searchForm.onsubmit = async event => {
+    event.preventDefault();
+    searchController?.abort();
+    const controller = new AbortController();
+    searchController = controller;
+    const base = [...current], query = searchInput.value.trim().toLocaleLowerCase();
+    if (!query) return;
+    const pending = [base], start = Date.now();
+    let found = 0, visited = 0, skipped = 0;
+    searchList.replaceChildren();
+    searchNote.textContent = "正在搜索…";
+    searchResults.showModal();
+    try {
+      while (pending.length && found < 200 && visited < 20000 && Date.now() - start < 30000) {
+        const path = pending.shift();
+        let after = null;
+        do {
+          controller.signal.throwIfAborted();
+          let page;
+          try {
+            page = await call(key, {op:"home", path:path.join("/") || ".", after,
+              hide_hidden:!$("show-hidden").checked}, "", controller.signal);
+          } catch (error) {
+            if (controller.signal.aborted) throw error;
+            if (visited === 0 && path.join("/") === base.join("/")) throw error;
+            skipped++; break;
+          }
+          for (const entry of page.entries) {
+            visited++;
+            const child = [...path, entry.name];
+            if (entry.kind === "dir") pending.push(child);
+            if (entry.kind === "file" && entry.name.toLocaleLowerCase().includes(query)) {
+              const link = document.createElement("button");
+              link.type = "button";
+              link.className = "file-search-result";
+              link.textContent = "/" + child.join("/");
+              link.title = "打开所在目录";
+              link.onclick = () => {
+                searchResults.close();
+                pathInput.value = "/" + path.join("/");
+                pathForm.requestSubmit();
+              };
+              searchList.append(link);
+              found++;
+              if (found >= 200) break;
+            }
+          }
+          after = page.next;
+        } while (after && found < 200 && visited < 20000 && Date.now() - start < 30000);
+        searchNote.textContent = "已检查 " + visited + " 项，找到 " + found + " 个文件";
+      }
+      const limited = pending.length || found >= 200 || visited >= 20000 || Date.now()-start >= 30000;
+      searchNote.textContent = "找到 " + found + " 个文件" + (limited ? "，已达搜索上限，请缩小目录范围" : "") +
+        (skipped ? "；跳过 " + skipped + " 个无法读取的目录" : "");
+    } catch (error) {
+      if (!controller.signal.aborted) searchNote.textContent = "搜索失败：" + error.message;
+    }
+  };
   const treePanel = document.querySelector('#files nav[aria-label="目录树"]');
   const treeLayoutStyle = document.createElement("style");
   treeLayoutStyle.textContent = '#files nav[aria-label="目录树"]{display:flex;flex-direction:column;height:var(--file-tree-height,calc(100dvh - 100px));min-height:180px}#files .tree-heading{flex:none}#files #tree{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}';
   treeLayoutStyle.textContent += '#file-panel{display:flex;flex-direction:column;height:var(--file-panel-height,calc(100dvh - 100px));min-height:240px}#file-panel>.row,#file-panel>#crumbs,#file-path-form,#more{flex:none}#file-panel>.scroll-table{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}#file-panel thead th{position:sticky;top:0;z-index:1;background:#f4f7fd}#file-path-form{display:flex;gap:8px;margin:0 0 0 auto;flex:1 1 260px;max-width:520px}#file-panel>.row:first-of-type{flex-wrap:wrap}#file-path-input{flex:1;min-width:0;padding:7px 10px;border:1px solid #d4deec;border-radius:6px}';
+  treeLayoutStyle.textContent += '#file-search-form{display:flex;gap:6px;flex:1 1 240px;max-width:420px;margin-left:auto}#file-search-form input{flex:1;min-width:0;border:1px solid #d4deec;border-radius:6px;padding:6px 10px}.file-search-result{display:block;width:100%;text-align:left;overflow-wrap:anywhere;margin:5px 0;padding:8px 10px;background:#f6f8fc;border:1px solid #e2e8f2;border-radius:6px}dialog[aria-label="文件搜索结果"]{max-height:80dvh;overflow:auto}';
   document.head.append(treeLayoutStyle);
   function sizeFileTree(){
     if ($("files").hidden) return;
