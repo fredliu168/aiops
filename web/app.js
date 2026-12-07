@@ -1181,7 +1181,7 @@ if (typeof document !== "undefined") {
   pathButton.type = "submit";
   pathButton.textContent = "跳转";
   pathForm.append(pathInput, pathButton);
-  $("crumbs").after(pathForm);
+  document.querySelector("#file-panel > .row").append(pathForm);
   pathForm.onsubmit = event => {
     event.preventDefault();
     run(async () => {
@@ -1195,12 +1195,27 @@ if (typeof document !== "undefined") {
         else if (part && part !== ".") parts.push(part);
       }
       await list(parts);
+      for (let depth = 0; depth < parts.length; depth++) {
+        const parent = parts.slice(0, depth), id = parent.join("/");
+        if (!tree.has(id)) await loadBranch(parent);
+        while (!tree.get(id).some(entry => entry.name === parts[depth]) && cursors.get(id)) {
+          await loadBranch(parent, cursors.get(id));
+        }
+        expanded.add(id);
+      }
+      drawTree();
+      const selected = $("tree").querySelector('[aria-current="location"]');
+      if (selected) {
+        const panel = $("tree");
+        panel.scrollTop += selected.getBoundingClientRect().top -
+          panel.getBoundingClientRect().top - panel.clientHeight / 2;
+      }
     });
   };
   const treePanel = document.querySelector('#files nav[aria-label="目录树"]');
   const treeLayoutStyle = document.createElement("style");
   treeLayoutStyle.textContent = '#files nav[aria-label="目录树"]{display:flex;flex-direction:column;height:var(--file-tree-height,calc(100dvh - 100px));min-height:180px}#files .tree-heading{flex:none}#files #tree{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}';
-  treeLayoutStyle.textContent += '#file-panel{display:flex;flex-direction:column;height:var(--file-panel-height,calc(100dvh - 100px));min-height:240px}#file-panel>.row,#file-panel>#crumbs,#file-path-form,#more{flex:none}#file-panel>.scroll-table{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}#file-panel thead th{position:sticky;top:0;z-index:1;background:#f4f7fd}#file-path-form{display:flex;gap:8px;margin:10px 16px}#file-path-input{flex:1;min-width:0;padding:7px 10px;border:1px solid #d4deec;border-radius:6px}';
+  treeLayoutStyle.textContent += '#file-panel{display:flex;flex-direction:column;height:var(--file-panel-height,calc(100dvh - 100px));min-height:240px}#file-panel>.row,#file-panel>#crumbs,#file-path-form,#more{flex:none}#file-panel>.scroll-table{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}#file-panel thead th{position:sticky;top:0;z-index:1;background:#f4f7fd}#file-path-form{display:flex;gap:8px;margin:0 0 0 auto;flex:1 1 260px;max-width:520px}#file-panel>.row:first-of-type{flex-wrap:wrap}#file-path-input{flex:1;min-width:0;padding:7px 10px;border:1px solid #d4deec;border-radius:6px}';
   document.head.append(treeLayoutStyle);
   function sizeFileTree(){
     if ($("files").hidden) return;
