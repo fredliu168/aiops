@@ -1272,7 +1272,7 @@ if (typeof document !== "undefined") {
   const searchForm = document.createElement("form");
   searchForm.id = "file-search-form";
   const searchInput = document.createElement("input");
-  searchInput.placeholder = "搜索当前目录及子目录";
+  searchInput.placeholder = "文件名，支持 * 和 ?";
   searchInput.setAttribute("aria-label", "搜索文件名");
   searchInput.required = true;
   const searchButton = document.createElement("button");
@@ -1304,6 +1304,12 @@ if (typeof document !== "undefined") {
     searchController = controller;
     const base = [...current], query = searchInput.value.trim().toLocaleLowerCase();
     if (!query) return;
+    const wildcard = /[*?]/.test(query);
+    const pattern = wildcard ? new RegExp("^" + Array.from(query, character =>
+      character === "*" ? ".*" : character === "?" ? "." :
+        character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    ).join("") + "$", "iu") : null;
+    const matchesName = name => pattern ? pattern.test(name) : name.toLocaleLowerCase().includes(query);
     const pending = [base], start = Date.now();
     let found = 0, visited = 0, skipped = 0;
     searchList.replaceChildren();
@@ -1328,7 +1334,7 @@ if (typeof document !== "undefined") {
             visited++;
             const child = [...path, entry.name];
             if (entry.kind === "dir") pending.push(child);
-            if (entry.kind === "file" && entry.name.toLocaleLowerCase().includes(query)) {
+            if (entry.kind === "file" && matchesName(entry.name)) {
               const link = document.createElement("button");
               link.type = "button";
               link.className = "file-search-result";
