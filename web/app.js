@@ -398,6 +398,8 @@ if (typeof document !== "undefined") {
     for(let i=0;i<=path.length;i++) expanded.add(path.slice(0,i).join("/"));
     cursor=next; $("more").hidden=!next;
     current = path;drawTree();
+    if ($("file-path-input")) $("file-path-input").value = "/" + path.join("/");
+    if (!after) $("file-panel").querySelector(".scroll-table").scrollTop = 0;
     $("up").disabled = !path.length;
     if(!after) $("items").replaceChildren();
     for (const entry of entries) {
@@ -1169,14 +1171,43 @@ if (typeof document !== "undefined") {
   };
   remoteStop.onclick=()=>endRemote("会话已结束。");
   window.addEventListener("pagehide",()=>endRemote("会话已结束。"));
+  const pathForm = document.createElement("form");
+  pathForm.id = "file-path-form";
+  const pathInput = document.createElement("input");
+  pathInput.id = "file-path-input";
+  pathInput.setAttribute("aria-label", "输入目录路径");
+  pathInput.placeholder = "输入目录路径，按 Enter 跳转";
+  const pathButton = document.createElement("button");
+  pathButton.type = "submit";
+  pathButton.textContent = "跳转";
+  pathForm.append(pathInput, pathButton);
+  $("crumbs").after(pathForm);
+  pathForm.onsubmit = event => {
+    event.preventDefault();
+    run(async () => {
+      const raw = pathInput.value.trim();
+      if (!raw) return;
+      const home = homeLabel.replace(/\/$/, "");
+      const clean = raw === home ? "/" : raw.startsWith(home + "/") ? raw.slice(home.length) : raw;
+      const parts = clean.startsWith("/") || clean.startsWith("~") ? [] : [...current];
+      for (const part of clean.replace(/^~(?=\/|$)/, "").split("/")) {
+        if (part === "..") parts.pop();
+        else if (part && part !== ".") parts.push(part);
+      }
+      await list(parts);
+    });
+  };
   const treePanel = document.querySelector('#files nav[aria-label="目录树"]');
   const treeLayoutStyle = document.createElement("style");
   treeLayoutStyle.textContent = '#files nav[aria-label="目录树"]{display:flex;flex-direction:column;height:var(--file-tree-height,calc(100dvh - 100px));min-height:180px}#files .tree-heading{flex:none}#files #tree{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}';
+  treeLayoutStyle.textContent += '#file-panel{display:flex;flex-direction:column;height:var(--file-panel-height,calc(100dvh - 100px));min-height:240px}#file-panel>.row,#file-panel>#crumbs,#file-path-form,#more{flex:none}#file-panel>.scroll-table{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}#file-panel thead th{position:sticky;top:0;z-index:1;background:#f4f7fd}#file-path-form{display:flex;gap:8px;margin:10px 16px}#file-path-input{flex:1;min-width:0;padding:7px 10px;border:1px solid #d4deec;border-radius:6px}';
   document.head.append(treeLayoutStyle);
   function sizeFileTree(){
     if ($("files").hidden) return;
     const top = treePanel.getBoundingClientRect().top;
+    const filePanel = $("file-panel");
     const available = window.visualViewport?.height || window.innerHeight;
+    filePanel.style.setProperty("--file-panel-height", Math.max(240, available - filePanel.getBoundingClientRect().top - 12) + "px");
     treePanel.style.setProperty("--file-tree-height", Math.max(180, available - top - 12) + "px");
   }
   window.addEventListener("resize", sizeFileTree);
