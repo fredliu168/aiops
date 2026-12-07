@@ -1282,7 +1282,7 @@ if (typeof document !== "undefined") {
   searchButton.setAttribute("aria-label", "查找文件");
   searchButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg>';
   searchForm.append(searchInput, searchButton);
-  document.querySelector("#file-panel > .batch").append(searchForm);
+  document.querySelector("#file-panel > .row").append(searchForm);
   const searchResults = document.createElement("dialog");
   searchResults.className = "pg-edit-dialog";
   searchResults.setAttribute("aria-label", "文件搜索结果");
@@ -1358,8 +1358,8 @@ if (typeof document !== "undefined") {
   const treePanel = document.querySelector('#files nav[aria-label="目录树"]');
   const treeLayoutStyle = document.createElement("style");
   treeLayoutStyle.textContent = '#files nav[aria-label="目录树"]{display:flex;flex-direction:column;height:var(--file-tree-height,calc(100dvh - 100px));min-height:180px}#files .tree-heading{flex:none}#files #tree{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}';
-  treeLayoutStyle.textContent += '#file-panel{display:flex;flex-direction:column;height:var(--file-panel-height,calc(100dvh - 100px));min-height:240px}#file-panel>.row,#file-panel>#crumbs,#file-path-form,#more{flex:none}#file-panel>.scroll-table{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}#file-panel thead th{position:sticky;top:0;z-index:1;background:#f4f7fd}#file-path-form{display:flex;gap:8px;margin:0 0 0 auto;flex:1 1 260px;max-width:520px}#file-panel>.row:first-of-type{flex-wrap:wrap}#file-path-input{flex:1;min-width:0;padding:7px 10px;border:1px solid #d4deec;border-radius:6px}';
-  treeLayoutStyle.textContent += '#file-search-form{display:flex;gap:6px;flex:1 1 240px;max-width:420px;margin-left:auto}#file-search-form input{flex:1;min-width:0;border:1px solid #d4deec;border-radius:6px;padding:6px 10px}.file-search-result{display:block;width:100%;text-align:left;overflow-wrap:anywhere;margin:5px 0;padding:8px 10px;background:#f6f8fc;border:1px solid #e2e8f2;border-radius:6px}dialog[aria-label="文件搜索结果"]{max-height:80dvh;overflow:auto}';
+  treeLayoutStyle.textContent += '#file-panel{display:flex;flex-direction:column;height:var(--file-panel-height,calc(100dvh - 100px));min-height:240px}#file-panel>.row,#file-panel>#crumbs,#file-path-form,#more{flex:none}#file-panel>.scroll-table{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}#file-panel thead th{position:sticky;top:0;z-index:1;background:#f4f7fd}#file-path-form{display:flex;gap:8px;margin:0 0 0 auto;flex:1 1 220px;max-width:420px}#file-panel>.row:first-of-type{flex-wrap:wrap}#file-path-input{flex:1;min-width:0;padding:7px 10px;border:1px solid #d4deec;border-radius:6px}';
+  treeLayoutStyle.textContent += '#file-search-form{display:flex;gap:6px;flex:1 1 180px;max-width:300px;margin-left:0}#file-search-form input{flex:1;min-width:0;border:1px solid #d4deec;border-radius:6px;padding:6px 10px}.file-search-result{display:block;width:100%;text-align:left;overflow-wrap:anywhere;margin:5px 0;padding:8px 10px;background:#f6f8fc;border:1px solid #e2e8f2;border-radius:6px}dialog[aria-label="文件搜索结果"]{max-height:80dvh;overflow:auto}';
   document.head.append(treeLayoutStyle);
   function sizeFileTree(){
     if ($("files").hidden) return;
