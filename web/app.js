@@ -1179,7 +1179,10 @@ if (typeof document !== "undefined") {
   pathInput.placeholder = "输入目录路径，按 Enter 跳转";
   const pathButton = document.createElement("button");
   pathButton.type = "submit";
-  pathButton.textContent = "跳转";
+  pathButton.className = "conf-icon";
+  pathButton.title = "跳转目录";
+  pathButton.setAttribute("aria-label", "跳转目录");
+  pathButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>';
   pathForm.append(pathInput, pathButton);
   document.querySelector("#file-panel > .row").append(pathForm);
   pathForm.onsubmit = event => {
