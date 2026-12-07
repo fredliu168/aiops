@@ -1570,6 +1570,25 @@ if (typeof document !== "undefined") {
       $("term-connect").disabled = !key;
     }
   }
+  let pastingTerminal = false;
+  xtermEl.addEventListener("contextmenu", async event => {
+    if (!live || !terminal) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (pastingTerminal) return;
+    pastingTerminal = true;
+    const activeSocket = socket;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text || !live || socket !== activeSocket) return;
+      terminal.focus();
+      terminal.paste(text);
+    } catch {
+      $("status").textContent = "无法读取剪贴板，请允许剪贴板权限，或使用 Ctrl+Shift+V / ⌘V 粘贴";
+    } finally {
+      pastingTerminal = false;
+    }
+  }, true);
   // Clicking anywhere in the terminal panel should focus the terminal input.
   screen.addEventListener("click", () => {
     if (live && terminal) terminal.focus();
