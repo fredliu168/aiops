@@ -21,6 +21,16 @@ KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" cargo run --locked --release
 
 点击「连接」会在独立标签页打开所选主机的管理界面，各目标需部署支持多主机登录的版本。主机目录保存在添加它的浏览器站点。默认密钥仅在当前标签页会话中保存，勾选「在本浏览器长期保存此密钥」后会写入该站点的本地存储。删除配置只移除本地记录。
 
+## Flutter Desktop 本地客户端
+
+![macOS 桌面模式：文件管理、服务器监控和多窗体编辑](docs/images/desktop-client.png)
+
+桌面模式支持多个窗体同时显示，可拖动移动、调整大小，并通过 Dock 切换文件管理、监控、Terminal 和编辑器。
+
+![桌面多窗体：Terminal、Playground 和系统配置](docs/images/desktop-terminal-playground-system.png)
+
+Terminal、Playground 和系统配置可并排使用，便于执行服务器命令、查看 AI 运维结果，以及管理 SSH 服务和监听端口。
+
 ## Linux 测试机镜像部署
 
 镜像内包含 Rust 服务、Node.js 22、Playground 的 npm 依赖和文件预览组件（file viewer），不需要在目标机安装 Rust 或 Node。构建需要能访问 crates.io 和 npm registry；国内网络可先配置 Cargo/npm 镜像或给 Docker 构建配置代理。
