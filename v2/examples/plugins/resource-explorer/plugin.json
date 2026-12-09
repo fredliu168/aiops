@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "2.0",
+  "id": "dev.xingxun.resource-explorer",
+  "name": "resource-explorer",
+  "version": "2.0.0-draft.1",
+  "kind": "ui",
+  "runtime": "webview",
+  "entry": "dist/index.js",
+  "engines": {
+    "kernel": ">=2.0.0 <3.0.0",
+    "pluginApi": ">=2.0.0 <3.0.0"
+  },
+  "permissions": [
+    {
+      "name": "resources.read",
+      "scope": "workspace"
+    },
+    {
+      "name": "views.open",
+      "scope": "workspace"
+    }
+  ],
+  "stateVersion": 1,
+  "imports": [
+    {
+      "serviceId": "xingxun.resources",
+      "apiMajor": 2
+    }
+  ],
+  "exports": [],
+  "contributes": {
+    "views": [
+      {
+        "id": "resource-explorer",
+        "title": "resource-explorer",
+        "slot": "window"
+      }
+    ]
+  }
+}

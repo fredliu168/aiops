@@ -1,0 +1,68 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": "req-list",
+    "method": "fs.list",
+    "params": {
+      "resourceId": "res-root",
+      "limit": 100
+    },
+    "meta": {
+      "apiVersion": "2.0",
+      "traceId": "trace-1",
+      "timeoutMs": 10000
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "req-upload",
+    "method": "transfers.createUpload",
+    "params": {
+      "parent": {
+        "serverId": "srv-demo",
+        "resourceId": "res-root",
+        "uri": "xingxun://srv-demo/fs/host",
+        "revision": "r7"
+      },
+      "name": "example.txt",
+      "totalBytes": "4096",
+      "overwrite": "reject"
+    },
+    "meta": {
+      "apiVersion": "2.0",
+      "idempotencyKey": "upload-demo-0001"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "events.ack",
+    "params": {
+      "subscriptionId": "sub-1",
+      "seq": "42"
+    },
+    "meta": {
+      "apiVersion": "2.0"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "req-list",
+    "result": {
+      "entries": [],
+      "revision": "r7",
+      "nextCursor": null
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "req-list",
+    "error": {
+      "code": -32002,
+      "message": "Permission denied",
+      "data": {
+        "kind": "PERMISSION_DENIED",
+        "retryable": false
+      }
+    }
+  }
+]

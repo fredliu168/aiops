@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "2.0",
+  "id": "dev.xingxun.remote-files-provider",
+  "name": "remote-files-provider",
+  "version": "2.0.0-draft.1",
+  "kind": "worker",
+  "runtime": "worker",
+  "entry": "dist/index.js",
+  "engines": {
+    "kernel": ">=2.0.0 <3.0.0",
+    "pluginApi": ">=2.0.0 <3.0.0"
+  },
+  "permissions": [
+    {
+      "name": "fs.list",
+      "scope": "workspace"
+    },
+    {
+      "name": "fs.read",
+      "scope": "workspace"
+    }
+  ],
+  "stateVersion": 1,
+  "imports": [
+    {
+      "serviceId": "xingxun.files",
+      "apiMajor": 2
+    }
+  ],
+  "exports": [
+    {
+      "serviceId": "xingxun.resources",
+      "apiMajor": 2
+    }
+  ]
+}

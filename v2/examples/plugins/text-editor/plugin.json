@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "2.0",
+  "id": "dev.xingxun.text-editor",
+  "name": "text-editor",
+  "version": "2.0.0-draft.1",
+  "kind": "ui",
+  "runtime": "webview",
+  "entry": "dist/index.js",
+  "engines": {
+    "kernel": ">=2.0.0 <3.0.0",
+    "pluginApi": ">=2.0.0 <3.0.0"
+  },
+  "permissions": [
+    {
+      "name": "documents.read",
+      "scope": "workspace"
+    },
+    {
+      "name": "documents.edit",
+      "scope": "workspace"
+    },
+    {
+      "name": "documents.save",
+      "scope": "workspace"
+    },
+    {
+      "name": "views.open",
+      "scope": "workspace"
+    }
+  ],
+  "stateVersion": 1,
+  "imports": [
+    {
+      "serviceId": "xingxun.documents",
+      "apiMajor": 2
+    }
+  ],
+  "exports": [],
+  "contributes": {
+    "views": [
+      {
+        "id": "text-editor",
+        "title": "text-editor",
+        "slot": "window"
+      }
+    ]
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "2.0",
+  "id": "dev.xingxun.file-manager",
+  "name": "file-manager",
+  "version": "2.0.0-draft.1",
+  "kind": "ui",
+  "runtime": "webview",
+  "entry": "dist/index.js",
+  "engines": {
+    "kernel": ">=2.0.0 <3.0.0",
+    "pluginApi": ">=2.0.0 <3.0.0"
+  },
+  "permissions": [
+    {
+      "name": "resources.read",
+      "scope": "workspace"
+    },
+    {
+      "name": "fs.list",
+      "scope": "workspace"
+    },
+    {
+      "name": "fs.read",
+      "scope": "workspace"
+    },
+    {
+      "name": "fs.write",
+      "scope": "workspace"
+    },
+    {
+      "name": "fs.delete",
+      "scope": "workspace"
+    },
+    {
+      "name": "transfer.create",
+      "scope": "workspace"
+    },
+    {
+      "name": "documents.read",
+      "scope": "workspace"
+    },
+    {
+      "name": "views.open",
+      "scope": "workspace"
+    }
+  ],
+  "stateVersion": 1,
+  "imports": [
+    {
+      "serviceId": "xingxun.resources",
+      "apiMajor": 2
+    },
+    {
+      "serviceId": "xingxun.files",
+      "apiMajor": 2
+    },
+    {
+      "serviceId": "xingxun.documents",
+      "apiMajor": 2
+    }
+  ],
+  "exports": [],
+  "contributes": {
+    "views": [
+      {
+        "id": "file-manager",
+        "title": "file-manager",
+        "slot": "window"
+      }
+    ]
+  }
+}

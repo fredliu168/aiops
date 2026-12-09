@@ -1,0 +1,15 @@
+{
+  "name": "@xingxun/v2-design-contracts",
+  "version": "2.0.0-draft.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "validate": "node scripts/validate.mjs",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run validate && npm run typecheck"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "typescript": "5.9.3"
+  }
+}

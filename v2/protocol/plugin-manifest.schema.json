@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.xingxun.dev/v2/plugin-manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version",
+    "kind",
+    "runtime",
+    "entry",
+    "engines",
+    "permissions",
+    "stateVersion"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "2.0"
+    },
+    "id": {
+      "type": "string",
+      "maxLength": 160,
+      "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*){2,}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+    },
+    "kind": {
+      "enum": [
+        "ui",
+        "worker",
+        "server"
+      ]
+    },
+    "runtime": {
+      "enum": [
+        "webview",
+        "worker",
+        "wasi",
+        "sidecar"
+      ]
+    },
+    "entry": {
+      "type": "string",
+      "maxLength": 240,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*$"
+    },
+    "engines": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kernel",
+        "pluginApi"
+      ],
+      "properties": {
+        "kernel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pluginApi": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "scope"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-zA-Z0-9]*(?:\\.[a-z][a-zA-Z0-9]*)+$"
+          },
+          "scope": {
+            "enum": [
+              "workspace",
+              "user-selected",
+              "selected-servers",
+              "own-instance"
+            ]
+          }
+        }
+      }
+    },
+    "stateVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "imports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "serviceId",
+          "apiMajor"
+        ],
+        "properties": {
+          "serviceId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]+$"
+          },
+          "apiMajor": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "exports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "serviceId",
+          "apiMajor"
+        ],
+        "properties": {
+          "serviceId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]+$"
+          },
+          "apiMajor": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "views": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "slot"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "slot": {
+                "enum": [
+                  "window",
+                  "workspace",
+                  "sidebar",
+                  "panel"
+                ]
+              }
+            }
+          }
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "ui"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "runtime": {
+            "enum": [
+              "webview"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "worker"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "runtime": {
+            "enum": [
+              "worker"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "server"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "runtime": {
+            "enum": [
+              "wasi",
+              "sidecar"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
