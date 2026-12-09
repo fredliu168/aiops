@@ -1,5 +1,93 @@
 part of 'main.dart';
 
+/// Single-use tickets shared by browser windows on the same API connection.
+class BrowserProxyTickets {
+  BrowserProxyTickets(this.api, {Duration Function()? clock})
+    : _clock = clock ?? (Stopwatch()..start()).elapsedGetter;
+  final ServerApi api;
+  final Duration Function() _clock;
+  final _sessions = <String>[];
+  Duration _expires = Duration.zero;
+  Future<void>? _pending;
+  bool _legacy = false;
+  static final _pools = Expando<BrowserProxyTickets>();
+  static BrowserProxyTickets forApi(ServerApi api) =>
+      _pools[api] ??= BrowserProxyTickets(api);
+
+  Future<void> warm() async {
+    if (_clock() < _expires && _sessions.length > 4) return;
+    try {
+      await _refill();
+    } catch (_) {
+      /* A real request reports failures. */
+    }
+  }
+
+  Future<void> _refill() {
+    if (_legacy) return Future.value();
+    return _pending ??= _fetch().whenComplete(() => _pending = null);
+  }
+
+  Future<void> _fetch() async {
+    final started = _clock();
+    dynamic result;
+    try {
+      result = await api.call({'op': 'browserproxytickets', 'count': 16});
+    } on StateError catch (error) {
+      // Only an old server's explicit unknown-operation response permits v1.
+      if (error.message != '请求格式无效') rethrow;
+      _legacy = true;
+      return;
+    }
+    if (result is! Map ||
+        result['protocol'] != 'tcp.aesgcm.v2' ||
+        result['ttl_seconds'] != 30 ||
+        result['sessions'] is! List) {
+      throw StateError('代理批量票据响应无效');
+    }
+    final sessions = result['sessions'] as List;
+    if (sessions.length != 16 ||
+        sessions.any(
+          (s) => s is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(s),
+        ) ||
+        sessions.toSet().length != sessions.length) {
+      throw StateError('代理批量票据响应无效');
+    }
+    // Measure from request start, reserving five seconds for WS establishment.
+    final expires = started + const Duration(seconds: 25);
+    if (_clock() >= expires) throw StateError('代理票据申请超时');
+    if (_clock() >= _expires) _sessions.clear();
+    // Keep a single expiry for the pool; older unused tickets expire first.
+    _expires = _sessions.isEmpty ? expires : _expires;
+    _sessions.addAll(sessions.cast<String>());
+  }
+
+  Future<({String session, String protocol})> take(
+    String host,
+    int port,
+  ) async {
+    while (!_legacy) {
+      if (_clock() >= _expires) _sessions.clear();
+      if (_sessions.isNotEmpty) {
+        final session = _sessions.removeLast();
+        if (_sessions.length == 4) unawaited(warm());
+        return (session: session, protocol: 'tcp.aesgcm.v2');
+      }
+      await _refill();
+    }
+    final result = await api.call({
+      'op': 'browserproxy',
+      'host': host,
+      'port': port,
+    });
+    return (session: result['session'] as String, protocol: 'tcp.aesgcm.v1');
+  }
+}
+
+extension on Stopwatch {
+  Duration elapsedGetter() => elapsed;
+}
+
 /// Loopback-only authenticated SOCKS5. DNS and TCP connections are made remotely.
 class BrowserProxyServer {
   BrowserProxyServer(this.api, {this.onError});
@@ -69,6 +157,11 @@ class BrowserProxyServer {
     }
 
     try {
+      try {
+        client.setOption(SocketOption.tcpNoDelay, true);
+      } on SocketException {
+        throw const _BrowserClientDisconnected();
+      }
       final String host;
       final int targetPort;
       if (directHost != null && directPort != null) {
@@ -112,12 +205,9 @@ class BrowserProxyServer {
         targetPort = (portBytes[0] << 8) | portBytes[1];
       }
       target = '$host:$targetPort';
-      final ticket = await api.call({
-        'op': 'browserproxy',
-        'host': host,
-        'port': targetPort,
-      });
-      final session = ticket['session'] as String;
+      final ticket = await BrowserProxyTickets.forApi(api)
+          .take(host, targetPort);
+      final session = ticket.session;
       final salt = ServerApi._decodeHex(session);
       Future<SecretKey> derive(String direction) =>
           Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
@@ -136,7 +226,7 @@ class BrowserProxyServer {
               queryParameters: {'s': session},
             )
             .toString(),
-        protocols: ['tcp.aesgcm.v1'],
+        protocols: [ticket.protocol],
         headers: {'Origin': origin.origin},
         customClient: api._http,
       ).timeout(const Duration(seconds: 20));
@@ -156,14 +246,29 @@ class BrowserProxyServer {
         for (var i = 0; i < 12; i++) {
           if (iv[i] != frame[i]) throw StateError('代理帧序号无效');
         }
+        final data = frame is Uint8List ? frame : Uint8List.fromList(frame);
         return aes.decrypt(
           SecretBox(
-            frame.sublist(12, frame.length - 16),
+            Uint8List.sublistView(data, 12, data.length - 16),
             nonce: iv,
-            mac: Mac(frame.sublist(frame.length - 16)),
+            mac: Mac(Uint8List.sublistView(data, data.length - 16)),
           ),
           secretKey: keys[1],
         );
+      }
+
+      Future<void> send(List<int> bytes) async {
+        final iv = nonce(sent++);
+        final sealed = await aes.encrypt(bytes, secretKey: keys[0], nonce: iv);
+        final frame = Uint8List(12 + sealed.cipherText.length + 16);
+        frame.setRange(0, 12, iv);
+        frame.setRange(12, frame.length - 16, sealed.cipherText);
+        frame.setRange(frame.length - 16, frame.length, sealed.mac.bytes);
+        ws.add(frame);
+      }
+
+      if (ticket.protocol == 'tcp.aesgcm.v2') {
+        await send(utf8.encode(jsonEncode({'host': host, 'port': targetPort})));
       }
 
       if (!await frames.moveNext().timeout(const Duration(seconds: 20))) {
@@ -179,13 +284,7 @@ class BrowserProxyServer {
         while (true) {
           final bytes = await reader.next();
           if (bytes == null) break;
-          final iv = nonce(sent++);
-          final sealed = await aes.encrypt(
-            bytes,
-            secretKey: keys[0],
-            nonce: iv,
-          );
-          ws.add([...iv, ...sealed.cipherText, ...sealed.mac.bytes]);
+          await send(bytes);
         }
       }
 
@@ -309,6 +408,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
   Future<void> _prepare() async {
     try {
       await proxy.start();
+      unawaited(BrowserProxyTickets.forApi(widget.api).warm());
       if (mounted) {
         setState(() {
           ready = true;

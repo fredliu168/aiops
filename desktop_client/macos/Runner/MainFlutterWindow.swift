@@ -185,6 +185,7 @@ final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
   init(id: Int64, messenger: FlutterBinaryMessenger, port: Int, password: String) {
     channel = FlutterMethodChannel(name: "xingxun/browser/\(id)", binaryMessenger: messenger)
     let config = WKWebViewConfiguration()
+    config.applicationNameForUserAgent = BrowserUserAgent.applicationName
     let store = WKWebsiteDataStore.nonPersistent()
     var proxy = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!))
     proxy.allowFailover = false
@@ -374,4 +375,20 @@ final class BrowserCopyKeyMonitor {
     }
   }
   deinit { if let monitor = monitor { NSEvent.removeMonitor(monitor) } }
+}
+
+/// WKWebView omits Safari's Version token by default. Report the installed
+/// Safari version so sites can correctly classify the system WebKit engine.
+final class BrowserUserAgent {
+  static var applicationName: String {
+    let urls = [NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari"),
+      URL(fileURLWithPath: "/Applications/Safari.app"), URL(fileURLWithPath: "/System/Applications/Safari.app")]
+    for case let url? in urls {
+      if let bundle = Bundle(url: url), let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+        version.range(of: "^[0-9]+(?:\\.[0-9]+){0,3}$", options: .regularExpression) != nil {
+        return "Version/\(version) Safari/605.1.15"
+      }
+    }
+    return "Safari/605.1.15"
+  }
 }

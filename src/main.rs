@@ -124,6 +124,7 @@ async fn call(
         journal(&app.db, &plain).await
     } else {
         match serde_json::from_slice::<Operation>(&plain) {
+            Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
@@ -244,6 +245,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
     Browse { url: String },
+    BrowserProxyTickets { count: u8 },
     BrowserProxy { host: String, port: u16 },
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },
@@ -565,7 +567,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         Operation::Complete { line, cwd } => {
             return run_complete(app, line, cwd.as_deref());
         }
-        Operation::BrowserProxy { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
+        Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
         Operation::PlaygroundConfig
@@ -592,7 +594,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     match &op {
         Operation::Browse { .. } | Operation::NginxCheck { .. } | Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
         | Operation::Complete { .. }
-        | Operation::BrowserProxy { .. } | Operation::Terminal
+        | Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal
         | Operation::Transfer { .. }
         | Operation::Home { .. }
         | Operation::PlaygroundConfig

@@ -27,6 +27,7 @@ void main() {
         },
       );
       await proxy.start();
+      await BrowserProxyTickets.forApi(api).warm();
       addTearDown(() async {
         await proxy.close();
         api.close();
@@ -51,7 +52,10 @@ void main() {
         );
         expect(compiled.exitCode, 0, reason: '${compiled.stderr}');
       }
-      final urls = Platform.environment['BROWSER_PROXY_TEST_LOOPBACK'] == '1'
+      final customUrls = Platform.environment['BROWSER_PROXY_TEST_URLS'];
+      final urls = customUrls != null
+          ? customUrls.split('\n')
+          : Platform.environment['BROWSER_PROXY_TEST_LOOPBACK'] == '1'
           ? ['http://127.0.0.1:8010/health', 'http://localhost:8010/health']
           : ['https://example.com', 'https://www.baidu.com'];
       for (final url in urls) {
@@ -61,12 +65,12 @@ void main() {
           '${proxy.port}',
           proxy.password,
           url,
-          'cancel',
+          if (Platform.environment['BROWSER_NATIVE_NO_CANCEL'] != '1') 'cancel',
         ]);
         expect(
           result.exitCode,
           0,
-          reason: '${result.stdout} ${result.stderr} $errors',
+          reason: '$url ${result.stdout} ${result.stderr} $errors',
         );
       }
       expect(errors, isEmpty);

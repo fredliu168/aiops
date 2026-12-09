@@ -13,7 +13,7 @@ const session =
     '2323232323232323232323232323232323232323232323232323232323232323';
 
 class ProxyApi extends ServerApi {
-  ProxyApi(int port)
+  ProxyApi(int port, {this.batch = false})
     : super(
         ServerProfile(
           id: 'proxy',
@@ -22,12 +22,25 @@ class ProxyApi extends ServerApi {
         ),
         secret,
       );
+  final bool batch;
   final calls = <Map<String, Object?>>[];
   @override
   Future<dynamic> call(
     Map<String, Object?> operation, {
     String prefix = '',
   }) async {
+    if (operation['op'] == 'browserproxytickets') {
+      if (!batch) throw StateError('请求格式无效');
+      calls.add(operation);
+      return {
+        'sessions': [
+          for (var i = 0; i < 15; i++) i.toRadixString(16).padLeft(64, '0'),
+          session,
+        ],
+        'ttl_seconds': 30,
+        'protocol': 'tcp.aesgcm.v2',
+      };
+    }
     calls.add(operation);
     return {'session': session};
   }
@@ -61,81 +74,114 @@ Future<void> authenticate(Socket socket, Reader reader, String password) async {
 }
 
 void main() {
-  test('本地 SOCKS 使用认证、远端 DNS 和逐帧加密通道', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final api = ProxyApi(server.port);
-    final proxy = BrowserProxyServer(api);
-    await proxy.start();
-    addTearDown(() async {
-      await proxy.close();
-      api.close();
-      await server.close(force: true);
-    });
-    final done = Completer<void>();
-    server.listen((request) async {
-      try {
-        expect(request.uri.path, '/v1/browser-proxy');
-        expect(request.uri.queryParameters['s'], session);
-        expect(
-          request.headers.value('Origin'),
-          'http://127.0.0.1:${server.port}',
-        );
-        final ws = await WebSocketTransformer.upgrade(
-          request,
-          protocolSelector: (_) => 'tcp.aesgcm.v1',
-        );
-        final aes = AesGcm.with256bits();
-        Future<SecretKey> derive(String direction) =>
-            Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
-              secretKey: SecretKey(List.filled(32, 23)),
-              nonce: List.filled(32, 35),
-              info: utf8.encode('api-ssh/v1/proxy/$direction'),
-            );
-        final incoming = await derive('c2s'), outgoing = await derive('s2c');
-        var seq = 0;
-        Future<void> send(List<int> data) async {
-          final nonce = (ByteData(
-            12,
-          )..setUint64(4, seq++)).buffer.asUint8List();
-          final box = await aes.encrypt(
-            data,
-            secretKey: outgoing,
-            nonce: nonce,
+  for (final batch in [false, true]) {
+    test('本地 SOCKS 使用认证、远端 DNS 和逐帧加密通道 batch=$batch', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final api = ProxyApi(server.port, batch: batch);
+      final proxy = BrowserProxyServer(api);
+      await proxy.start();
+      addTearDown(() async {
+        await proxy.close();
+        api.close();
+        await server.close(force: true);
+      });
+      final done = Completer<void>();
+      server.listen((request) async {
+        try {
+          expect(request.uri.path, '/v1/browser-proxy');
+          expect(request.uri.queryParameters['s'], session);
+          expect(
+            request.headers.value('Origin'),
+            'http://127.0.0.1:${server.port}',
           );
-          ws.add([...nonce, ...box.cipherText, ...box.mac.bytes]);
-        }
+          final ws = await WebSocketTransformer.upgrade(
+            request,
+            protocolSelector: (_) => batch ? 'tcp.aesgcm.v2' : 'tcp.aesgcm.v1',
+          );
+          final aes = AesGcm.with256bits();
+          Future<SecretKey> derive(String direction) =>
+              Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
+                secretKey: SecretKey(List.filled(32, 23)),
+                nonce: List.filled(32, 35),
+                info: utf8.encode('api-ssh/v1/proxy/$direction'),
+              );
+          final incoming = await derive('c2s'), outgoing = await derive('s2c');
+          var seq = 0;
+          Future<void> send(List<int> data) async {
+            final nonce = (ByteData(
+              12,
+            )..setUint64(4, seq++)).buffer.asUint8List();
+            final box = await aes.encrypt(
+              data,
+              secretKey: outgoing,
+              nonce: nonce,
+            );
+            ws.add([...nonce, ...box.cipherText, ...box.mac.bytes]);
+          }
 
-        await send(utf8.encode('OK'));
-        final frame = List<int>.from(await ws.first as List);
-        final plain = await aes.decrypt(
-          SecretBox(
-            frame.sublist(12, frame.length - 16),
-            nonce: frame.sublist(0, 12),
-            mac: Mac(frame.sublist(frame.length - 16)),
-          ),
-          secretKey: incoming,
-        );
-        expect(utf8.decode(plain), 'hello from local WebKit');
-        await send(plain);
-        done.complete();
-      } catch (e, s) {
-        done.completeError(e, s);
-      }
+          final frames = StreamIterator<dynamic>(ws);
+          if (batch) {
+            expect(await frames.moveNext(), isTrue);
+            final hello = List<int>.from(frames.current as List);
+            final target = await aes.decrypt(
+              SecretBox(
+                hello.sublist(12, hello.length - 16),
+                nonce: hello.sublist(0, 12),
+                mac: Mac(hello.sublist(hello.length - 16)),
+              ),
+              secretKey: incoming,
+            );
+            expect(jsonDecode(utf8.decode(target)), {
+              'host': 'server-dns.example',
+              'port': 443,
+            });
+            expect(
+              ByteData.sublistView(Uint8List.fromList(hello)).getUint64(4),
+              0,
+            );
+          }
+          await send(utf8.encode('OK'));
+          expect(await frames.moveNext(), isTrue);
+          final frame = List<int>.from(frames.current as List);
+          expect(
+            ByteData.sublistView(Uint8List.fromList(frame)).getUint64(4),
+            batch ? 1 : 0,
+          );
+          final plain = await aes.decrypt(
+            SecretBox(
+              frame.sublist(12, frame.length - 16),
+              nonce: frame.sublist(0, 12),
+              mac: Mac(frame.sublist(frame.length - 16)),
+            ),
+            secretKey: incoming,
+          );
+          expect(utf8.decode(plain), 'hello from local WebKit');
+          await send(plain);
+          done.complete();
+        } catch (e, s) {
+          done.completeError(e, s);
+        }
+      });
+      final socket = await Socket.connect('127.0.0.1', proxy.port);
+      addTearDown(socket.destroy);
+      final reader = Reader(socket);
+      await authenticate(socket, reader, proxy.password);
+      expect(await reader.read(2), [1, 0]);
+      const host = 'server-dns.example';
+      socket.add([5, 1, 0, 3, host.length, ...utf8.encode(host), 1, 187]);
+      expect((await reader.read(10))[1], 0);
+      const text = 'hello from local WebKit';
+      socket.add(utf8.encode(text));
+      expect(utf8.decode(await reader.read(text.length)), text);
+      await done.future;
+      expect(
+        api.calls.single,
+        batch
+            ? {'op': 'browserproxytickets', 'count': 16}
+            : {'op': 'browserproxy', 'host': host, 'port': 443},
+      );
     });
-    final socket = await Socket.connect('127.0.0.1', proxy.port);
-    addTearDown(socket.destroy);
-    final reader = Reader(socket);
-    await authenticate(socket, reader, proxy.password);
-    expect(await reader.read(2), [1, 0]);
-    const host = 'server-dns.example';
-    socket.add([5, 1, 0, 3, host.length, ...utf8.encode(host), 1, 187]);
-    expect((await reader.read(10))[1], 0);
-    const text = 'hello from local WebKit';
-    socket.add(utf8.encode(text));
-    expect(utf8.decode(await reader.read(text.length)), text);
-    await done.future;
-    expect(api.calls.single, {'op': 'browserproxy', 'host': host, 'port': 443});
-  });
+  }
   test('本机端口冲突时拒绝 localhost 映射，不访问占用端口的服务', () async {
     final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final api = ProxyApi(1);

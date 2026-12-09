@@ -73,6 +73,7 @@ part 'archive_panel.dart';
 part 'excel_panel.dart';
 part 'mac_menu.dart';
 part 'mac_dialog.dart';
+part 'clipboard_text_field.dart';
 part 'browser_panel.dart';
 part 'local_files.dart';
 part 'load_panel.dart';
@@ -536,7 +537,12 @@ class _DesktopHomeState extends State<DesktopHome> {
     final secret = TextEditingController(
       text: existing == null ? '' : await _secretFor(existing) ?? '',
     );
-    if (!mounted) return;
+    if (!mounted) {
+      for (final controller in [name, address, port, secret]) {
+        controller.dispose();
+      }
+      return;
+    }
     var protocol = 'https';
     var remember = existing?.rememberSecret ?? false;
     var caData = existing?.caData ?? '';
@@ -553,234 +559,236 @@ class _DesktopHomeState extends State<DesktopHome> {
     final result = await showMacDialog<ServerProfile>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setModalState) {
-          return MacDialog(
-            title: _UiLabel(existing == null ? '添加服务器' : '编辑服务器'),
-            content: SizedBox(
-              width: 480,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: name,
-                      decoration: InputDecoration(
-                        labelText: _ui(context, '服务器名称'),
-                        hintText: _ui(context, '例如：华东生产集群'),
+      builder: (dialogContext) => _DialogTextControllers(
+        controllers: [name, address, port, secret],
+        child: StatefulBuilder(
+          builder: (context, setModalState) {
+            return MacDialog(
+              title: _UiLabel(existing == null ? '添加服务器' : '编辑服务器'),
+              content: SizedBox(
+                width: 480,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipboardTextField(
+                        controller: name,
+                        decoration: InputDecoration(
+                          labelText: _ui(context, '服务器名称'),
+                          hintText: _ui(context, '例如：华东生产集群'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: address,
-                            decoration: InputDecoration(
-                              labelText: _ui(context, 'IP / 域名'),
-                              hintText: '192.168.1.20',
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ClipboardTextField(
+                              controller: address,
+                              decoration: InputDecoration(
+                                labelText: _ui(context, 'IP / 域名'),
+                                hintText: '192.168.1.20',
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 128,
-                          child: TextField(
-                            controller: port,
-                            keyboardType: TextInputType.number,
-                            decoration: InputDecoration(
-                              labelText: _ui(context, '服务端口'),
+                          const SizedBox(width: 12),
+                          SizedBox(
+                            width: 128,
+                            child: ClipboardTextField(
+                              controller: port,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: _ui(context, '服务端口'),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: protocol,
-                      decoration: InputDecoration(
-                        labelText: _ui(context, '连接协议'),
+                        ],
                       ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'https',
-                          child: _UiLabel('HTTPS · 远程管理'),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: protocol,
+                        decoration: InputDecoration(
+                          labelText: _ui(context, '连接协议'),
                         ),
-                        DropdownMenuItem(
-                          value: 'http',
-                          child: _UiLabel('HTTP · 本机 SSH 隧道'),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'https',
+                            child: _UiLabel('HTTPS · 远程管理'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'http',
+                            child: _UiLabel('HTTP · 本机 SSH 隧道'),
+                          ),
+                        ],
+                        onChanged: (value) =>
+                            setModalState(() => protocol = value ?? 'https'),
+                      ),
+                      const SizedBox(height: 12),
+                      ClipboardTextField(
+                        controller: secret,
+                        obscureText: true,
+                        decoration: InputDecoration(
+                          labelText: _ui(context, '连接密钥'),
+                          hintText: _ui(context, '64 位十六进制密钥'),
                         ),
-                      ],
-                      onChanged: (value) =>
-                          setModalState(() => protocol = value ?? 'https'),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: secret,
-                      obscureText: true,
-                      decoration: InputDecoration(
-                        labelText: _ui(context, '连接密钥'),
-                        hintText: _ui(context, '64 位十六进制密钥'),
                       ),
-                    ),
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: remember,
-                      title: const _UiLabel('在本机安全存储中保存密钥'),
-                      onChanged: (value) =>
-                          setModalState(() => remember = value ?? false),
-                    ),
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      title: const _UiLabel('高级 TLS 设置（可选）'),
-                      subtitle: Text(
-                        caPath.isEmpty
-                            ? '私有 CA 服务器可添加 PEM 根证书'
-                            : '已配置：${caPath.split(Platform.pathSeparator).last}',
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: remember,
+                        title: const _UiLabel('在本机安全存储中保存密钥'),
+                        onChanged: (value) =>
+                            setModalState(() => remember = value ?? false),
                       ),
-                      children: [
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: OutlinedButton.icon(
-                            onPressed: () async {
-                              final file = await FilePicker.pickFile(
-                                type: FileType.custom,
-                                allowedExtensions: const ['pem', 'crt', 'cer'],
-                              );
-                              if (file != null && file.path != null) {
-                                try {
-                                  final bytes = await file.readAsBytes();
-                                  SecurityContext().setTrustedCertificatesBytes(
-                                    bytes,
-                                  );
-                                  if (!context.mounted) return;
-                                  setModalState(() {
-                                    caPath = file.name;
-                                    caData = base64Encode(bytes);
-                                  });
-                                } catch (error) {
-                                  _message('证书导入失败：$error');
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const _UiLabel('高级 TLS 设置（可选）'),
+                        subtitle: Text(
+                          caPath.isEmpty
+                              ? '私有 CA 服务器可添加 PEM 根证书'
+                              : '已配置：${caPath.split(Platform.pathSeparator).last}',
+                        ),
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                final file = await FilePicker.pickFile(
+                                  type: FileType.custom,
+                                  allowedExtensions: const [
+                                    'pem',
+                                    'crt',
+                                    'cer',
+                                  ],
+                                );
+                                if (file != null && file.path != null) {
+                                  try {
+                                    final bytes = await file.readAsBytes();
+                                    SecurityContext()
+                                        .setTrustedCertificatesBytes(bytes);
+                                    if (!context.mounted) return;
+                                    setModalState(() {
+                                      caPath = file.name;
+                                      caData = base64Encode(bytes);
+                                    });
+                                  } catch (error) {
+                                    _message('证书导入失败：$error');
+                                  }
                                 }
-                              }
-                            },
-                            icon: const Icon(Icons.upload_file),
-                            label: Text(
-                              caPath.isEmpty ? '选择 CA 根证书' : '更换 CA 根证书',
+                              },
+                              icon: const Icon(Icons.upload_file),
+                              label: Text(
+                                caPath.isEmpty ? '选择 CA 根证书' : '更换 CA 根证书',
+                              ),
                             ),
                           ),
-                        ),
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: _UiLabel('证书仅用于本机验证服务器身份，客户端仍会严格校验 TLS。'),
-                        ),
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          value: allowInvalidCertificate,
-                          title: const _UiLabel('忽略 HTTPS 证书验证'),
-                          subtitle: const _UiLabel(
-                            '仅用于可信网络中的临时排障；连接可能遭到中间人攻击。',
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: _UiLabel('证书仅用于本机验证服务器身份，客户端仍会严格校验 TLS。'),
                           ),
-                          onChanged: protocol == 'https'
-                              ? (value) => setModalState(
-                                  () =>
-                                      allowInvalidCertificate = value ?? false,
-                                )
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ],
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: allowInvalidCertificate,
+                            title: const _UiLabel('忽略 HTTPS 证书验证'),
+                            subtitle: const _UiLabel(
+                              '仅用于可信网络中的临时排障；连接可能遭到中间人攻击。',
+                            ),
+                            onChanged: protocol == 'https'
+                                ? (value) => setModalState(
+                                    () => allowInvalidCertificate =
+                                        value ?? false,
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const _UiLabel('取消'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  final host = address.text.trim();
-                  final portNumber = int.tryParse(port.text.trim());
-                  final key = secret.text.trim();
-                  if (host.isEmpty ||
-                      host.contains(RegExp(r'[/#?@\s]')) ||
-                      portNumber == null ||
-                      portNumber < 1 ||
-                      portNumber > 65535) {
-                    _message('请检查服务器地址和端口（1–65535）');
-                    return;
-                  }
-                  if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(key)) {
-                    _message('连接密钥必须是 64 位十六进制字符');
-                    return;
-                  }
-                  final localHost =
-                      host == 'localhost' ||
-                      host == '::1' ||
-                      host.startsWith('127.');
-                  if (protocol == 'http' && !localHost) {
-                    _message('HTTP 仅允许用于本机 SSH 隧道，远程服务器请使用 HTTPS');
-                    return;
-                  }
-                  final normalizedHost =
-                      host.startsWith('[') && host.endsWith(']')
-                      ? host.substring(1, host.length - 1)
-                      : host;
-                  final origin = Uri(
-                    scheme: protocol,
-                    host: normalizedHost,
-                    port: portNumber,
-                  ).origin;
-                  final id =
-                      existing?.id ??
-                      DateTime.now().microsecondsSinceEpoch.toString();
-                  final duplicate = _servers.any(
-                    (item) => item.origin == origin && item.id != id,
-                  );
-                  if (duplicate) {
-                    _message('这台服务器已经添加');
-                    return;
-                  }
-                  try {
-                    if (remember) {
-                      await _secureStorage.write(
-                        key: 'server-key-$id',
-                        value: key,
-                      );
-                    } else if (existing?.rememberSecret == true) {
-                      await _secureStorage.delete(key: 'server-key-$id');
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const _UiLabel('取消'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final host = address.text.trim();
+                    final portNumber = int.tryParse(port.text.trim());
+                    final key = secret.text.trim();
+                    if (host.isEmpty ||
+                        host.contains(RegExp(r'[/#?@\s]')) ||
+                        portNumber == null ||
+                        portNumber < 1 ||
+                        portNumber > 65535) {
+                      _message('请检查服务器地址和端口（1–65535）');
+                      return;
                     }
-                  } catch (error) {
-                    _message('钥匙串操作失败：$error');
-                    return;
-                  }
-                  if (!dialogContext.mounted) return;
-                  _ephemeralKeys[id] = key;
-                  Navigator.pop(
-                    dialogContext,
-                    ServerProfile(
-                      id: id,
-                      name: name.text.trim(),
-                      origin: origin,
-                      caCertPath: caPath,
-                      caData: caData,
-                      allowInvalidCertificate: allowInvalidCertificate,
-                      rememberSecret: remember,
-                    ),
-                  );
-                },
-                child: const _UiLabel('保存服务器'),
-              ),
-            ],
-          );
-        },
+                    if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(key)) {
+                      _message('连接密钥必须是 64 位十六进制字符');
+                      return;
+                    }
+                    final localHost =
+                        host == 'localhost' ||
+                        host == '::1' ||
+                        host.startsWith('127.');
+                    if (protocol == 'http' && !localHost) {
+                      _message('HTTP 仅允许用于本机 SSH 隧道，远程服务器请使用 HTTPS');
+                      return;
+                    }
+                    final normalizedHost =
+                        host.startsWith('[') && host.endsWith(']')
+                        ? host.substring(1, host.length - 1)
+                        : host;
+                    final origin = Uri(
+                      scheme: protocol,
+                      host: normalizedHost,
+                      port: portNumber,
+                    ).origin;
+                    final id =
+                        existing?.id ??
+                        DateTime.now().microsecondsSinceEpoch.toString();
+                    final duplicate = _servers.any(
+                      (item) => item.origin == origin && item.id != id,
+                    );
+                    if (duplicate) {
+                      _message('这台服务器已经添加');
+                      return;
+                    }
+                    try {
+                      if (remember) {
+                        await _secureStorage.write(
+                          key: 'server-key-$id',
+                          value: key,
+                        );
+                      } else if (existing?.rememberSecret == true) {
+                        await _secureStorage.delete(key: 'server-key-$id');
+                      }
+                    } catch (error) {
+                      _message('钥匙串操作失败：$error');
+                      return;
+                    }
+                    if (!dialogContext.mounted) return;
+                    _ephemeralKeys[id] = key;
+                    Navigator.pop(
+                      dialogContext,
+                      ServerProfile(
+                        id: id,
+                        name: name.text.trim(),
+                        origin: origin,
+                        caCertPath: caPath,
+                        caData: caData,
+                        allowInvalidCertificate: allowInvalidCertificate,
+                        rememberSecret: remember,
+                      ),
+                    );
+                  },
+                  child: const _UiLabel('保存服务器'),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
-    name.dispose();
-    address.dispose();
-    port.dispose();
-    secret.dispose();
     if (result != null) {
       setState(() {
         _servers.removeWhere((server) => server.id == result.id);
