@@ -775,6 +775,25 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
   );
 }
 
+/// 图片使用非模态浮层，可与文件管理、编辑器及其他图片同时显示。
+void openImageFileWindow(
+  BuildContext context, {
+  required String name,
+  required String path,
+  required Uint8List bytes,
+}) {
+  _openFloatingEditor(
+    context,
+    (_, close) => FileImageWindow(
+      name: name,
+      path: path,
+      bytes: bytes,
+      onClose: () => close(),
+    ),
+    title: name,
+  );
+}
+
 /// 图片查看窗口：同一套 mac 窗体，支持缩放与拖动。
 class FileImageWindow extends StatefulWidget {
   const FileImageWindow({
@@ -782,11 +801,13 @@ class FileImageWindow extends StatefulWidget {
     required this.name,
     required this.path,
     required this.bytes,
+    this.onClose,
   });
 
   final String name;
   final String path;
   final Uint8List bytes;
+  final VoidCallback? onClose;
 
   @override
   State<FileImageWindow> createState() => _FileImageWindowState();
@@ -813,10 +834,10 @@ class _FileImageWindowState extends State<FileImageWindow> {
       background: background,
       status: _size,
       statusColor: dark ? const Color(0xFFBFC4CC) : muted,
-      hint: '拖动平移 · 滚轮缩放 · Esc 关闭',
+      hint: '拖动标题移动 · 拖动边框调整大小 · 图片可缩放平移',
       onToggleLarge: () => setState(() => large = !large),
       onToggleDark: () => setState(() => dark = !dark),
-      onClose: () => Navigator.pop(context),
+      onClose: widget.onClose ?? () => Navigator.pop(context),
       actions: [
         IconButton(
           onPressed: transform.value == Matrix4.identity()
@@ -831,6 +852,7 @@ class _FileImageWindowState extends State<FileImageWindow> {
       ],
       child: InteractiveViewer(
         transformationController: transform,
+        onInteractionUpdate: (_) => setState(() {}),
         minScale: 0.2,
         maxScale: 12,
         child: Center(

@@ -6,6 +6,7 @@ class _DesktopWindow {
   _DesktopWindow(this.id, this.section, this.rect);
   final int id;
   final String section;
+  String? pageTitle;
   Rect rect;
   bool minimized = false, maximized = false;
 }
@@ -216,9 +217,11 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     final rect = window.maximized
         ? Offset.zero & size
         : fitted(window.rect, size);
-    final title = _DesktopLayout._apps
-        .firstWhere((a) => a.section == window.section)
-        .title;
+    final title =
+        window.pageTitle ??
+        _DesktopLayout._apps
+            .firstWhere((a) => a.section == window.section)
+            .title;
     // 三个交通灯按钮：鼠标移到这一组上时才显示 × − +（和 macOS 一样）。
     final lights = _TrafficLights(
       dots: [
@@ -330,7 +333,17 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
                     child: SingleChildScrollView(
                       child: SizedBox(
                         height: max(500, c.maxHeight),
-                        child: widget.builder(window.section),
+                        child: _DesktopWindowTitleScope(
+                          onTitleChanged: (title) {
+                            if (!mounted ||
+                                !windows.contains(window) ||
+                                window.pageTitle == title) {
+                              return;
+                            }
+                            setState(() => window.pageTitle = title);
+                          },
+                          child: widget.builder(window.section),
+                        ),
                       ),
                     ),
                   ),
@@ -561,4 +574,14 @@ class _TrafficLightsState extends State<_TrafficLights> {
       ],
     ),
   );
+}
+
+class _DesktopWindowTitleScope extends InheritedWidget {
+  const _DesktopWindowTitleScope({
+    required this.onTitleChanged,
+    required super.child,
+  });
+  final ValueChanged<String> onTitleChanged;
+  @override
+  bool updateShouldNotify(_DesktopWindowTitleScope oldWidget) => false;
 }

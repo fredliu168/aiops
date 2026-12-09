@@ -2,6 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
+  test('网页标题优先，空标题回退域名', () {
+    expect(browserPageTitle('文档中心', 'https://example.com/docs'), '文档中心');
+    expect(browserPageTitle(' ', 'https://example.com/docs'), 'example.com');
+    expect(browserPageTitle('', ''), '浏览器');
+  });
   test('地址栏输入整理成 URL', () {
     // 自带协议原样保留。
     expect(

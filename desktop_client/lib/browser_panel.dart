@@ -40,26 +40,34 @@ class BrowserProxyServer {
     final reader = _BrowserSocketReader(client);
     WebSocket? tunnel;
     bool granted = false;
+    String? target;
+    Future<void> writeLocal(List<int> bytes) async {
+      try {
+        client.add(bytes);
+        await client.flush();
+      } on SocketException {
+        throw const _BrowserClientDisconnected();
+      }
+    }
+
     try {
       final hello = await reader.take(2);
       if (hello[0] != 5) throw StateError('SOCKS 版本错误');
       final methods = await reader.take(hello[1]);
       if (!methods.contains(2)) {
-        client.add([5, 255]);
-        await client.flush();
+        await writeLocal([5, 255]);
         return;
       }
-      client.add([5, 2]);
+      await writeLocal([5, 2]);
       final auth = await reader.take(2);
       final user = utf8.decode(await reader.take(auth[1]));
       final length = (await reader.take(1))[0];
       final pass = utf8.decode(await reader.take(length));
       if (auth[0] != 1 || user != 'browser' || pass != password) {
-        client.add([1, 1]);
-        await client.flush();
+        await writeLocal([1, 1]);
         return;
       }
-      client.add([1, 0]);
+      await writeLocal([1, 0]);
       final request = await reader.take(4);
       if (request[0] != 5 || request[1] != 1 || request[2] != 0) {
         throw StateError('仅支持 TCP 代理');
@@ -79,6 +87,7 @@ class BrowserProxyServer {
       }
       final portBytes = await reader.take(2);
       final targetPort = (portBytes[0] << 8) | portBytes[1];
+      target = '$host:$targetPort';
       final ticket = await api.call({
         'op': 'browserproxy',
         'host': host,
@@ -138,7 +147,7 @@ class BrowserProxyServer {
       }
       final response = utf8.decode(await decode(frames.current));
       if (response != 'OK') throw StateError('$host:$targetPort $response');
-      client.add([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
+      await writeLocal([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
       granted = true;
       Future<void> upload() async {
         while (true) {
@@ -156,14 +165,20 @@ class BrowserProxyServer {
 
       Future<void> download() async {
         while (await frames.moveNext()) {
-          client.add(await decode(frames.current));
-          await client.flush();
+          await writeLocal(await decode(frames.current));
         }
       }
 
       await Future.any([upload(), download()]);
     } catch (error) {
-      if (!_closed) onError?.call(error.toString());
+      // WebKit cancels speculative connections and old requests on navigation.
+      // Those local cancellations are not failures of the configured server.
+      if (!_closed && error is! _BrowserClientDisconnected) {
+        onError?.call(
+          '服务器 ${api._origin.host}:${api._origin.port}'
+          '${target == null ? '' : ' → $target'}：$error',
+        );
+      }
       if (!granted) {
         try {
           client.add([5, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
@@ -171,7 +186,12 @@ class BrowserProxyServer {
         } catch (_) {}
       }
     } finally {
-      client.destroy();
+      // Flush the final response before closing; destroy() can truncate TLS/HTTP.
+      try {
+        await client.close().timeout(const Duration(seconds: 2));
+      } catch (_) {
+        client.destroy();
+      }
       _clients.remove(client);
       if (tunnel != null) {
         _tunnels.remove(tunnel);
@@ -182,15 +202,27 @@ class BrowserProxyServer {
   }
 }
 
+class _BrowserClientDisconnected implements Exception {
+  const _BrowserClientDisconnected();
+}
+
 class _BrowserSocketReader {
   _BrowserSocketReader(Socket socket)
     : iterator = StreamIterator<Uint8List>(socket);
   final StreamIterator<Uint8List> iterator;
   List<int> pending = [];
+  Future<bool> advance() async {
+    try {
+      return await iterator.moveNext();
+    } on SocketException {
+      throw const _BrowserClientDisconnected();
+    }
+  }
+
   Future<List<int>> take(int count) async {
     while (pending.length < count) {
-      if (!await iterator.moveNext().timeout(const Duration(seconds: 30))) {
-        throw StateError('代理连接中断');
+      if (!await advance().timeout(const Duration(seconds: 30))) {
+        throw const _BrowserClientDisconnected();
       }
       pending.addAll(iterator.current);
     }
@@ -205,7 +237,7 @@ class _BrowserSocketReader {
       pending = [];
       return bytes;
     }
-    return await iterator.moveNext() ? iterator.current : null;
+    return await advance() ? iterator.current : null;
   }
 
   Future<void> close() => iterator.cancel();
@@ -225,20 +257,24 @@ class _BrowserPanelState extends State<BrowserPanel> {
   bool ready = false, loading = false, back = false, forward = false;
   String status = '正在准备服务器代理…';
   String? error;
+  String pageTitle = '浏览器';
+  Timer? _errorTimer;
+  void _showError(String message) {
+    if (!mounted) return;
+    _errorTimer?.cancel();
+    setState(() => error = message);
+    _errorTimer = Timer(const Duration(seconds: 7), _clearError);
+  }
+
+  void _clearError() {
+    _errorTimer?.cancel();
+    if (mounted) setState(() => error = null);
+  }
+
   @override
   void initState() {
     super.initState();
-    proxy = BrowserProxyServer(
-      widget.api,
-      onError: (message) {
-        if (mounted) {
-          setState(() {
-            error = message;
-            status = '代理连接失败';
-          });
-        }
-      },
-    );
+    proxy = BrowserProxyServer(widget.api, onError: _showError);
     unawaited(_prepare());
   }
 
@@ -248,21 +284,20 @@ class _BrowserPanelState extends State<BrowserPanel> {
       if (mounted) {
         setState(() {
           ready = true;
-          status = '本地浏览器 · 服务器出口';
+          status =
+              '本地浏览器 · 服务器出口 ${widget.api._origin.host}:${widget.api._origin.port}';
         });
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          error = '$e';
-          status = '代理启动失败';
-        });
+        _showError('代理启动失败：$e');
       }
     }
   }
 
   @override
   void dispose() {
+    _errorTimer?.cancel();
     channel?.setMethodCallHandler(null);
     unawaited(proxy.close());
     address.dispose();
@@ -274,15 +309,31 @@ class _BrowserPanelState extends State<BrowserPanel> {
     channel!.setMethodCallHandler((call) async {
       if (!mounted) return;
       final event = Map<String, dynamic>.from(call.arguments as Map);
+      final title = browserPageTitle(
+        event['title'] as String? ?? '',
+        event['url'] as String? ?? '',
+      );
+      context
+          .getInheritedWidgetOfExactType<_DesktopWindowTitleScope>()
+          ?.onTitleChanged(title);
       setState(() {
+        pageTitle = title;
         loading = event['loading'] == true;
         back = event['back'] == true;
         forward = event['forward'] == true;
         if (event['url'] is String && !FocusScope.of(context).hasFocus) {
           address.text = event['url'];
         }
-        if (event['error'] is String) error = event['error'];
       });
+      if (event['error'] is String) {
+        _showError(
+          '服务器 ${widget.api._origin.host}:${widget.api._origin.port}：${event['error']}',
+        );
+      } else if (!loading &&
+          event['url'] is String &&
+          (event['url'] as String).isNotEmpty) {
+        _clearError();
+      }
     });
   }
 
@@ -291,10 +342,8 @@ class _BrowserPanelState extends State<BrowserPanel> {
       await channel?.invokeMethod<void>(method, args);
     } catch (e) {
       if (mounted) {
-        setState(() {
-          error = '$e';
-          loading = false;
-        });
+        setState(() => loading = false);
+        _showError('$e');
       }
     }
   }
@@ -306,10 +355,11 @@ class _BrowserPanelState extends State<BrowserPanel> {
     if (uri == null ||
         !['http', 'https'].contains(uri.scheme) ||
         uri.host.isEmpty) {
-      setState(() => error = '请输入 HTTP 或 HTTPS 网址');
+      _showError('请输入 HTTP 或 HTTPS 网址');
       return;
     }
     address.text = url;
+    _clearError();
     setState(() {
       error = null;
       loading = true;
@@ -320,6 +370,17 @@ class _BrowserPanelState extends State<BrowserPanel> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
+      if (context.getInheritedWidgetOfExactType<_DesktopWindowTitleScope>() ==
+          null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+          child: Text(
+            pageTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
       Padding(
         padding: const EdgeInsets.all(10),
         child: Row(
@@ -364,19 +425,6 @@ class _BrowserPanelState extends State<BrowserPanel> {
         ),
       ),
       if (loading) const LinearProgressIndicator(minHeight: 2),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            error ?? status,
-            style: TextStyle(
-              fontSize: 12,
-              color: error == null ? null : Theme.of(context).colorScheme.error,
-            ),
-          ),
-        ),
-      ),
       Expanded(
         child: !ready
             ? const Center(child: CircularProgressIndicator())
@@ -391,6 +439,48 @@ class _BrowserPanelState extends State<BrowserPanel> {
                 onPlatformViewCreated: attach,
               )
             : const Center(child: Text('内置浏览器当前支持 macOS')),
+      ),
+      Container(
+        key: const ValueKey('browser-status-bar'),
+        constraints: const BoxConstraints(minHeight: 30),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: Theme.of(context).dividerColor),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              error == null ? Icons.public : Icons.info_outline,
+              size: 14,
+              color: error == null
+                  ? muted
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                error ?? status,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: error == null
+                      ? muted
+                      : Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+            if (error != null)
+              IconButton(
+                tooltip: '关闭提示',
+                onPressed: _clearError,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close, size: 14),
+              ),
+          ],
+        ),
       ),
     ],
   );
@@ -415,4 +505,11 @@ String browserTitleFrom(String value) {
   final uri = Uri.tryParse(value);
   if (uri == null || uri.host.isEmpty) return value;
   return '${uri.authority}${uri.path == '/' ? '' : uri.path}';
+}
+
+String browserPageTitle(String title, String url) {
+  final value = title.trim();
+  if (value.isNotEmpty) return value;
+  final uri = Uri.tryParse(url);
+  return uri != null && uri.host.isNotEmpty ? uri.host : '浏览器';
 }

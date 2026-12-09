@@ -136,6 +136,26 @@ void main() {
     await done.future;
     expect(api.calls.single, {'op': 'browserproxy', 'host': host, 'port': 443});
   });
+  test('浏览器取消本地预连接不会误报服务器故障', () async {
+    final api = ProxyApi(1);
+    final errors = <String>[];
+    final proxy = BrowserProxyServer(api, onError: errors.add);
+    await proxy.start();
+    addTearDown(() async {
+      await proxy.close();
+      api.close();
+    });
+    final socket = await Socket.connect('127.0.0.1', proxy.port);
+    final reader = Reader(socket);
+    await authenticate(socket, reader, proxy.password);
+    // Leave the auth reply unread, then abort as WebKit does on navigation.
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    socket.destroy();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(errors, isEmpty);
+    expect(api.calls, isEmpty);
+  });
+
   test('无认证或错误凭据不能借用服务器出口', () async {
     final api = ProxyApi(1), proxy = BrowserProxyServer(ProxyApi(1));
     await proxy.start();

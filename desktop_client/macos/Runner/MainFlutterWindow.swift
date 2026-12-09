@@ -198,7 +198,8 @@ final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
     web.uiDelegate = self
     web.autoresizingMask = [.width, .height]
     addSubview(web)
-    observations = [web.observe(\.isLoading, options: [.new]) { [weak self] _, _ in self?.report() },
+    observations = [web.observe(\.title, options: [.new]) { [weak self] _, _ in self?.report() },
+      web.observe(\.isLoading, options: [.new]) { [weak self] _, _ in self?.report() },
       web.observe(\.url, options: [.new]) { [weak self] _, _ in self?.report() },
       web.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in self?.report() },
       web.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in self?.report() }]
@@ -223,8 +224,8 @@ final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
   override func layout() { super.layout(); web.frame = bounds }
   deinit { web.stopLoading(); channel.setMethodCallHandler(nil) }
   private func report(error: Error? = nil) {
-    var event: [String: Any] = ["loading":web.isLoading,"back":web.canGoBack,"forward":web.canGoForward,"url":web.url?.absoluteString ?? ""]
-    if let error = error { event["error"] = error.localizedDescription }
+    var event: [String: Any] = ["loading":web.isLoading,"back":web.canGoBack,"forward":web.canGoForward,"url":web.url?.absoluteString ?? "", "title":web.title ?? ""]
+    if let error = error, (error as NSError).code != NSURLErrorCancelled { event["error"] = error.localizedDescription }
     channel.invokeMethod("event", arguments: event)
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(error: error) }

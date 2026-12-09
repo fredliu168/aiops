@@ -2520,10 +2520,16 @@ class _FilesPanelState extends State<_FilesPanel> {
         );
         return;
       }
-      await showFileWindow(
-        '查看 $name',
-        (_) =>
-            FileImageWindow(name: name, path: join(home, target), bytes: raw),
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        activity = '';
+      });
+      openImageFileWindow(
+        context,
+        name: name,
+        path: join(home, target),
+        bytes: raw,
       );
       return;
     }
