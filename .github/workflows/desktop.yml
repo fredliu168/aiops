@@ -1,0 +1,73 @@
+name: Desktop builds
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.2'
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Universal
+            os: macos-latest
+            platform: macos
+          - name: Windows x64
+            os: windows-latest
+            platform: windows
+    defaults:
+      run:
+        working-directory: desktop_client
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Resolve dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Run client tests
+        run: flutter test --no-pub
+      - name: Enable macOS Universal builds
+        if: matrix.platform == 'macos'
+        run: flutter config --enable-macos-desktop --no-enable-macos-arm64-only
+      - name: Enable Windows desktop
+        if: matrix.platform == 'windows'
+        run: flutter config --enable-windows-desktop
+      - name: Build Release application
+        run: flutter build ${{ matrix.platform }} --release --no-pub
+      - name: Package macOS DMG
+        if: matrix.platform == 'macos'
+        run: python3 tools/package_macos.py
+      - name: Package Windows application and runtime
+        if: matrix.platform == 'windows'
+        run: python tools/package_windows.py
+      - name: Upload application package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: xingxun-desktop-${{ matrix.platform }}-${{ github.sha }}
+          path: |
+            dist/xingxun-desktop-${{ matrix.platform }}-*.dmg
+            dist/xingxun-desktop-${{ matrix.platform }}-*.zip
+            dist/xingxun-desktop-${{ matrix.platform }}-*.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
