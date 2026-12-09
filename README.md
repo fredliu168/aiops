@@ -111,3 +111,12 @@ macOS 14 及以上客户端使用本地 WKWebView，浏览器窗口单独配置�
 该功能需要配套升级 Rust 服务。代理票据通过现有加密 API 的 `browserproxy` 操作签发，30 秒过期、只能使用一次，收发帧分别派生 AES-GCM 密钥并验证序号。不需要启动服务端 Chromium、VNC 或额外开放代理端口。反向代理应保留 Host、Origin，并为 `/v1/browser-proxy` 转发 WebSocket Upgrade。
 
 访问 `127.0.0.1`、`localhost` 或 `::1` 时，客户端会为对应端口建立仅监听本机回环地址的 TCP 映射，再经同一加密通道访问服务器回环服务。同一服务器的多个浏览器窗体共享映射，最后一个窗体关闭时释放端口；本机端口已被占用或已映射到另一服务器时会明确报错，不会误访问本机服务。
+
+
+### 桌面自动构建与管理入口
+
+推送 `main` 后，[GitHub Actions](https://github.com/fredliu168/aiops/actions/workflows/desktop.yml) 自动运行客户端测试并构建 macOS Universal DMG 与 Windows x64 ZIP。安装包和 SHA-256 可在运行记录的 Artifacts 下载，详见 [跨平台构建说明](docs/desktop-builds.md)。
+
+公网 HTTPS 仅提供客户端协议接口；Web 管理页面仅在服务器本机 `http://127.0.0.1:8011` 开放，不能通过公网 IP 打开。访问与部署配置见 [入口访问策略](docs/access-policy.md)。服务端镜像构建不再安装 noVNC，旧远程浏览器会话已移除；客户端本地浏览器代理继续保留。
+
+服务端与客户端的后续开发优先级见 [检查清单](docs/review-2026-12-09.md)。
