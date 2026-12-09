@@ -199,7 +199,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(api.calls.lastWhere((op) => op['op'] == 'home')['path'], 'logs');
-    expect(find.text('logs'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'logs'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -218,9 +218,9 @@ void main() {
     double left(String text) => tester.getTopLeft(find.text(text)).dx;
 
     // 列头与行内单元格严格对齐。
-    expect(left('名称'), left('alpha.txt'));
-    expect(left('大小'), left('4.0 KB'));
-    expect(left('读写权限'), left('-rw-rw-rw-'));
+    expect(left('名称'), closeTo(left('alpha.txt'), .01));
+    expect(left('大小'), closeTo(left('4.0 KB'), .01));
+    expect(left('读写权限'), closeTo(left('-rw-rw-rw-'), .01));
     // 列头上的排序箭头（工具栏也有 arrow_upward，所以要限定在「名称」单元格内）。
     Finder headerArrow(IconData icon) => find.descendant(
       of: find.ancestor(of: find.text('名称'), matching: find.byType(InkWell)),

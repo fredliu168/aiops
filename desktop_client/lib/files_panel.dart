@@ -2223,7 +2223,8 @@ class _FilesPanelState extends State<_FilesPanel> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: active ? brandBlue : muted,
+                  color: Theme.of(context).colorScheme.onSurface
+                      .withValues(alpha: active ? .8 : .45),
                 ),
               ),
             ),
@@ -2232,7 +2233,8 @@ class _FilesPanelState extends State<_FilesPanel> {
               Icon(
                 sortAscending ? Icons.arrow_upward : Icons.arrow_downward,
                 size: 12,
-                color: brandBlue,
+                color: Theme.of(context).colorScheme.onSurface
+                    .withValues(alpha: .6),
               ),
             ],
           ],
@@ -2249,9 +2251,13 @@ class _FilesPanelState extends State<_FilesPanel> {
   ) => Container(
     height: 34,
     padding: const EdgeInsets.symmetric(horizontal: 16),
-    decoration: const BoxDecoration(
-      color: Color(0xFFF4F7FD),
-      border: Border(bottom: BorderSide(color: Color(0xFFE3E8F1))),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface,
+      border: Border(
+        bottom: BorderSide(
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: .08),
+        ),
+      ),
     ),
     child: Row(
       children: [
@@ -2914,21 +2920,41 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
   }
 
-  Widget pathBar(List<String> crumbs) => Container(
-    height: 48,
-    alignment: Alignment.centerLeft,
-    color: const Color(0xfff6f8fd),
-    padding: const EdgeInsets.symmetric(horizontal: 12),
+  Widget pathBar(List<String> crumbs) => SizedBox(
+    height: 32,
     child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
+          Icon(
+            Icons.folder_outlined,
+            size: 15,
+            color: Theme.of(context).hintColor,
+          ),
+          const SizedBox(width: 4),
           for (var i = 0; i <= crumbs.length; i++) ...[
-            if (i > 0) const Icon(Icons.chevron_right, size: 15, color: muted),
+            if (i > 0)
+              Icon(
+                Icons.chevron_right,
+                size: 13,
+                color: Theme.of(context).hintColor,
+              ),
             TextButton(
               onPressed: busy
                   ? null
                   : () => run(() => navigate(crumbs.take(i).join('/'))),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 28),
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                foregroundColor: Theme.of(context).colorScheme.onSurface
+                    .withValues(alpha: .65),
+                textStyle: TextStyle(
+                  fontSize: 11,
+                  fontWeight: i == crumbs.length
+                      ? FontWeight.w600
+                      : FontWeight.w400,
+                ),
+              ),
               child: Text(i == 0 ? home : crumbs[i - 1]),
             ),
           ],
@@ -2943,8 +2969,13 @@ class _FilesPanelState extends State<_FilesPanel> {
     VoidCallback? action, {
     Color? fill,
     bool danger = false,
+    bool active = false,
   }) {
-    final fg = danger ? const Color(0xffbd4346) : const Color(0xff215a63);
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fg = danger
+        ? const Color(0xffd74b48)
+        : colors.onSurface.withValues(alpha: .72);
     return Tooltip(
       message: label,
       child: OutlinedButton(
@@ -2954,163 +2985,294 @@ class _FilesPanelState extends State<_FilesPanel> {
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           foregroundColor: fill == null ? fg : Colors.white,
-          backgroundColor: fill ?? Colors.white,
-          side: BorderSide(color: fg.withValues(alpha: .28)),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+          backgroundColor:
+              fill ??
+              (active
+                  ? colors.onSurface.withValues(alpha: dark ? .16 : .09)
+                  : Colors.transparent),
+          disabledForegroundColor: colors.onSurface.withValues(alpha: .22),
+          side: BorderSide.none,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
         ),
-        child: Icon(icon, size: 16, semanticLabel: label),
+        child: Icon(icon, size: 19, semanticLabel: label),
       ),
     );
   }
 
   Widget fileToolbar(List<Map<String, dynamic>> picked, bool treeVisible) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final foreground = theme.colorScheme.onSurface;
+    final border = foreground.withValues(alpha: .07);
+    Widget group(List<Widget> children) => Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: dark
+            ? const Color(0xff39393b)
+            : Colors.white.withValues(alpha: .92),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? .08 : .025),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: children),
+    );
     Widget field(
       TextEditingController controller,
       String hint,
-      Future<void> Function() submit,
-    ) => SizedBox(
-      height: 36,
+      Future<void> Function() submit, {
+      IconData? icon,
+      Widget? suffix,
+    }) => SizedBox(
+      height: 34,
       child: TextField(
         key: identical(controller, location) ? locationField : null,
         focusNode: identical(controller, location) ? locationFocus : null,
         controller: controller,
         readOnly: busy,
         onSubmitted: (_) => run(submit),
-        style: const TextStyle(fontSize: 13),
+        style: const TextStyle(fontSize: 12),
         decoration: InputDecoration(
           hintText: _ui(context, hint),
+          hintStyle: TextStyle(
+            color: foreground.withValues(alpha: .42),
+            fontSize: 12,
+          ),
+          filled: true,
+          fillColor: dark
+              ? const Color(0xff353537)
+              : Colors.white.withValues(alpha: .85),
           isDense: true,
+          prefixIcon: icon == null
+              ? null
+              : Icon(icon, size: 17, color: foreground.withValues(alpha: .45)),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 34,
+            minHeight: 30,
+          ),
+          suffixIcon: suffix,
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 32,
+            minHeight: 30,
+          ),
           contentPadding: const EdgeInsets.symmetric(
-            horizontal: 9,
+            horizontal: 11,
             vertical: 9,
           ),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(5)),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: border),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: border),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: brandBlue.withValues(alpha: .6),
+              width: 2,
+            ),
+          ),
         ),
       ),
     );
     Future<void> go() => navigate(resolvePath(location.text));
-    final buttons = Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      children: [
-        tool(
-          '新建文本',
-          Icons.add_circle_outline,
-          writable ? () => run(() => create(false)) : null,
+    final folderName = path.isEmpty
+        ? home.split('/').where((p) => p.isNotEmpty).lastOrNull ?? home
+        : path.split('/').last;
+    final more = MacMenuButton<String>(
+      tooltip: _ui(context, '文件管理操作'),
+      enabled: !busy,
+      entries: () => const [
+        MacMenuEntry.item(
+          '本地文件',
+          value: 'local',
+          icon: Icons.folder_special_outlined,
         ),
-        tool(
-          '新建目录',
-          Icons.create_new_folder_outlined,
-          writable ? () => run(() => create(true)) : null,
-        ),
-        tool(
-          '上一级',
-          Icons.arrow_upward,
-          path.isEmpty
-              ? null
-              : () => run(
-                  () => navigate(
-                    path.split('/').take(path.split('/').length - 1).join('/'),
-                  ),
-                ),
-        ),
-        tool(
-          '列表视图',
-          Icons.view_list_outlined,
-          () => setState(() => iconView = false),
-        ),
-        tool(
-          '图标视图',
-          Icons.grid_view_outlined,
-          () => setState(() => iconView = true),
-        ),
-        tool('刷新', Icons.refresh, () => run(() => navigate(path))),
-        tool(
-          '上传文件',
-          Icons.file_upload_outlined,
-          writable ? () => run(() => pickUpload(false)) : null,
-          fill: brandBlue,
-        ),
-        tool(
-          '上传文件夹',
-          Icons.drive_folder_upload_outlined,
-          writable ? () => run(() => pickUpload(true)) : null,
-        ),
-        tool(
-          '目录树',
-          Icons.account_tree_outlined,
-          () => setState(() => showTree = !treeVisible),
-        ),
-        tool('本地文件', Icons.folder_special_outlined, openLocalBrowser),
-        tool('传输记录', Icons.history, () => run(records)),
-        tool('粘贴上传', Icons.content_paste, writable ? pasteFromClipboard : null),
+        MacMenuEntry.item('传输记录', value: 'transfers', icon: Icons.history),
       ],
-    );
-    final fields = Row(
-      children: [
-        Expanded(flex: 3, child: field(location, '转到目录', go)),
-        const SizedBox(width: 5),
-        tool(
-          '转到目录',
-          Icons.arrow_forward,
-          () => run(go),
-          fill: const Color(0xff215a63),
+      onSelected: (value) {
+        if (value == 'local') openLocalBrowser();
+        if (value == 'transfers') run(records);
+      },
+      child: SizedBox(
+        width: 35,
+        height: 32,
+        child: Icon(
+          Icons.more_horiz,
+          size: 22,
+          color: foreground.withValues(alpha: .7),
         ),
-        const SizedBox(width: 8),
-        Expanded(flex: 2, child: field(searchBase, '搜索路径，默认当前目录', searchFiles)),
-        const SizedBox(width: 6),
-        Expanded(flex: 2, child: field(query, '文件名，支持 * 和 ?', searchFiles)),
-        const SizedBox(width: 5),
-        tool(
-          '查找文件',
-          Icons.search,
-          () => run(searchFiles),
-          fill: const Color(0xff215a63),
-        ),
-      ],
+      ),
     );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? const [Color(0xff2c2c2e), Color(0xff262628)]
+              : const [Color(0xfffafafa), Color(0xfff3f3f5)],
+        ),
+        border: Border(bottom: BorderSide(color: border)),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 5),
       child: Column(
         children: [
-          LayoutBuilder(
-            builder: (_, c) => c.maxWidth >= 960
-                ? Row(
-                    children: [
-                      buttons,
-                      const SizedBox(width: 20),
-                      Expanded(child: fields),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [buttons, const SizedBox(height: 6), fields],
+          Row(
+            children: [
+              group([
+                tool(
+                  '上一级',
+                  Icons.chevron_left,
+                  path.isEmpty
+                      ? null
+                      : () => run(
+                          () => navigate(
+                            path
+                                .split('/')
+                                .take(path.split('/').length - 1)
+                                .join('/'),
+                          ),
+                        ),
+                ),
+                tool('刷新', Icons.refresh, () => run(() => navigate(path))),
+              ]),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  folderName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: foreground.withValues(alpha: .82),
+                    letterSpacing: -.3,
                   ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              group([
+                tool(
+                  '列表视图',
+                  Icons.view_list_outlined,
+                  () => setState(() => iconView = false),
+                  active: !iconView,
+                ),
+                tool(
+                  '图标视图',
+                  Icons.grid_view_outlined,
+                  () => setState(() => iconView = true),
+                  active: iconView,
+                ),
+              ]),
+              const SizedBox(width: 10),
+              group([
+                tool(
+                  '上传文件夹',
+                  Icons.drive_folder_upload_outlined,
+                  writable ? () => run(() => pickUpload(true)) : null,
+                ),
+                tool(
+                  '目录树',
+                  Icons.vertical_split_outlined,
+                  () => setState(() => showTree = !treeVisible),
+                  active: treeVisible,
+                ),
+                more,
+              ]),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 210,
+                child: field(
+                  query,
+                  '文件名，支持 * 和 ?',
+                  searchFiles,
+                  icon: Icons.search,
+                  suffix: tool(
+                    '查找文件',
+                    Icons.arrow_forward,
+                    () => run(searchFiles),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           Row(
             children: [
+              Expanded(
+                flex: 3,
+                child: field(
+                  location,
+                  '转到目录',
+                  go,
+                  icon: Icons.folder_outlined,
+                  suffix: tool('转到目录', Icons.arrow_forward, () => run(go)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: field(
+                  searchBase,
+                  '搜索路径，默认当前目录',
+                  searchFiles,
+                  icon: Icons.manage_search,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(child: pathBar(path.isEmpty ? [] : path.split('/'))),
+              const SizedBox(width: 8),
+              Text(
+                '已选 ${picked.length} 项',
+                style: TextStyle(
+                  color: foreground.withValues(alpha: .45),
+                  fontSize: 11,
+                ),
+              ),
+              const SizedBox(width: 7),
               tool(
                 '下载所选',
                 Icons.download_outlined,
                 picked.isEmpty ? null : () => download(picked),
               ),
-              const SizedBox(width: 6),
               tool(
                 '删除所选',
                 Icons.delete_outline,
                 picked.isEmpty ? null : () => run(() => remove(picked)),
                 danger: true,
               ),
-              Checkbox(
-                value: hidden,
-                onChanged: busy ? null : (_) => run(toggleHidden),
+              const SizedBox(width: 5),
+              SizedBox(
+                width: 28,
+                height: 30,
+                child: Checkbox(
+                  value: hidden,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: busy ? null : (_) => run(toggleHidden),
+                ),
               ),
-              const _UiLabel('显示隐藏项'),
-              const SizedBox(width: 10),
               Text(
-                '已选 ${picked.length} 项',
-                style: const TextStyle(color: muted, fontSize: 12),
+                _ui(context, '显示隐藏项'),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: foreground.withValues(alpha: .58),
+                ),
               ),
             ],
           ),
@@ -3148,14 +3310,10 @@ class _FilesPanelState extends State<_FilesPanel> {
       margin: EdgeInsets.only(left: min(depth, 7) * 12.0),
       height: 34,
       decoration: BoxDecoration(
-        color: active ? const Color(0xffe9effc) : null,
-        borderRadius: BorderRadius.circular(5),
-        border: Border(
-          left: BorderSide(
-            color: active ? brandBlue : Colors.transparent,
-            width: 2,
-          ),
-        ),
+        color: active
+            ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .08)
+            : null,
+        borderRadius: BorderRadius.circular(7),
       ),
       child: Row(
         children: [
@@ -3194,7 +3352,8 @@ class _FilesPanelState extends State<_FilesPanel> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 13,
-                          color: active ? brandBlue : ink,
+                          color: Theme.of(context).colorScheme.onSurface
+                              .withValues(alpha: active ? .9 : .7),
                         ),
                       ),
                     ),
@@ -3457,10 +3616,7 @@ class _FilesPanelState extends State<_FilesPanel> {
               ),
             ),
           ),
-        if (widget.insertPath == null) ...[
-          pathBar(crumbs),
-          fileToolbar(picked, treeVisible),
-        ],
+        if (widget.insertPath == null) ...[fileToolbar(picked, treeVisible)],
         if (widget.insertPath != null)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -3741,14 +3897,21 @@ class _FilesPanelState extends State<_FilesPanel> {
     return LayoutBuilder(
       builder: (_, bounds) {
         final treeVisible = showTree ?? bounds.maxWidth >= 960;
-        Widget panel(Widget child) => Card(
+        Widget panel(Widget child, {bool sidebar = false}) => Card(
           margin: EdgeInsets.zero,
           elevation: 0,
-          color: Theme.of(context).colorScheme.surface,
+          color: sidebar
+              ? (Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xff29292b)
+                    : const Color(0xfff4f4f6))
+              : Theme.of(context).colorScheme.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: const BorderSide(color: Color(0xffd9e3f4)),
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: .09),
+            ),
           ),
           child: child,
         );
@@ -3772,8 +3935,8 @@ class _FilesPanelState extends State<_FilesPanel> {
                                   child: _UiLabel(
                                     '目录',
                                     style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
@@ -3795,9 +3958,10 @@ class _FilesPanelState extends State<_FilesPanel> {
                         ),
                       ],
                     ),
+                    sidebar: true,
                   ),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 10),
               ],
               Expanded(
                 child: panel(
