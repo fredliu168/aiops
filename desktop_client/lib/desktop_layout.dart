@@ -218,7 +218,7 @@ extension _DesktopLayout on _DesktopHomeState {
       .title;
 
   Widget _desktopDock() => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.only(bottom: 6),
     child: ClipRRect(
       borderRadius: BorderRadius.circular(20),
       child: BackdropFilter(
@@ -231,7 +231,7 @@ extension _DesktopLayout on _DesktopHomeState {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: SizedBox(
-            height: 72,
+            height: 64,
             width: min(
               (_dockOrder.length + _editorTitles.length) * 66.0,
               MediaQuery.sizeOf(context).width - 32,
@@ -257,17 +257,22 @@ extension _DesktopLayout on _DesktopHomeState {
                     width: 66,
                     child: Column(
                       children: [
-                        IconButton(
-                          tooltip: _editorTitles[entry],
-                          onPressed: () => _editorRaise[entry]?.call(),
-                          icon: Image.asset(
-                            'assets/macos-icons/text.png',
-                            width: 58,
-                            height: 58,
+                        SizedBox(
+                          width: 58,
+                          height: 58,
+                          child: IconButton(
+                            tooltip: _editorTitles[entry],
+                            onPressed: () => _editorRaise[entry]?.call(),
+                            icon: Image.asset(
+                              _editorIcons[entry] ??
+                                  'assets/macos-icons/text.png',
+                              width: 58,
+                              height: 58,
+                            ),
+                            padding: EdgeInsets.zero,
                           ),
-                          padding: EdgeInsets.zero,
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 2),
                         const Icon(Icons.circle, size: 4),
                       ],
                     ),
@@ -320,7 +325,7 @@ extension _DesktopLayout on _DesktopHomeState {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 2),
                         Container(
                           width: 4,
                           height: 4,

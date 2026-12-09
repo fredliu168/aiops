@@ -138,15 +138,21 @@
     "source": "https://macosicons.com/?icon=REshr27tbj"
   },
   "excel": {
-    "name": "Microsoft Excel (Liquid Glass)",
-    "author": "macOSicons",
-    "url": "https://s3-new.macosicons.com/macosicons/parse/Microsoft_Excel__Liquid_Glass__GccGpCimYb_lowResPng-028e16f7ee.png",
-    "source": "https://macosicons.com/?icon=GccGpCimYb"
+    "name": "Microsoft Excel",
+    "author": "blackjaeger7423",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Microsoft_Excel_4GcL1K2ddA_lowResPng-5d43e3c4db.png",
+    "source": "https://macosicons.com/?icon=4GcL1K2ddA"
   },
   "browser": {
     "name": "Safari macOS Golden Gate",
     "author": "jilou2023",
     "url": "https://s3-new.macosicons.com/macosicons/parse/low_res_Safari_macOS_Golden_Gate_pEXtmNbgY4-f367b41df2.png",
     "source": "https://macosicons.com/?icon=pEXtmNbgY4"
+  },
+  "image-viewer": {
+    "name": "Photos",
+    "author": "thienkts",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/low_res_ic.photos_t168Eqd6d0-cd2bf6c319.png",
+    "source": "https://macosicons.com/?icon=t168Eqd6d0"
   }
 }

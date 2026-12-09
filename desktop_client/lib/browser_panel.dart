@@ -255,9 +255,11 @@ class _BrowserPanelState extends State<BrowserPanel> {
   late final BrowserProxyServer proxy;
   MethodChannel? channel;
   bool ready = false, loading = false, back = false, forward = false;
+  bool hasNavigated = false;
   String status = '正在准备服务器代理…';
   String? error;
   String pageTitle = '浏览器';
+  String hoverUrl = '', hoverCursor = 'basic';
   Timer? _errorTimer;
   void _showError(String message) {
     if (!mounted) return;
@@ -309,6 +311,17 @@ class _BrowserPanelState extends State<BrowserPanel> {
     channel!.setMethodCallHandler((call) async {
       if (!mounted) return;
       final event = Map<String, dynamic>.from(call.arguments as Map);
+      if (event['type'] == 'hover') {
+        final url = event['url'] as String? ?? '';
+        final cursor = event['cursor'] as String? ?? 'basic';
+        if (hoverUrl != url || hoverCursor != cursor) {
+          setState(() {
+            hoverUrl = url;
+            hoverCursor = cursor;
+          });
+        }
+        return;
+      }
       final title = browserPageTitle(
         event['title'] as String? ?? '',
         event['url'] as String? ?? '',
@@ -363,6 +376,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
     setState(() {
       error = null;
       loading = true;
+      hasNavigated = true;
     });
     await action('load', url);
   }
@@ -402,6 +416,23 @@ class _BrowserPanelState extends State<BrowserPanel> {
                   : () => action(loading ? 'stop' : 'reload'),
               icon: Icon(loading ? Icons.close : Icons.refresh, size: 18),
             ),
+            IconButton(
+              tooltip: '开始页',
+              onPressed: () {
+                action('home');
+                address.clear();
+                _clearError();
+                setState(() {
+                  hasNavigated = false;
+                  loading = false;
+                  pageTitle = '浏览器';
+                });
+                context
+                    .getInheritedWidgetOfExactType<_DesktopWindowTitleScope>()
+                    ?.onTitleChanged('浏览器');
+              },
+              icon: const Icon(Icons.home_outlined, size: 18),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: TextField(
@@ -426,19 +457,48 @@ class _BrowserPanelState extends State<BrowserPanel> {
       ),
       if (loading) const LinearProgressIndicator(minHeight: 2),
       Expanded(
-        child: !ready
-            ? const Center(child: CircularProgressIndicator())
-            : Platform.isMacOS
-            ? AppKitView(
-                viewType: 'xingxun/local-browser',
-                creationParams: {
-                  'port': proxy.port,
-                  'password': proxy.password,
-                },
-                creationParamsCodec: const StandardMessageCodec(),
-                onPlatformViewCreated: attach,
-              )
-            : const Center(child: Text('内置浏览器当前支持 macOS')),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(
+              offstage: !hasNavigated,
+              child: !ready
+                  ? const Center(child: CircularProgressIndicator())
+                  : Platform.isMacOS
+                  ? MouseRegion(
+                      cursor: hoverCursor == 'click'
+                          ? SystemMouseCursors.click
+                          : hoverCursor == 'text'
+                          ? SystemMouseCursors.text
+                          : SystemMouseCursors.basic,
+                      onExit: (_) {
+                        if (mounted) {
+                          setState(() {
+                            hoverUrl = '';
+                            hoverCursor = 'basic';
+                          });
+                        }
+                      },
+                      child: AppKitView(
+                        viewType: 'xingxun/local-browser',
+                        creationParams: {
+                          'port': proxy.port,
+                          'password': proxy.password,
+                        },
+                        creationParamsCodec: const StandardMessageCodec(),
+                        onPlatformViewCreated: attach,
+                      ),
+                    )
+                  : const Center(child: Text('内置浏览器当前支持 macOS')),
+            ),
+            if (!hasNavigated)
+              BrowserStartPage(
+                server: '${widget.api._origin.host}:${widget.api._origin.port}',
+                enabled: channel != null,
+                onNavigate: navigate,
+              ),
+          ],
+        ),
       ),
       Container(
         key: const ValueKey('browser-status-bar'),
@@ -461,7 +521,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                error ?? status,
+                error ?? (hoverUrl.isNotEmpty ? hoverUrl : status),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -512,4 +572,153 @@ String browserPageTitle(String title, String url) {
   if (value.isNotEmpty) return value;
   final uri = Uri.tryParse(url);
   return uri != null && uri.host.isNotEmpty ? uri.host : '浏览器';
+}
+
+/// Start-page shortcuts only navigate after an explicit click; no remote assets.
+class BrowserStartPage extends StatefulWidget {
+  const BrowserStartPage({
+    super.key,
+    required this.server,
+    required this.onNavigate,
+    this.enabled = true,
+  });
+  final String server;
+  final ValueChanged<String> onNavigate;
+  final bool enabled;
+  @override
+  State<BrowserStartPage> createState() => _BrowserStartPageState();
+}
+
+class _BrowserStartPageState extends State<BrowserStartPage> {
+  final query = TextEditingController();
+  @override
+  void dispose() {
+    query.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [colors.surface, colors.primary.withValues(alpha: .06)],
+        ),
+      ),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset(
+                  'assets/macos-icons/browser.png',
+                  width: 64,
+                  height: 64,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '开始浏览',
+                  style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '在本机浏览，通过服务器探索网络',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: query,
+                  textInputAction: TextInputAction.go,
+                  onSubmitted: widget.enabled ? widget.onNavigate : null,
+                  decoration: InputDecoration(
+                    hintText: '搜索或输入网址',
+                    filled: true,
+                    fillColor: colors.surface,
+                    prefixIcon: const Icon(Icons.search, size: 21),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 18,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: BorderSide(color: colors.outlineVariant),
+                    ),
+                    suffixIcon: IconButton(
+                      tooltip: '前往',
+                      onPressed: widget.enabled
+                          ? () => widget.onNavigate(query.text)
+                          : null,
+                      icon: const Icon(Icons.arrow_forward, size: 20),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final site in const [
+                      ('Bing', 'https://www.bing.com', Icons.search),
+                      ('GitHub', 'https://github.com', Icons.code),
+                      ('百度', 'https://www.baidu.com', Icons.language),
+                    ])
+                      OutlinedButton.icon(
+                        onPressed: widget.enabled
+                            ? () => widget.onNavigate(site.$2)
+                            : null,
+                        icon: Icon(site.$3, size: 17),
+                        label: Text(site.$1),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 14,
+                          ),
+                          side: BorderSide(color: colors.outlineVariant),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.hub_outlined,
+                      size: 14,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '服务器出口  ${widget.server}',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

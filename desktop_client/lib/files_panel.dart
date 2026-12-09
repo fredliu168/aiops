@@ -2494,6 +2494,7 @@ class _FilesPanelState extends State<_FilesPanel> {
         },
       ),
       title: name,
+      iconAsset: 'assets/macos-icons/excel.png',
     );
     if (mounted) {
       setState(() {

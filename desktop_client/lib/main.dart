@@ -956,13 +956,18 @@ class _DesktopHomeState extends State<DesktopHome> {
     final api = _api;
     if (section == 'servers' || api == null) return _serverPage();
     return Padding(
-      padding: const EdgeInsets.all(8),
+      padding: section == 'shell' ? EdgeInsets.zero : const EdgeInsets.all(8),
       child: switch (section) {
         'files' => _FilesPanel(api: api, notify: _message),
         'docker' => DockerPanel(api: api, notify: _message),
         'nginx' => _NginxPanel(api: api),
         'playground' => PlaygroundPanel(api: api, notify: _message),
-        'shell' => _ShellPanel(api: api, notify: _message, autoConnect: true),
+        'shell' => _ShellPanel(
+          api: api,
+          notify: _message,
+          autoConnect: true,
+          serverAddress: _activeServer?.origin,
+        ),
         'system' => PortsPanel(api: api),
         'browser' => BrowserPanel(api: api),
         _ => _OverviewPanel(
@@ -1434,6 +1439,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                     excluding: _section != 'shell',
                     child: _ShellPanel(
                       autoConnect: _section == 'shell',
+                      serverAddress: _activeServer?.origin,
                       key: _shellKey,
                       api: _api!,
                       notify: _message,

@@ -180,6 +180,7 @@ final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
   private let web: WKWebView
   private let channel: FlutterMethodChannel
   private var observations: [NSKeyValueObservation] = []
+  private let hoverHandler = BrowserHoverHandler()
   init(id: Int64, messenger: FlutterBinaryMessenger, port: Int, password: String) {
     channel = FlutterMethodChannel(name: "xingxun/browser/\(id)", binaryMessenger: messenger)
     let config = WKWebViewConfiguration()
@@ -192,8 +193,38 @@ final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
     // Prevent WebRTC from opening UDP routes outside the TCP proxy.
     let script = "Object.defineProperty(window, 'RTCPeerConnection', {value: undefined, configurable: false}); Object.defineProperty(window, 'webkitRTCPeerConnection', {value: undefined, configurable: false});"
     config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    config.userContentController.add(hoverHandler, name: "browserHover")
+    let hoverScript = """
+      (() => {
+        let previous = '';
+        function send(url, cursor) {
+          const state = url + '|' + cursor;
+          if (state === previous) return;
+          previous = state;
+          window.webkit.messageHandlers.browserHover.postMessage({url, cursor});
+        }
+        document.addEventListener('mousemove', event => {
+          const target = event.target instanceof Element ? event.target : null;
+          const link = target?.closest('a[href]');
+          const style = target ? getComputedStyle(target).cursor : 'auto';
+          const text = target?.closest('input:not([type=button]):not([type=submit]),textarea,[contenteditable=true]');
+          const button = target?.closest('button,[role=button]');
+          send(link?.href || '', style === 'text' || text ? 'text' : style === 'pointer' || link || button ? 'click' : 'basic');
+        }, {passive:true});
+        document.addEventListener('mouseout', event => {if (!event.relatedTarget) send('', 'basic');});
+      })();
+      """
+    config.userContentController.addUserScript(WKUserScript(source: hoverScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     web = WKWebView(frame: .zero, configuration: config)
     super.init(frame: .zero)
+    hoverHandler.onHover = { [weak self] url, cursor in
+      switch cursor {
+      case "click": NSCursor.pointingHand.set()
+      case "text": NSCursor.iBeam.set()
+      default: NSCursor.arrow.set()
+      }
+      self?.channel.invokeMethod("event", arguments: ["type":"hover", "url":url, "cursor":cursor])
+    }
     web.navigationDelegate = self
     web.uiDelegate = self
     web.autoresizingMask = [.width, .height]
@@ -211,6 +242,7 @@ final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
           result(FlutterError(code: "url", message: "网址无效", details: nil)); return
         }
         self.web.load(URLRequest(url: url))
+      case "home": self.web.stopLoading(); self.web.loadHTMLString("", baseURL: nil)
       case "back": self.web.goBack()
       case "forward": self.web.goForward()
       case "reload": self.web.reload()
@@ -237,5 +269,13 @@ final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
     if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
     return nil
+  }
+}
+
+final class BrowserHoverHandler: NSObject, WKScriptMessageHandler {
+  var onHover: ((String, String) -> Void)?
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard let body = message.body as? [String: Any], let url = body["url"] as? String, let cursor = body["cursor"] as? String else { return }
+    onHover?(String(url.prefix(4096)), cursor)
   }
 }

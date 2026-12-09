@@ -6,8 +6,10 @@ class _ShellPanel extends StatefulWidget {
     required this.api,
     required this.notify,
     this.autoConnect = false,
+    this.serverAddress,
   });
   final bool autoConnect;
+  final String? serverAddress;
   final ServerApi api;
   final ValueChanged<String> notify;
   @override
@@ -17,6 +19,7 @@ class _ShellPanel extends StatefulWidget {
 class _ShellPanelState extends State<_ShellPanel> {
   final command = TextEditingController(), focus = FocusNode();
   String? cwd;
+  double terminalFontSize = 14;
   String log = '';
   bool running = false, connecting = false;
   WebSocket? socket;
@@ -257,90 +260,266 @@ class _ShellPanelState extends State<_ShellPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Column(
-      children: [
-        Row(
-          children: [
-            TextButton.icon(
-              onPressed: connecting || running
-                  ? null
-                  : socket == null
-                  ? connect
-                  : end,
-              icon: Icon(socket == null ? Icons.terminal : Icons.stop),
-              label: Text(
-                connecting
-                    ? '连接中…'
-                    : socket == null
-                    ? '连接终端'
-                    : '结束会话',
-              ),
+  Widget build(BuildContext context) {
+    const background = Color(0xFF1E1E1E);
+    const foreground = Color(0xFFD8DEE9);
+    const secondary = Color(0xFF979EAE);
+    final connected = socket != null;
+    final serverUri = Uri.tryParse(widget.serverAddress ?? '');
+    final serverLabel = serverUri != null && serverUri.host.isNotEmpty
+        ? '${serverUri.host}:${serverUri.port}'
+        : '服务器终端';
+    return ColoredBox(
+      color: background,
+      child: Column(
+        children: [
+          Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: const BoxDecoration(
+              color: Color(0xFF25262B),
+              border: Border(bottom: BorderSide(color: Color(0xFF34363D))),
             ),
-            if (socket == null)
-              PopupMenuButton<String>(
-                enabled: !running && !connecting,
-                onSelected: run,
-                itemBuilder: (_) => [
-                  for (final s in ['date', 'uname', 'whoami'])
-                    PopupMenuItem(value: s, child: Text(s)),
-                ],
-                child: const _UiLabel('常用命令 ▾'),
-              ),
-          ],
-        ),
-        if (socket != null)
-          Expanded(
-            child: xt.TerminalView(
-              terminal,
-              autofocus: true,
-              onSecondaryTapUp: (_, _) async {
-                final current = socket;
-                final data = await Clipboard.getData(Clipboard.kTextPlain);
-                if (mounted && socket == current && data?.text != null) {
-                  terminal.paste(data!.text!);
-                }
-              },
-            ),
-          )
-        else ...[
-          Expanded(
-            child: SingleChildScrollView(
-              reverse: true,
-              padding: const EdgeInsets.all(12),
-              // 输出每条命令都会变：用普通 Text 加复制按钮，避免 AX 桥崩溃。
-              child: _CopyableText(
-                log,
-                style: const TextStyle(fontFamily: 'monospace'),
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: CallbackShortcuts(
-                  bindings: {
-                    const SingleActivator(LogicalKeyboardKey.tab): complete,
-                  },
-                  child: TextField(
-                    controller: command,
-                    focusNode: focus,
-                    enabled: !running && !connecting,
-                    onSubmitted: (_) => run(),
-                    decoration: InputDecoration(labelText: cwd ?? '单次命令'),
+            child: Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: connecting
+                        ? const Color(0xFFE6B450)
+                        : connected
+                        ? const Color(0xFF7ACB91)
+                        : secondary,
                   ),
                 ),
+                const SizedBox(width: 8),
+                Text(
+                  connecting
+                      ? '连接中…'
+                      : connected
+                      ? '已连接'
+                      : '未连接',
+                  style: const TextStyle(color: foreground, fontSize: 12),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    serverLabel,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: secondary,
+                      fontSize: 11,
+                      fontFamily: 'Menlo',
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '缩小字体',
+                  onPressed: terminalFontSize <= 10
+                      ? null
+                      : () => setState(() => terminalFontSize--),
+                  color: secondary,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.text_decrease, size: 17),
+                ),
+                IconButton(
+                  tooltip: '放大字体',
+                  onPressed: terminalFontSize >= 24
+                      ? null
+                      : () => setState(() => terminalFontSize++),
+                  color: secondary,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.text_increase, size: 17),
+                ),
+                IconButton(
+                  tooltip: '清空显示',
+                  onPressed: () {
+                    terminal.write('\x1b[2J\x1b[H');
+                    setState(() => log = '');
+                  },
+                  color: secondary,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.layers_clear_outlined, size: 17),
+                ),
+                const SizedBox(width: 8),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: connected
+                        ? const Color(0xFFEDAAAA)
+                        : foreground,
+                  ),
+                  onPressed: connecting || running
+                      ? null
+                      : connected
+                      ? end
+                      : connect,
+                  icon: Icon(
+                    connected ? Icons.stop_circle_outlined : Icons.terminal,
+                    size: 16,
+                  ),
+                  label: Text(
+                    connecting
+                        ? '连接中…'
+                        : connected
+                        ? '结束会话'
+                        : '连接终端',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+                if (!connected)
+                  PopupMenuButton<String>(
+                    enabled: !running && !connecting,
+                    onSelected: run,
+                    itemBuilder: (_) => [
+                      for (final value in ['date', 'uname', 'whoami'])
+                        PopupMenuItem(value: value, child: Text(value)),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        '常用命令 ▾',
+                        style: TextStyle(color: secondary, fontSize: 12),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (connected)
+            Expanded(
+              child: xt.TerminalView(
+                terminal,
+                autofocus: true,
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                textStyle: xt.TerminalStyle(
+                  fontFamily: 'Menlo',
+                  fontSize: terminalFontSize,
+                  height: 1.4,
+                ),
+                onSecondaryTapUp: (_, _) async {
+                  final current = socket;
+                  final data = await Clipboard.getData(Clipboard.kTextPlain);
+                  if (mounted && socket == current && data?.text != null) {
+                    terminal.paste(data!.text!);
+                  }
+                },
               ),
-              TextButton(
-                onPressed: running || connecting ? null : run,
-                child: const _UiLabel('运行'),
+            )
+          else ...[
+            Expanded(
+              child: log.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.terminal,
+                            size: 36,
+                            color: secondary,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            connecting ? '正在建立终端连接…' : '终端会话已断开',
+                            style: const TextStyle(
+                              color: foreground,
+                              fontSize: 15,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            '连接终端以执行服务器命令',
+                            style: TextStyle(color: secondary, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      reverse: true,
+                      padding: const EdgeInsets.all(14),
+                      child: _CopyableText(
+                        log,
+                        style: TextStyle(
+                          fontFamily: 'Menlo',
+                          fontSize: terminalFontSize,
+                          color: foreground,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: CallbackShortcuts(
+                      bindings: {
+                        const SingleActivator(LogicalKeyboardKey.tab): complete,
+                      },
+                      child: TextField(
+                        controller: command,
+                        focusNode: focus,
+                        enabled: !running && !connecting,
+                        style: const TextStyle(
+                          color: foreground,
+                          fontFamily: 'Menlo',
+                          fontSize: 13,
+                        ),
+                        onSubmitted: (_) => run(),
+                        decoration: InputDecoration(
+                          hintText: cwd ?? '输入单次命令',
+                          hintStyle: const TextStyle(color: secondary),
+                          filled: true,
+                          fillColor: const Color(0xFF292B31),
+                          isDense: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: running || connecting ? null : run,
+                    child: const Text(
+                      '运行',
+                      style: TextStyle(color: foreground),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
+          ],
+          Container(
+            height: 26,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: const BoxDecoration(
+              color: Color(0xFF25262B),
+              border: Border(top: BorderSide(color: Color(0xFF34363D))),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.lock_outline, size: 11, color: secondary),
+                const SizedBox(width: 6),
+                const Text(
+                  '加密终端',
+                  style: TextStyle(color: secondary, fontSize: 10),
+                ),
+                const Spacer(),
+                Text(
+                  'UTF-8   ·   ${terminalFontSize.toInt()} px',
+                  style: const TextStyle(color: secondary, fontSize: 10),
+                ),
+              ],
+            ),
           ),
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _TerminalSink implements StringSink {

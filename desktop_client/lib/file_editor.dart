@@ -791,6 +791,7 @@ void openImageFileWindow(
       onClose: () => close(),
     ),
     title: name,
+    iconAsset: 'assets/macos-icons/image-viewer.png',
   );
 }
 
@@ -1098,6 +1099,7 @@ final _floatingEditors = <OverlayEntry, VoidCallback>{};
 final _activeEditor = ValueNotifier<OverlayEntry?>(null);
 final _editorDock = ValueNotifier<int>(0);
 final _editorTitles = <OverlayEntry, String>{};
+final _editorIcons = <OverlayEntry, String>{};
 final _editorRaise = <OverlayEntry, VoidCallback>{};
 
 /// 浮层编辑器是否被「点桌面」收起。收起时用 Offstage 隐藏，不销毁状态。
@@ -1145,6 +1147,7 @@ void _openFloatingEditor(
   builder, {
   ValueChanged<bool>? onClosed,
   String title = '编辑器',
+  String iconAsset = 'assets/macos-icons/text.png',
 }) {
   final overlay =
       _desktopOverlayKey.currentState ?? Overlay.of(context, rootOverlay: true);
@@ -1160,6 +1163,7 @@ void _openFloatingEditor(
     closed = true;
     _floatingEditors.remove(entry);
     _editorTitles.remove(entry);
+    _editorIcons.remove(entry);
     _editorRaise.remove(entry);
     _editorDock.value++;
     if (_activeEditor.value == entry) {
@@ -1203,6 +1207,7 @@ void _openFloatingEditor(
   );
   _floatingEditors[entry] = close;
   _editorTitles[entry] = title;
+  _editorIcons[entry] = iconAsset;
   _editorRaise[entry] = () {
     _showFloatingEditors();
     overlay.rearrange([entry], below: entry);
