@@ -31,6 +31,10 @@ KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" cargo run --locked --release
 
 Terminal、Playground 和系统配置可并排使用，便于执行服务器命令、查看 AI 运维结果，以及管理 SSH 服务和监听端口。
 
+![桌面内置浏览器：本地渲染网页，通过服务器出口访问](docs/images/desktop-browser.png)
+
+内置浏览器在客户端本地渲染网页，通过当前服务器的 IP、协议和端口建立加密转发通道；支持网址搜索、前进后退、网页标题同步，以及选中文字后复制到本机剪贴板。
+
 ## Linux 测试机镜像部署
 
 镜像内包含 Rust 服务、Node.js 22、Playground 的 npm 依赖和文件预览组件（file viewer），不需要在目标机安装 Rust 或 Node。构建需要能访问 crates.io 和 npm registry；国内网络可先配置 Cargo/npm 镜像或给 Docker 构建配置代理。
