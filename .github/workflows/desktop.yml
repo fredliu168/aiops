@@ -52,8 +52,20 @@ jobs:
       - name: Enable Windows desktop
         if: matrix.platform == 'windows'
         run: flutter config --enable-windows-desktop
-      - name: Build Release application
-        run: flutter build ${{ matrix.platform }} --release --no-pub
+      - name: Build macOS Release application
+        if: matrix.platform == 'macos'
+        run: flutter build macos --release --no-pub
+      - name: Build Windows Release application
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          flutter build windows --release --no-pub --verbose
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path build/windows/x64/cmake_install.cmake) {
+              cmake --install build/windows/x64 --config Release --verbose
+            }
+            exit 1
+          }
       - name: Package macOS DMG
         if: matrix.platform == 'macos'
         run: python3 tools/package_macos.py --adhoc-sign
