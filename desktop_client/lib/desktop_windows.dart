@@ -323,33 +323,49 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
                 ],
               ),
             ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (_, c) => SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: max(900, c.maxWidth),
-                    height: c.maxHeight,
-                    child: SingleChildScrollView(
-                      child: SizedBox(
-                        height: max(500, c.maxHeight),
-                        child: _DesktopWindowTitleScope(
-                          onTitleChanged: (title) {
-                            if (!mounted ||
-                                !windows.contains(window) ||
-                                window.pageTitle == title) {
-                              return;
-                            }
-                            setState(() => window.pageTitle = title);
-                          },
-                          child: widget.builder(window.section),
+            // Native browser handles its own scrolling and text-selection drags.
+            if (window.section == 'browser')
+              Expanded(
+                child: _DesktopWindowTitleScope(
+                  onTitleChanged: (title) {
+                    if (!mounted ||
+                        !windows.contains(window) ||
+                        window.pageTitle == title) {
+                      return;
+                    }
+                    setState(() => window.pageTitle = title);
+                  },
+                  child: widget.builder(window.section),
+                ),
+              )
+            else
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (_, c) => SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: max(900, c.maxWidth),
+                      height: c.maxHeight,
+                      child: SingleChildScrollView(
+                        child: SizedBox(
+                          height: max(500, c.maxHeight),
+                          child: _DesktopWindowTitleScope(
+                            onTitleChanged: (title) {
+                              if (!mounted ||
+                                  !windows.contains(window) ||
+                                  window.pageTitle == title) {
+                                return;
+                              }
+                              setState(() => window.pageTitle = title);
+                            },
+                            child: widget.builder(window.section),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
       ),

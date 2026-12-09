@@ -5,8 +5,13 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show Factory;
 import 'package:flutter/gestures.dart'
-    show HitTestResult, PointerDownEvent, PointerMoveEvent;
+    show
+        HitTestResult,
+        PointerDownEvent,
+        PointerMoveEvent,
+        EagerGestureRecognizer;
 import 'package:flutter/rendering.dart' show RenderMetaData, CustomPainter;
 
 import 'package:crypto/crypto.dart' hide Hmac;

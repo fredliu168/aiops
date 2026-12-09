@@ -136,6 +136,56 @@ void main() {
     await done.future;
     expect(api.calls.single, {'op': 'browserproxy', 'host': host, 'port': 443});
   });
+  test('本机端口冲突时拒绝 localhost 映射，不访问占用端口的服务', () async {
+    final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final api = ProxyApi(1);
+    final proxy = BrowserProxyServer(api);
+    addTearDown(() async {
+      await proxy.close();
+      api.close();
+      await listener.close();
+    });
+    await expectLater(
+      proxy.ensureLoopback('127.0.0.1', listener.port),
+      throwsStateError,
+    );
+    expect(api.calls, isEmpty);
+  });
+  test('同服务器多窗体共享 localhost 映射，最后关闭时释放端口', () async {
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = probe.port;
+    await probe.close();
+    final api1 = ProxyApi(1), api2 = ProxyApi(1), otherApi = ProxyApi(2);
+    final first = BrowserProxyServer(api1),
+        second = BrowserProxyServer(api2),
+        other = BrowserProxyServer(otherApi);
+    addTearDown(() async {
+      await first.close();
+      await second.close();
+      await other.close();
+      api1.close();
+      api2.close();
+      otherApi.close();
+    });
+    await first.ensureLoopback('127.0.0.1', port);
+    await second.ensureLoopback('localhost', port);
+    await expectLater(
+      other.ensureLoopback('127.0.0.1', port),
+      throwsStateError,
+    );
+    await first.close();
+    await expectLater(
+      ServerSocket.bind(InternetAddress.loopbackIPv4, port),
+      throwsA(isA<SocketException>()),
+    );
+    await second.close();
+    final released = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      port,
+    );
+    await released.close();
+  });
+
   test('浏览器取消本地预连接不会误报服务器故障', () async {
     final api = ProxyApi(1);
     final errors = <String>[];

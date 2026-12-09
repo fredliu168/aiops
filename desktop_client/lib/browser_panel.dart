@@ -25,8 +25,22 @@ class BrowserProxyServer {
     });
   }
 
+  Future<void> ensureLoopback(String host, int port) async {
+    if (![
+      '127.0.0.1',
+      'localhost',
+      '::1',
+      '[::1]',
+    ].contains(host.toLowerCase())) {
+      return;
+    }
+    if (_closed) throw StateError('浏览器代理已关闭');
+    await _BrowserLoopbackBinding.acquire(this, port);
+  }
+
   Future<void> close() async {
     _closed = true;
+    await _BrowserLoopbackBinding.release(this);
     await _listener?.close();
     for (final client in _clients.toList()) {
       client.destroy();
@@ -36,7 +50,11 @@ class BrowserProxyServer {
     }
   }
 
-  Future<void> _handle(Socket client) async {
+  Future<void> _handle(
+    Socket client, {
+    String? directHost,
+    int? directPort,
+  }) async {
     final reader = _BrowserSocketReader(client);
     WebSocket? tunnel;
     bool granted = false;
@@ -51,42 +69,48 @@ class BrowserProxyServer {
     }
 
     try {
-      final hello = await reader.take(2);
-      if (hello[0] != 5) throw StateError('SOCKS 版本错误');
-      final methods = await reader.take(hello[1]);
-      if (!methods.contains(2)) {
-        await writeLocal([5, 255]);
-        return;
-      }
-      await writeLocal([5, 2]);
-      final auth = await reader.take(2);
-      final user = utf8.decode(await reader.take(auth[1]));
-      final length = (await reader.take(1))[0];
-      final pass = utf8.decode(await reader.take(length));
-      if (auth[0] != 1 || user != 'browser' || pass != password) {
-        await writeLocal([1, 1]);
-        return;
-      }
-      await writeLocal([1, 0]);
-      final request = await reader.take(4);
-      if (request[0] != 5 || request[1] != 1 || request[2] != 0) {
-        throw StateError('仅支持 TCP 代理');
-      }
       final String host;
-      switch (request[3]) {
-        case 1:
-          host = (await reader.take(4)).join('.');
-        case 3:
-          host = utf8.decode(await reader.take((await reader.take(1))[0]));
-        case 4:
-          host = InternetAddress.fromRawAddress(
-            Uint8List.fromList(await reader.take(16)),
-          ).address;
-        default:
-          throw StateError('地址格式错误');
+      final int targetPort;
+      if (directHost != null && directPort != null) {
+        host = directHost;
+        targetPort = directPort;
+      } else {
+        final hello = await reader.take(2);
+        if (hello[0] != 5) throw StateError('SOCKS 版本错误');
+        final methods = await reader.take(hello[1]);
+        if (!methods.contains(2)) {
+          await writeLocal([5, 255]);
+          return;
+        }
+        await writeLocal([5, 2]);
+        final auth = await reader.take(2);
+        final user = utf8.decode(await reader.take(auth[1]));
+        final length = (await reader.take(1))[0];
+        final pass = utf8.decode(await reader.take(length));
+        if (auth[0] != 1 || user != 'browser' || pass != password) {
+          await writeLocal([1, 1]);
+          return;
+        }
+        await writeLocal([1, 0]);
+        final request = await reader.take(4);
+        if (request[0] != 5 || request[1] != 1 || request[2] != 0) {
+          throw StateError('仅支持 TCP 代理');
+        }
+        switch (request[3]) {
+          case 1:
+            host = (await reader.take(4)).join('.');
+          case 3:
+            host = utf8.decode(await reader.take((await reader.take(1))[0]));
+          case 4:
+            host = InternetAddress.fromRawAddress(
+              Uint8List.fromList(await reader.take(16)),
+            ).address;
+          default:
+            throw StateError('地址格式错误');
+        }
+        final portBytes = await reader.take(2);
+        targetPort = (portBytes[0] << 8) | portBytes[1];
       }
-      final portBytes = await reader.take(2);
-      final targetPort = (portBytes[0] << 8) | portBytes[1];
       target = '$host:$targetPort';
       final ticket = await api.call({
         'op': 'browserproxy',
@@ -147,7 +171,9 @@ class BrowserProxyServer {
       }
       final response = utf8.decode(await decode(frames.current));
       if (response != 'OK') throw StateError('$host:$targetPort $response');
-      await writeLocal([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
+      if (directHost == null) {
+        await writeLocal([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
+      }
       granted = true;
       Future<void> upload() async {
         while (true) {
@@ -179,7 +205,7 @@ class BrowserProxyServer {
           '${target == null ? '' : ' → $target'}：$error',
         );
       }
-      if (!granted) {
+      if (!granted && directHost == null) {
         try {
           client.add([5, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
           await client.flush();
@@ -255,7 +281,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
   late final BrowserProxyServer proxy;
   MethodChannel? channel;
   bool ready = false, loading = false, back = false, forward = false;
-  bool hasNavigated = false;
+  bool hasNavigated = false, hasSelection = false;
   String status = '正在准备服务器代理…';
   String? error;
   String pageTitle = '浏览器';
@@ -309,8 +335,17 @@ class _BrowserPanelState extends State<BrowserPanel> {
   Future<void> attach(int id) async {
     setState(() => channel = MethodChannel('xingxun/browser/$id'));
     channel!.setMethodCallHandler((call) async {
-      if (!mounted) return;
+      if (!mounted) return null;
       final event = Map<String, dynamic>.from(call.arguments as Map);
+      if (call.method == 'loopback') {
+        final uri = Uri.parse(event['url'] as String);
+        await proxy.ensureLoopback(uri.host, uri.port);
+        return true;
+      }
+      if (event['type'] == 'selection') {
+        setState(() => hasSelection = event['selected'] == true);
+        return null;
+      }
       if (event['type'] == 'hover') {
         final url = event['url'] as String? ?? '';
         final cursor = event['cursor'] as String? ?? 'basic';
@@ -320,7 +355,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
             hoverCursor = cursor;
           });
         }
-        return;
+        return null;
       }
       final title = browserPageTitle(
         event['title'] as String? ?? '',
@@ -417,6 +452,11 @@ class _BrowserPanelState extends State<BrowserPanel> {
               icon: Icon(loading ? Icons.close : Icons.refresh, size: 18),
             ),
             IconButton(
+              tooltip: '复制选中内容',
+              onPressed: hasSelection ? () => action('copy') : null,
+              icon: const Icon(Icons.copy_outlined, size: 18),
+            ),
+            IconButton(
               tooltip: '开始页',
               onPressed: () {
                 action('home');
@@ -481,6 +521,11 @@ class _BrowserPanelState extends State<BrowserPanel> {
                       },
                       child: AppKitView(
                         viewType: 'xingxun/local-browser',
+                        gestureRecognizers: {
+                          Factory<EagerGestureRecognizer>(
+                            () => EagerGestureRecognizer(),
+                          ),
+                        },
                         creationParams: {
                           'port': proxy.port,
                           'password': proxy.password,
@@ -720,5 +765,106 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
         ),
       ),
     );
+  }
+}
+
+/// WebKit bypasses proxies for loopback. Bind only those loopback ports and
+/// forward their raw TCP streams through the same authenticated server tunnel.
+class _BrowserLoopbackBinding {
+  _BrowserLoopbackBinding(this.key, this.port);
+  final String key;
+  final int port;
+  final owners = <BrowserProxyServer>{};
+  final listeners = <ServerSocket>[];
+  static final bindings = <int, Future<_BrowserLoopbackBinding>>{};
+  static String serverKey(BrowserProxyServer proxy) =>
+      '${proxy.api.profile.origin}:${base64Encode(proxy.api._secret)}';
+  static Future<void> acquire(BrowserProxyServer proxy, int port) async {
+    var pending = bindings[port];
+    if (pending == null) {
+      pending = _open(serverKey(proxy), port);
+      bindings[port] = pending;
+    }
+    final _BrowserLoopbackBinding binding;
+    try {
+      binding = await pending;
+    } catch (_) {
+      if (identical(bindings[port], pending)) bindings.remove(port);
+      rethrow;
+    }
+    if (binding.key != serverKey(proxy)) {
+      throw StateError('本机端口 $port 已用于其他服务器的 localhost 映射');
+    }
+    if (proxy._closed) {
+      if (binding.owners.isEmpty) {
+        bindings.remove(port);
+        for (final listener in binding.listeners) {
+          await listener.close();
+        }
+      }
+      throw StateError('浏览器代理已关闭');
+    }
+    binding.owners.add(proxy);
+  }
+
+  static Future<_BrowserLoopbackBinding> _open(String key, int port) async {
+    final binding = _BrowserLoopbackBinding(key, port);
+    try {
+      for (final address in [
+        InternetAddress.loopbackIPv4,
+        InternetAddress.loopbackIPv6,
+      ]) {
+        final listener = await ServerSocket.bind(
+          address,
+          port,
+          v6Only: address.type == InternetAddressType.IPv6,
+        );
+        binding.listeners.add(listener);
+        listener.listen((client) {
+          final owner = binding.owners
+              .where((owner) => !owner._closed)
+              .firstOrNull;
+          if (owner == null) {
+            client.destroy();
+            return;
+          }
+          owner._clients.add(client);
+          unawaited(
+            owner._handle(
+              client,
+              directHost: address.type == InternetAddressType.IPv6
+                  ? 'localhost'
+                  : '127.0.0.1',
+              directPort: port,
+            ),
+          );
+        });
+      }
+      return binding;
+    } catch (_) {
+      for (final listener in binding.listeners) {
+        await listener.close();
+      }
+      throw StateError('本机端口 $port 已被占用，无法映射服务器的 localhost；请关闭占用该端口的本机服务后重试');
+    }
+  }
+
+  static Future<void> release(BrowserProxyServer proxy) async {
+    for (final entry in bindings.entries.toList()) {
+      final _BrowserLoopbackBinding binding;
+      try {
+        binding = await entry.value;
+      } catch (_) {
+        continue;
+      }
+      if (!binding.owners.remove(proxy)) continue;
+      if (binding.owners.isEmpty &&
+          identical(bindings[entry.key], entry.value)) {
+        bindings.remove(entry.key);
+        for (final listener in binding.listeners) {
+          await listener.close();
+        }
+      }
+    }
   }
 }

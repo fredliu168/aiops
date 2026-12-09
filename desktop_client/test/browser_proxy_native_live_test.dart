@@ -51,7 +51,12 @@ void main() {
         );
         expect(compiled.exitCode, 0, reason: '${compiled.stderr}');
       }
-      for (final url in ['https://example.com', 'https://www.baidu.com']) {
+      final urls = Platform.environment['BROWSER_PROXY_TEST_LOOPBACK'] == '1'
+          ? ['http://127.0.0.1:8010/health', 'http://localhost:8010/health']
+          : ['https://example.com', 'https://www.baidu.com'];
+      for (final url in urls) {
+        final uri = Uri.parse(url);
+        await proxy.ensureLoopback(uri.host, uri.port);
         final result = await Process.run(executable, [
           '${proxy.port}',
           proxy.password,
