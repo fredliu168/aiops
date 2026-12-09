@@ -3085,9 +3085,6 @@ class _FilesPanelState extends State<_FilesPanel> {
       ),
     );
     Future<void> go() => navigate(resolvePath(location.text));
-    final folderName = path.isEmpty
-        ? home.split('/').where((p) => p.isNotEmpty).lastOrNull ?? home
-        : path.split('/').last;
     final more = MacMenuButton<String>(
       tooltip: _ui(context, '文件管理操作'),
       enabled: !busy,
@@ -3146,21 +3143,18 @@ class _FilesPanelState extends State<_FilesPanel> {
                 ),
                 tool('刷新', Icons.refresh, () => run(() => navigate(path))),
               ]),
-              const SizedBox(width: 14),
+              const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  folderName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    color: foreground.withValues(alpha: .82),
-                    letterSpacing: -.3,
-                  ),
+                flex: 4,
+                child: field(
+                  location,
+                  '转到目录',
+                  go,
+                  icon: Icons.folder_outlined,
+                  suffix: tool('转到目录', Icons.arrow_forward, () => run(go)),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               group([
                 tool(
                   '列表视图',
@@ -3175,7 +3169,32 @@ class _FilesPanelState extends State<_FilesPanel> {
                   active: iconView,
                 ),
               ]),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 3,
+                child: field(
+                  searchBase,
+                  '搜索路径，默认当前目录',
+                  searchFiles,
+                  icon: Icons.manage_search,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 3,
+                child: field(
+                  query,
+                  '文件名，支持 * 和 ?',
+                  searchFiles,
+                  icon: Icons.search,
+                  suffix: tool(
+                    '查找文件',
+                    Icons.arrow_forward,
+                    () => run(searchFiles),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               group([
                 tool(
                   '上传文件夹',
@@ -3190,46 +3209,6 @@ class _FilesPanelState extends State<_FilesPanel> {
                 ),
                 more,
               ]),
-              const SizedBox(width: 12),
-              SizedBox(
-                width: 210,
-                child: field(
-                  query,
-                  '文件名，支持 * 和 ?',
-                  searchFiles,
-                  icon: Icons.search,
-                  suffix: tool(
-                    '查找文件',
-                    Icons.arrow_forward,
-                    () => run(searchFiles),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: field(
-                  location,
-                  '转到目录',
-                  go,
-                  icon: Icons.folder_outlined,
-                  suffix: tool('转到目录', Icons.arrow_forward, () => run(go)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: field(
-                  searchBase,
-                  '搜索路径，默认当前目录',
-                  searchFiles,
-                  icon: Icons.manage_search,
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 4),
