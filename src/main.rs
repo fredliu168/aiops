@@ -28,8 +28,8 @@ use std::{
 };
 
 mod dashboard;
-mod interactive;
 mod browser_proxy;
+mod web_access;
 mod playground;
 mod terminal;
 
@@ -125,7 +125,6 @@ async fn call(
     } else {
         match serde_json::from_slice::<Operation>(&plain) {
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
-            Ok(Operation::BrowserSession { url }) => interactive::ticket(url),
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
             Ok(op) if op.is_playground() => playground::operate(&app, op).await,
@@ -245,7 +244,6 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
     Browse { url: String },
-    BrowserSession { url: String },
     BrowserProxy { host: String, port: u16 },
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },
@@ -567,7 +565,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         Operation::Complete { line, cwd } => {
             return run_complete(app, line, cwd.as_deref());
         }
-        Operation::BrowserProxy { .. } | Operation::BrowserSession { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
+        Operation::BrowserProxy { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
         Operation::PlaygroundConfig
@@ -594,7 +592,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     match &op {
         Operation::Browse { .. } | Operation::NginxCheck { .. } | Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
         | Operation::Complete { .. }
-        | Operation::BrowserProxy { .. } | Operation::BrowserSession { .. } | Operation::Terminal
+        | Operation::BrowserProxy { .. } | Operation::Terminal
         | Operation::Transfer { .. }
         | Operation::Home { .. }
         | Operation::PlaygroundConfig
@@ -1448,7 +1446,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tickets: Mutex::default(),
         live_terminals: Mutex::default(),
     });
-    let router = Router::new()
+    let website = Router::new()
         .route("/", get(async || Html(include_str!("../web/index.html"))))
         .route(
             "/vendor/xterm.js",
@@ -1533,6 +1531,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/file-viewer/{*name}", get(viewer_asset))
         .route("/xingxun.svg", get(async || ([(header::CONTENT_TYPE, "image/svg+xml")], include_str!("../web/xingxun.svg"))))
+        ;
+    let api = Router::new()
         .route("/health", get(async || "ok"))
         .route("/v1/data", post(binary))
         .route("/history/v1/challenge", post(challenge))
@@ -1540,16 +1540,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/challenge", post(challenge))
         .route("/v1/call", post(call))
         .route("/v1/playground", post(playground::chat))
-        .route("/v1/browser", get(interactive::connect))
         .route("/v1/browser-proxy", get(browser_proxy::connect))
-        .route("/v1/term", get(terminal_handler))
+        .route("/v1/term", get(terminal_handler));
+    let configure = |router: Router<Shared>| router
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(axum::middleware::from_fn(security_headers))
-        .with_state(app);
-    let listener = tokio::net::TcpListener::bind(
-        env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:8010".into()),
-    )
-    .await?;
-    axum::serve(listener, router).await?;
+        .with_state(app.clone());
+    let website = configure(website.merge(api.clone()));
+    web_access::serve(configure(api), website).await?;
     Ok(())
 }

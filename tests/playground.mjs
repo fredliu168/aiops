@@ -96,7 +96,7 @@ await mkdir(join(dir,"data"));
 await writeFile(join(dir,"data","hello.txt"),"FILE_TOOL_OK");
 await writeFile(join(dir,"key"),secret,{mode:0o600});
 const child = spawn("target/debug/xingxun-aiops",[],{env:{...process.env,
-  LISTEN:"127.0.0.1:"+port,KEY_FILE:join(dir,"key"),BROWSE_HOME:join(dir,"data"),FILE_ROOT:join(dir,"data"),
+  LISTEN:"127.0.0.1:"+port,WEB_LISTEN:"",KEY_FILE:join(dir,"key"),BROWSE_HOME:join(dir,"data"),FILE_ROOT:join(dir,"data"),
   PLAYGROUND_DB:join(dir,"playground.sqlite3")}});
 try {
   let ready = false;

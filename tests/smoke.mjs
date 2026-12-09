@@ -13,6 +13,11 @@ await once(probe,"listening");
 const port = probe.address().port;
 await new Promise(resolve => probe.close(resolve));
 const base = "http://127.0.0.1:" + port;
+const webProbe = createServer().listen(0,"127.0.0.1");
+await once(webProbe,"listening");
+const webPort = webProbe.address().port;
+await new Promise(resolve => webProbe.close(resolve));
+const webBase = "http://127.0.0.1:" + webPort;
 const dir = await mkdtemp(join(tmpdir(),"xingxun-aiops-"));
 const secret = randomBytes(32).toString("hex");
 let child;
@@ -20,7 +25,7 @@ try {
   await mkdir(join(dir,"data"));
   await writeFile(join(dir,"key"),secret,{mode:0o600});
   await symlink(join(dir,"key"),join(dir,"data/outside"));
-  child = spawn("target/debug/xingxun-aiops",[],{env:{...process.env,LISTEN:"127.0.0.1:"+port,KEY_FILE:join(dir,"key"),FILE_ROOT:join(dir,"data")}});
+  child = spawn("target/debug/xingxun-aiops",[],{env:{...process.env,LISTEN:"127.0.0.1:"+port,WEB_LISTEN:"127.0.0.1:"+webPort,KEY_FILE:join(dir,"key"),FILE_ROOT:join(dir,"data")}});
   const fetchReal = globalThis.fetch;
   let ready = false;
   for(let i=0;i<100;i++) {
@@ -29,7 +34,8 @@ try {
     await new Promise(r=>setTimeout(r,30));
   }
   assert.ok(ready);
-  assert.match(await (await fetch(base)).text(),/星巡/);
+  assert.equal((await fetch(base)).status,404);
+  assert.match(await (await fetch(webBase)).text(),/星巡/);
   const key = await importSecret(secret);
   for (const command of ["date", "uname", "whoami"]) {
     const result = await call(key, {op:"shell", command}, base);
