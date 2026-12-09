@@ -39,7 +39,7 @@ class _SettingsDialog extends StatelessWidget {
     final app = context.findAncestorStateOfType<_AppState>();
     final en = _english(context);
     final night = Theme.of(context).brightness == Brightness.dark;
-    return AlertDialog(
+    return MacDialog(
       title: const _UiLabel('系统设置'),
       content: SizedBox(
         width: 440,
@@ -121,6 +121,7 @@ class _SettingsDialog extends StatelessWidget {
 }
 
 const _englishLabels = <String, String>{
+  '浏览器': 'Browser',
   '关于': 'About',
   '使用帮助': 'User guide',
   '复制到本机': 'Copy to local clipboard',

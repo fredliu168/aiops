@@ -6,9 +6,9 @@ Future<bool> _confirmNginx(
   String message,
   String action,
 ) async =>
-    await showDialog<bool>(
+    await showMacDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: Text(title),
         content: Text(message),
         actions: [
@@ -113,7 +113,7 @@ class _NginxPanelState extends State<_NginxPanel> {
     final text = bytes == null ? '' : utf8.decode(bytes);
     _openFloatingEditor(
       context,
-      (_) =>
+      (_, _) =>
           _NginxEditor(api: widget.api, path: path, bytes: bytes, text: text),
       title: path?.split('/').last ?? 'Nginx',
       onClosed: (saved) {

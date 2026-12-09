@@ -111,8 +111,8 @@ void main() {
   testWidgets('桌面编辑器保持打开且可从 Dock 切回', (tester) async {
     await openFilesPanel(tester, FilesApi(), desktop: true);
     final row = find.widgetWithText(ListTile, 'a.txt');
-    final menu = tester.widget<PopupMenuButton<String>>(
-      find.descendant(of: row, matching: find.byType(PopupMenuButton<String>)),
+    final menu = tester.widget<MacMenuButton<String>>(
+      find.descendant(of: row, matching: find.byType(MacMenuButton<String>)),
     );
     menu.onSelected!('edit');
     await tester.pumpAndSettle();
@@ -135,8 +135,8 @@ void main() {
     final api = FilesApi();
     await openFilesPanel(tester, api);
     final row = find.widgetWithText(ListTile, 'a.txt');
-    final menu = tester.widget<PopupMenuButton<String>>(
-      find.descendant(of: row, matching: find.byType(PopupMenuButton<String>)),
+    final menu = tester.widget<MacMenuButton<String>>(
+      find.descendant(of: row, matching: find.byType(MacMenuButton<String>)),
     );
     final barriers = find.byType(ModalBarrier).evaluate().length;
     menu.onSelected!('edit');
@@ -192,7 +192,7 @@ void main() {
     await menu('新建文件夹');
     await tester.enterText(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(MacDialog),
         matching: find.byType(TextField),
       ),
       'new-folder',
@@ -206,7 +206,7 @@ void main() {
     await menu('新增文件');
     await tester.enterText(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(MacDialog),
         matching: find.byType(TextField),
       ),
       'new.txt',
@@ -215,7 +215,7 @@ void main() {
     await advance();
     await tester.enterText(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(MacDialog),
         matching: find.byType(TextField),
       ),
       'hello',
@@ -243,6 +243,8 @@ void main() {
     }
 
     await tester.tap(find.widgetWithText(ListTile, 'sub'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await advance();
     api.calls.clear();
     await tester.tapAt(

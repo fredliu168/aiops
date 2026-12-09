@@ -203,4 +203,40 @@ void main() {
     expect(bytes.sublist(0, 8), [137, 80, 78, 71, 13, 10, 26, 10]);
     expect(bytes.length, greaterThan(1000));
   });
+
+  test('按顺序挑第一个可写目录，跳过写不了的', () async {
+    final base = await Directory.systemTemp.createTemp('pick-');
+    addTearDown(() => base.delete(recursive: true));
+    final good = Directory('${base.path}/good')..createSync();
+    // 用一个普通文件冒充目录，create 会失败。
+    final broken = File('${base.path}/broken')..writeAsStringSync('x');
+    final missing = '${base.path}/missing/deep';
+
+    final picked = await firstWritableDirectory([
+      broken.path,
+      good.path,
+      missing,
+    ]);
+    expect(picked, good.path);
+
+    final created = await firstWritableDirectory([missing]);
+    expect(created, missing, reason: '不存在的目录应当被创建后可用');
+    expect(Directory(missing).existsSync(), isTrue);
+
+    expect(await firstWritableDirectory([broken.path]), isNull);
+    expect(await firstWritableDirectory(const []), isNull);
+  });
+
+  test('firstWritableDirectory 支持注入探测函数', () async {
+    final calls = <String>[];
+    final picked = await firstWritableDirectory(
+      ['a', 'b', 'c'],
+      probe: (path) async {
+        calls.add(path);
+        return path == 'b';
+      },
+    );
+    expect(picked, 'b');
+    expect(calls, ['a', 'b']);
+  });
 }

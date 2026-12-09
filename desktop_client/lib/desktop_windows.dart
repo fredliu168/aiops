@@ -94,14 +94,24 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     });
   }
 
-  /// 点桌面空白处：所有窗口收到最小化。
+  /// 点桌面空白处：所有窗口收到最小化，浮层编辑器也一起收起。
   void minimizeAll() {
-    if (windows.isEmpty || windows.every((w) => w.minimized)) return;
+    final idle = windows.every((w) => w.minimized);
+    hideFloatingEditors();
+    if (windows.isEmpty || idle) return;
     setState(() {
       for (final window in windows) {
         window.minimized = true;
       }
     });
+  }
+
+  /// 把「谁在最前面」同步给浏览器（原生网页视图只在最前面时显示）。
+  void _publishFront() {
+    final section = windows.isEmpty ? null : windows.last.section;
+    if (frontDesktopSection.value != section) {
+      frontDesktopSection.value = section;
+    }
   }
 
   void focus(_DesktopWindow window) {
@@ -140,16 +150,61 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     for (final entry in entries.values) {
       entry.markNeedsBuild();
     }
+    _publishFront();
     return Overlay(
       key: _desktopOverlayKey,
       initialEntries: [
         // 最底层是桌面本身：点空白处把所有窗口最小化（窗口盖在它上面，不冲突）。
         OverlayEntry(
-          builder: (_) => GestureDetector(
-            key: const ValueKey('desktop-surface'),
-            behavior: HitTestBehavior.opaque,
-            onTap: minimizeAll,
-            child: const SizedBox.expand(),
+          builder: (_) => Builder(
+            builder: (context) => GestureDetector(
+              key: const ValueKey('desktop-surface'),
+              behavior: HitTestBehavior.opaque,
+              onTap: minimizeAll,
+              // 右键桌面：换壁纸、切亮暗、恢复默认。
+              onSecondaryTapUp: (details) =>
+                  showMacMenu<String>(
+                    context: context,
+                    position: details.globalPosition,
+                    entries: [
+                      MacMenuEntry<String>.item(
+                        '更换壁纸…',
+                        value: 'wallpaper',
+                        icon: Icons.image_outlined,
+                      ),
+                      MacMenuEntry<String>.item(
+                        '恢复默认壁纸',
+                        value: 'reset-wallpaper',
+                        icon: Icons.wallpaper_outlined,
+                      ),
+                      MacMenuEntry<String>.divider(),
+                      MacMenuEntry<String>.item(
+                        '亮色',
+                        value: 'light',
+                        icon: Icons.light_mode_outlined,
+                      ),
+                      MacMenuEntry<String>.item(
+                        '暗色',
+                        value: 'dark',
+                        icon: Icons.dark_mode_outlined,
+                      ),
+                    ],
+                  ).then((value) {
+                    if (value == null || !context.mounted) return;
+                    final app = context.findAncestorStateOfType<_AppState>();
+                    switch (value) {
+                      case 'wallpaper':
+                        app?.chooseWallpaper();
+                      case 'reset-wallpaper':
+                        app?.resetWallpaper();
+                      case 'light':
+                        app?.changeAppearance(night: false);
+                      case 'dark':
+                        app?.changeAppearance(night: true);
+                    }
+                  }),
+              child: const SizedBox.expand(),
+            ),
           ),
         ),
         for (final window in windows) entryFor(window),

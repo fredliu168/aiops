@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -149,6 +150,15 @@ Finder inWindow(int id, Finder matching) => find.descendant(
   matching: matching,
 );
 
+/// 打开一行：先单击选中，再按回车（双击才是打开，单击只选中）。
+Future<void> openRow(WidgetTester tester, Finder row) async {
+  await tester.tap(row);
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 Future<void> settle(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
     await tester.pump();
@@ -204,7 +214,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // 第二个窗口进入 beta 目录：看到 inner 目录行。
-    await tester.tap(inWindow(second, find.widgetWithText(ListTile, 'beta')));
+    await openRow(
+      tester,
+      inWindow(second, find.widgetWithText(ListTile, 'beta')),
+    );
     await settle(tester);
     expect(
       inWindow(second, find.widgetWithText(ListTile, 'inner')),
@@ -263,7 +276,10 @@ void main() {
     final second = ids[0] < ids[1] ? ids[1] : ids[0];
     await tester.tap(inWindow(second, find.byTooltip('列表视图')));
     await tester.pumpAndSettle();
-    await tester.tap(inWindow(second, find.widgetWithText(ListTile, 'beta')));
+    await openRow(
+      tester,
+      inWindow(second, find.widgetWithText(ListTile, 'beta')),
+    );
     await settle(tester);
 
     // 把第二个窗口拖开，露出第一个窗口的文件行。
@@ -324,7 +340,10 @@ void main() {
     final second = ids[0] < ids[1] ? ids[1] : ids[0];
     await tester.tap(inWindow(second, find.byTooltip('列表视图')));
     await tester.pumpAndSettle();
-    await tester.tap(inWindow(second, find.widgetWithText(ListTile, 'beta')));
+    await openRow(
+      tester,
+      inWindow(second, find.widgetWithText(ListTile, 'beta')),
+    );
     await settle(tester);
 
     await tester.dragFrom(

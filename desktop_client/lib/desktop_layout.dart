@@ -45,6 +45,12 @@ extension _DesktopLayout on _DesktopHomeState {
       color: Color(0xff418ac9),
     ),
     (
+      section: 'browser',
+      title: '浏览器',
+      icon: Icons.public,
+      color: Color(0xff2f9be8),
+    ),
+    (
       section: 'system',
       title: '系统配置',
       icon: Icons.tune,
@@ -79,13 +85,14 @@ extension _DesktopLayout on _DesktopHomeState {
     MacMenuEntry<VoidCallback> item(String label, VoidCallback action) =>
         MacMenuEntry<VoidCallback>.item(label, onSelected: action);
     final app = context.findAncestorStateOfType<_AppState>();
-    void help() => showDialog<void>(
+    void help() => showMacDialog<void>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => MacDialog(
         title: const Text('Help'),
         content: const Text(
-          '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小，点桌面空白处最小化全部窗口。\n'
-          '文件双击改名，回车打开；⌘C 复制到本机，⌘V 粘贴上传，Tab 补全路径。',
+          '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小，点桌面空白处最小化全部窗口（含打开的编辑器，从 Dock 点回来）。\n'
+          '单击选中，再单击一次改名；双击或回车打开。⌘C 复制到本机，⌘V 粘贴上传，Tab 补全路径。\n'
+          'Dock 里的「浏览器」可以输入网址直接浏览网页。',
         ),
         actions: [
           TextButton(
@@ -95,98 +102,96 @@ extension _DesktopLayout on _DesktopHomeState {
         ],
       ),
     );
-    return Positioned(
-      left: 0,
-      top: 0,
-      right: 0,
-      child: ClipRect(
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            height: 32,
-            color: Theme.of(context).colorScheme.surface.withValues(alpha: .52),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 7),
-                  child: Icon(Icons.auto_awesome, size: 15),
-                ),
-                menu(
-                  _ui(context, '星巡 AI 智能运维'),
-                  () => [
-                    item('我的服务器', () => _openSection('servers')),
-                    MacMenuEntry.divider(),
-                    item('系统设置', _openSettings),
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          height: 32,
+          color: Theme.of(context).colorScheme.surface.withValues(alpha: .52),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 7),
+                child: Icon(Icons.auto_awesome, size: 15),
+              ),
+              menu(
+                _ui(context, '星巡 AI 智能运维'),
+                () => [
+                  item('我的服务器', () => _openSection('servers')),
+                  MacMenuEntry.divider(),
+                  item('系统设置', _openSettings),
+                  item(
+                    '关于',
+                    () => showAboutDialog(
+                      context: context,
+                      applicationName: _ui(context, '星巡 AI 智能运维'),
+                    ),
+                  ),
+                ],
+                bold: true,
+              ),
+              menu('Edit', () {
+                final focused = FocusManager.instance.primaryFocus?.context;
+                final copy = focused == null
+                    ? null
+                    : Actions.handler(focused, CopySelectionTextIntent.copy);
+                final paste = focused == null
+                    ? null
+                    : Actions.handler(
+                        focused,
+                        const PasteTextIntent(SelectionChangedCause.toolbar),
+                      );
+                return [
+                  MacMenuEntry<VoidCallback>.item(
+                    '复制',
+                    enabled: copy != null,
+                    onSelected: copy,
+                  ),
+                  MacMenuEntry<VoidCallback>.item(
+                    '粘贴',
+                    enabled: paste != null,
+                    onSelected: paste,
+                  ),
+                ];
+              }),
+              menu(
+                'View',
+                () => [
+                  item('亮色', () => app?.changeAppearance(night: false)),
+                  item('暗色', () => app?.changeAppearance(night: true)),
+                  MacMenuEntry.divider(),
+                  item('更换壁纸…', chooseWallpaper),
+                  item('恢复默认壁纸', resetWallpaper),
+                ],
+              ),
+              menu(
+                'Window',
+                () => [
+                  item(
+                    '新建窗口',
+                    () => _desktopWindows.currentState?.open(
+                      _section,
+                      duplicate: true,
+                    ),
+                  ),
+                  MacMenuEntry.divider(),
+                  for (final w
+                      in _desktopWindows.currentState?.windows ??
+                          <_DesktopWindow>[])
+                    item(_desktopWindowTitle(w.section), () {
+                      w.minimized = false;
+                      _desktopWindows.currentState?.focus(w);
+                    }),
+                  for (final entry in _editorTitles.keys)
                     item(
-                      '关于',
-                      () => showAboutDialog(
-                        context: context,
-                        applicationName: _ui(context, '星巡 AI 智能运维'),
-                      ),
+                      _editorTitles[entry]!,
+                      () => _editorRaise[entry]?.call(),
                     ),
-                  ],
-                  bold: true,
-                ),
-                menu('Edit', () {
-                  final focused = FocusManager.instance.primaryFocus?.context;
-                  final copy = focused == null
-                      ? null
-                      : Actions.handler(focused, CopySelectionTextIntent.copy);
-                  final paste = focused == null
-                      ? null
-                      : Actions.handler(
-                          focused,
-                          const PasteTextIntent(SelectionChangedCause.toolbar),
-                        );
-                  return [
-                    MacMenuEntry<VoidCallback>.item(
-                      '复制',
-                      enabled: copy != null,
-                      onSelected: copy,
-                    ),
-                    MacMenuEntry<VoidCallback>.item(
-                      '粘贴',
-                      enabled: paste != null,
-                      onSelected: paste,
-                    ),
-                  ];
-                }),
-                menu(
-                  'View',
-                  () => [
-                    item('亮色', () => app?.changeAppearance(night: false)),
-                    item('暗色', () => app?.changeAppearance(night: true)),
-                  ],
-                ),
-                menu(
-                  'Window',
-                  () => [
-                    item(
-                      '新建窗口',
-                      () => _desktopWindows.currentState?.open(
-                        _section,
-                        duplicate: true,
-                      ),
-                    ),
-                    MacMenuEntry.divider(),
-                    for (final w
-                        in _desktopWindows.currentState?.windows ??
-                            <_DesktopWindow>[])
-                      item(_desktopWindowTitle(w.section), () {
-                        w.minimized = false;
-                        _desktopWindows.currentState?.focus(w);
-                      }),
-                    for (final entry in _editorTitles.keys)
-                      item(
-                        _editorTitles[entry]!,
-                        () => _editorRaise[entry]?.call(),
-                      ),
-                  ],
-                ),
-                menu('Help', () => [item('使用帮助', help)]),
-              ],
-            ),
+                ],
+              ),
+              menu('Help', () => [item('使用帮助', help)]),
+            ],
           ),
         ),
       ),
@@ -339,37 +344,68 @@ extension _DesktopLayout on _DesktopHomeState {
   );
 }
 
-// The supplied image is 4096 x 2160, with photo content in its top 1664 rows.
+/// 桌面壁纸：自定义图片优先，否则用内置的金门大桥照片。
+///
+/// The supplied image is 4096 x 2160, with photo content in its top 1664 rows.
 class _DesktopWallpaper extends StatelessWidget {
-  const _DesktopWallpaper();
+  const _DesktopWallpaper({this.path});
+
+  /// 自定义壁纸文件路径；为空或读不到时用内置图片。
+  final String? path;
+
+  Widget? _custom() {
+    final file = path;
+    if (file == null || file.isEmpty || !File(file).existsSync()) return null;
+    return Image.file(
+      File(file),
+      key: const ValueKey('custom-wallpaper'),
+      fit: BoxFit.cover,
+      width: double.infinity,
+      height: double.infinity,
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (_, bounds) {
-      final width = max(bounds.maxWidth, bounds.maxHeight * 4096 / 1664);
-      final photoHeight = width * 1664 / 4096;
-      return ClipRect(
-        child: OverflowBox(
-          alignment: Alignment.center,
-          maxWidth: double.infinity,
-          maxHeight: double.infinity,
-          child: SizedBox(
-            width: width,
-            height: photoHeight,
-            child: ClipRect(
-              child: OverflowBox(
-                alignment: Alignment.topCenter,
-                maxHeight: double.infinity,
-                child: Image.asset(
-                  'assets/golden-gate-photo.png',
-                  width: width,
-                  height: width * 2160 / 4096,
-                  fit: BoxFit.fill,
+  Widget build(BuildContext context) {
+    final custom = _custom();
+    if (custom != null) return ColoredBox(color: Colors.black, child: custom);
+    return LayoutBuilder(
+      builder: (_, bounds) {
+        final width = max(bounds.maxWidth, bounds.maxHeight * 4096 / 1664);
+        final photoHeight = width * 1664 / 4096;
+        return ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.center,
+            maxWidth: double.infinity,
+            maxHeight: double.infinity,
+            child: SizedBox(
+              width: width,
+              height: photoHeight,
+              child: ClipRect(
+                child: OverflowBox(
+                  alignment: Alignment.topCenter,
+                  maxHeight: double.infinity,
+                  child: Image.asset(
+                    'assets/golden-gate-photo.png',
+                    width: width,
+                    height: width * 2160 / 4096,
+                    fit: BoxFit.fill,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
+}
+
+/// 测试用：把桌面壁纸单独拿出来渲染（_DesktopWallpaper 是私有的）。
+class DesktopWallpaperForTest extends StatelessWidget {
+  const DesktopWallpaperForTest({super.key, this.path});
+  final String? path;
+  @override
+  Widget build(BuildContext context) => _DesktopWallpaper(path: path);
 }

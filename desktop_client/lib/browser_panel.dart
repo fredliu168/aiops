@@ -1,0 +1,418 @@
+part of 'main.dart';
+
+/// Loopback-only authenticated SOCKS5. DNS and TCP connections are made remotely.
+class BrowserProxyServer {
+  BrowserProxyServer(this.api, {this.onError});
+  final ServerApi api;
+  final void Function(String)? onError;
+  final String password = base64UrlEncode(
+    List.generate(24, (_) => Random.secure().nextInt(256)),
+  );
+  ServerSocket? _listener;
+  final _clients = <Socket>{};
+  final _tunnels = <WebSocket>{};
+  bool _closed = false;
+  int get port => _listener!.port;
+  Future<void> start() async {
+    _listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    if (_closed) {
+      await _listener!.close();
+      return;
+    }
+    _listener!.listen((socket) {
+      _clients.add(socket);
+      unawaited(_handle(socket));
+    });
+  }
+
+  Future<void> close() async {
+    _closed = true;
+    await _listener?.close();
+    for (final client in _clients.toList()) {
+      client.destroy();
+    }
+    for (final tunnel in _tunnels.toList()) {
+      unawaited(tunnel.close());
+    }
+  }
+
+  Future<void> _handle(Socket client) async {
+    final reader = _BrowserSocketReader(client);
+    WebSocket? tunnel;
+    bool granted = false;
+    try {
+      final hello = await reader.take(2);
+      if (hello[0] != 5) throw StateError('SOCKS 版本错误');
+      final methods = await reader.take(hello[1]);
+      if (!methods.contains(2)) {
+        client.add([5, 255]);
+        await client.flush();
+        return;
+      }
+      client.add([5, 2]);
+      final auth = await reader.take(2);
+      final user = utf8.decode(await reader.take(auth[1]));
+      final length = (await reader.take(1))[0];
+      final pass = utf8.decode(await reader.take(length));
+      if (auth[0] != 1 || user != 'browser' || pass != password) {
+        client.add([1, 1]);
+        await client.flush();
+        return;
+      }
+      client.add([1, 0]);
+      final request = await reader.take(4);
+      if (request[0] != 5 || request[1] != 1 || request[2] != 0) {
+        throw StateError('仅支持 TCP 代理');
+      }
+      final String host;
+      switch (request[3]) {
+        case 1:
+          host = (await reader.take(4)).join('.');
+        case 3:
+          host = utf8.decode(await reader.take((await reader.take(1))[0]));
+        case 4:
+          host = InternetAddress.fromRawAddress(
+            Uint8List.fromList(await reader.take(16)),
+          ).address;
+        default:
+          throw StateError('地址格式错误');
+      }
+      final portBytes = await reader.take(2);
+      final targetPort = (portBytes[0] << 8) | portBytes[1];
+      final ticket = await api.call({
+        'op': 'browserproxy',
+        'host': host,
+        'port': targetPort,
+      });
+      final session = ticket['session'] as String;
+      final salt = ServerApi._decodeHex(session);
+      Future<SecretKey> derive(String direction) =>
+          Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
+            secretKey: SecretKey(api._secret),
+            nonce: salt,
+            info: utf8.encode('api-ssh/v1/proxy/$direction'),
+          );
+      final keys = await Future.wait([derive('c2s'), derive('s2c')]);
+      if (_closed) return;
+      final origin = api._origin;
+      final ws = await WebSocket.connect(
+        origin
+            .replace(
+              scheme: origin.scheme == 'https' ? 'wss' : 'ws',
+              path: '/v1/browser-proxy',
+              queryParameters: {'s': session},
+            )
+            .toString(),
+        protocols: ['tcp.aesgcm.v1'],
+        headers: {'Origin': origin.origin},
+        customClient: api._http,
+      ).timeout(const Duration(seconds: 20));
+      tunnel = ws;
+      _tunnels.add(ws);
+      if (_closed) return;
+      final frames = StreamIterator<dynamic>(ws);
+      final aes = AesGcm.with256bits();
+      var sent = 0, received = 0;
+      Uint8List nonce(int seq) =>
+          (ByteData(12)..setUint64(4, seq)).buffer.asUint8List();
+      Future<List<int>> decode(dynamic frame) async {
+        if (frame is! List<int> || frame.length < 28) {
+          throw StateError('代理帧格式无效');
+        }
+        final iv = nonce(received++);
+        for (var i = 0; i < 12; i++) {
+          if (iv[i] != frame[i]) throw StateError('代理帧序号无效');
+        }
+        return aes.decrypt(
+          SecretBox(
+            frame.sublist(12, frame.length - 16),
+            nonce: iv,
+            mac: Mac(frame.sublist(frame.length - 16)),
+          ),
+          secretKey: keys[1],
+        );
+      }
+
+      if (!await frames.moveNext().timeout(const Duration(seconds: 20))) {
+        throw StateError('服务器代理已关闭');
+      }
+      final response = utf8.decode(await decode(frames.current));
+      if (response != 'OK') throw StateError('$host:$targetPort $response');
+      client.add([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
+      granted = true;
+      Future<void> upload() async {
+        while (true) {
+          final bytes = await reader.next();
+          if (bytes == null) break;
+          final iv = nonce(sent++);
+          final sealed = await aes.encrypt(
+            bytes,
+            secretKey: keys[0],
+            nonce: iv,
+          );
+          ws.add([...iv, ...sealed.cipherText, ...sealed.mac.bytes]);
+        }
+      }
+
+      Future<void> download() async {
+        while (await frames.moveNext()) {
+          client.add(await decode(frames.current));
+          await client.flush();
+        }
+      }
+
+      await Future.any([upload(), download()]);
+    } catch (error) {
+      if (!_closed) onError?.call(error.toString());
+      if (!granted) {
+        try {
+          client.add([5, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
+          await client.flush();
+        } catch (_) {}
+      }
+    } finally {
+      client.destroy();
+      _clients.remove(client);
+      if (tunnel != null) {
+        _tunnels.remove(tunnel);
+        unawaited(tunnel.close());
+      }
+      unawaited(reader.close());
+    }
+  }
+}
+
+class _BrowserSocketReader {
+  _BrowserSocketReader(Socket socket)
+    : iterator = StreamIterator<Uint8List>(socket);
+  final StreamIterator<Uint8List> iterator;
+  List<int> pending = [];
+  Future<List<int>> take(int count) async {
+    while (pending.length < count) {
+      if (!await iterator.moveNext().timeout(const Duration(seconds: 30))) {
+        throw StateError('代理连接中断');
+      }
+      pending.addAll(iterator.current);
+    }
+    final bytes = pending.sublist(0, count);
+    pending = pending.sublist(count);
+    return bytes;
+  }
+
+  Future<List<int>?> next() async {
+    if (pending.isNotEmpty) {
+      final bytes = pending;
+      pending = [];
+      return bytes;
+    }
+    return await iterator.moveNext() ? iterator.current : null;
+  }
+
+  Future<void> close() => iterator.cancel();
+}
+
+class BrowserPanel extends StatefulWidget {
+  const BrowserPanel({super.key, required this.api});
+  final ServerApi api;
+  @override
+  State<BrowserPanel> createState() => _BrowserPanelState();
+}
+
+class _BrowserPanelState extends State<BrowserPanel> {
+  final address = TextEditingController();
+  late final BrowserProxyServer proxy;
+  MethodChannel? channel;
+  bool ready = false, loading = false, back = false, forward = false;
+  String status = '正在准备服务器代理…';
+  String? error;
+  @override
+  void initState() {
+    super.initState();
+    proxy = BrowserProxyServer(
+      widget.api,
+      onError: (message) {
+        if (mounted) {
+          setState(() {
+            error = message;
+            status = '代理连接失败';
+          });
+        }
+      },
+    );
+    unawaited(_prepare());
+  }
+
+  Future<void> _prepare() async {
+    try {
+      await proxy.start();
+      if (mounted) {
+        setState(() {
+          ready = true;
+          status = '本地浏览器 · 服务器出口';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          error = '$e';
+          status = '代理启动失败';
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    channel?.setMethodCallHandler(null);
+    unawaited(proxy.close());
+    address.dispose();
+    super.dispose();
+  }
+
+  Future<void> attach(int id) async {
+    setState(() => channel = MethodChannel('xingxun/browser/$id'));
+    channel!.setMethodCallHandler((call) async {
+      if (!mounted) return;
+      final event = Map<String, dynamic>.from(call.arguments as Map);
+      setState(() {
+        loading = event['loading'] == true;
+        back = event['back'] == true;
+        forward = event['forward'] == true;
+        if (event['url'] is String && !FocusScope.of(context).hasFocus) {
+          address.text = event['url'];
+        }
+        if (event['error'] is String) error = event['error'];
+      });
+    });
+  }
+
+  Future<void> action(String method, [Object? args]) async {
+    try {
+      await channel?.invokeMethod<void>(method, args);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          error = '$e';
+          loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> navigate([String? value]) async {
+    final url = browserUrlFrom(value ?? address.text);
+    final uri = Uri.tryParse(url);
+    if (url.isEmpty) return;
+    if (uri == null ||
+        !['http', 'https'].contains(uri.scheme) ||
+        uri.host.isEmpty) {
+      setState(() => error = '请输入 HTTP 或 HTTPS 网址');
+      return;
+    }
+    address.text = url;
+    setState(() {
+      error = null;
+      loading = true;
+    });
+    await action('load', url);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.all(10),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: '后退',
+              onPressed: back ? () => action('back') : null,
+              icon: const Icon(Icons.arrow_back, size: 18),
+            ),
+            IconButton(
+              tooltip: '前进',
+              onPressed: forward ? () => action('forward') : null,
+              icon: const Icon(Icons.arrow_forward, size: 18),
+            ),
+            IconButton(
+              tooltip: loading ? '停止' : '刷新',
+              onPressed: channel == null
+                  ? null
+                  : () => action(loading ? 'stop' : 'reload'),
+              icon: Icon(loading ? Icons.close : Icons.refresh, size: 18),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                key: const ValueKey('browser-address'),
+                controller: address,
+                textInputAction: TextInputAction.go,
+                onSubmitted: (_) => navigate(),
+                decoration: const InputDecoration(
+                  hintText: '输入网址或搜索内容',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: channel == null ? null : () => navigate(),
+              child: const Text('访问'),
+            ),
+          ],
+        ),
+      ),
+      if (loading) const LinearProgressIndicator(minHeight: 2),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            error ?? status,
+            style: TextStyle(
+              fontSize: 12,
+              color: error == null ? null : Theme.of(context).colorScheme.error,
+            ),
+          ),
+        ),
+      ),
+      Expanded(
+        child: !ready
+            ? const Center(child: CircularProgressIndicator())
+            : Platform.isMacOS
+            ? AppKitView(
+                viewType: 'xingxun/local-browser',
+                creationParams: {
+                  'port': proxy.port,
+                  'password': proxy.password,
+                },
+                creationParamsCodec: const StandardMessageCodec(),
+                onPlatformViewCreated: attach,
+              )
+            : const Center(child: Text('内置浏览器当前支持 macOS')),
+      ),
+    ],
+  );
+}
+
+String browserUrlFrom(String value) {
+  final input = value.trim();
+  if (input.isEmpty || input.contains('://')) return input;
+  final host = input.split('/').first.split(':').first;
+  if (!input.contains(RegExp(r'\s')) &&
+      (host.contains('.') || host == 'localhost')) {
+    final local =
+        host == 'localhost' ||
+        host.endsWith('.local') ||
+        RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host);
+    return '${local ? 'http' : 'https'}://$input';
+  }
+  return 'https://www.bing.com/search?q=${Uri.encodeComponent(input)}';
+}
+
+String browserTitleFrom(String value) {
+  final uri = Uri.tryParse(value);
+  if (uri == null || uri.host.isEmpty) return value;
+  return '${uri.authority}${uri.path == '/' ? '' : uri.path}';
+}

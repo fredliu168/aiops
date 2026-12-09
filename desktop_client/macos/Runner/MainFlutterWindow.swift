@@ -3,6 +3,8 @@ import Quartz
 import FlutterMacOS
 import ObjectiveC.runtime
 import UniformTypeIdentifiers
+import WebKit
+import Network
 
 /// 文件预览浮层的最大化 / 还原控制：默认 800 × 580，最大化时占满应用窗口内容区。
 final class PreviewSizeController: NSObject {
@@ -66,6 +68,7 @@ class MainFlutterWindow: NSWindow {
   @objc private func closePreview(_ sender: NSButton) {
     if let sheet = sender.window { endSheet(sheet) }
   }
+
 
   override func awakeFromNib() {
     // Flutter's AX bridge can dispatch startEditing to a generic AX node during
@@ -150,8 +153,88 @@ class MainFlutterWindow: NSWindow {
         result(nil)
       }
     }
+    let browserRegistrar = flutterViewController.registrar(forPlugin: "LocalBrowser")
+    browserRegistrar.register(LocalBrowserFactory(messenger: flutterViewController.engine.binaryMessenger), withId: "xingxun/local-browser")
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+  }
+}
+
+// Local WebKit rendering with mandatory, per-view authenticated SOCKS forwarding.
+final class LocalBrowserFactory: NSObject, FlutterPlatformViewFactory {
+  let messenger: FlutterBinaryMessenger
+  init(messenger: FlutterBinaryMessenger) { self.messenger = messenger }
+  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol)? { FlutterStandardMessageCodec.sharedInstance() }
+  func create(withViewIdentifier viewId: Int64, arguments args: Any?) -> NSView {
+    guard #available(macOS 14.0, *), let args = args as? [String: Any],
+      let port = args["port"] as? Int, let password = args["password"] as? String else {
+      return NSTextField(labelWithString: "服务器代理浏览器需要 macOS 14 或更新版本")
+    }
+    return LocalBrowserView(id: viewId, messenger: messenger, port: port, password: password)
+  }
+}
+
+@available(macOS 14.0, *)
+final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
+  private let web: WKWebView
+  private let channel: FlutterMethodChannel
+  private var observations: [NSKeyValueObservation] = []
+  init(id: Int64, messenger: FlutterBinaryMessenger, port: Int, password: String) {
+    channel = FlutterMethodChannel(name: "xingxun/browser/\(id)", binaryMessenger: messenger)
+    let config = WKWebViewConfiguration()
+    let store = WKWebsiteDataStore.nonPersistent()
+    var proxy = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!))
+    proxy.allowFailover = false
+    proxy.applyCredential(username: "browser", password: password)
+    store.proxyConfigurations = [proxy]
+    config.websiteDataStore = store
+    // Prevent WebRTC from opening UDP routes outside the TCP proxy.
+    let script = "Object.defineProperty(window, 'RTCPeerConnection', {value: undefined, configurable: false}); Object.defineProperty(window, 'webkitRTCPeerConnection', {value: undefined, configurable: false});"
+    config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    web = WKWebView(frame: .zero, configuration: config)
+    super.init(frame: .zero)
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    web.autoresizingMask = [.width, .height]
+    addSubview(web)
+    observations = [web.observe(\.isLoading, options: [.new]) { [weak self] _, _ in self?.report() },
+      web.observe(\.url, options: [.new]) { [weak self] _, _ in self?.report() },
+      web.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in self?.report() },
+      web.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in self?.report() }]
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(nil); return }
+      switch call.method {
+      case "load":
+        guard let input = call.arguments as? String, let url = URL(string: input), ["http", "https"].contains(url.scheme ?? "") else {
+          result(FlutterError(code: "url", message: "网址无效", details: nil)); return
+        }
+        self.web.load(URLRequest(url: url))
+      case "back": self.web.goBack()
+      case "forward": self.web.goForward()
+      case "reload": self.web.reload()
+      case "stop": self.web.stopLoading()
+      default: result(FlutterMethodNotImplemented); return
+      }
+      result(nil)
+    }
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override func layout() { super.layout(); web.frame = bounds }
+  deinit { web.stopLoading(); channel.setMethodCallHandler(nil) }
+  private func report(error: Error? = nil) {
+    var event: [String: Any] = ["loading":web.isLoading,"back":web.canGoBack,"forward":web.canGoForward,"url":web.url?.absoluteString ?? ""]
+    if let error = error { event["error"] = error.localizedDescription }
+    channel.invokeMethod("event", arguments: event)
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(error: error) }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { report(error: error) }
+  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    let scheme = navigationAction.request.url?.scheme ?? ""
+    decisionHandler(["http", "https", "about", "data", "blob"].contains(scheme) ? .allow : .cancel)
+  }
+  func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+    return nil
   }
 }

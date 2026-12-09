@@ -5,7 +5,8 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart' show HitTestResult;
+import 'package:flutter/gestures.dart'
+    show HitTestResult, PointerDownEvent, PointerMoveEvent;
 import 'package:flutter/rendering.dart' show RenderMetaData, CustomPainter;
 
 import 'package:crypto/crypto.dart' hide Hmac;
@@ -17,7 +18,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:path_provider/path_provider.dart'
-    show getApplicationCacheDirectory;
+    show
+        getApplicationCacheDirectory,
+        getApplicationDocumentsDirectory,
+        getApplicationSupportDirectory,
+        getDownloadsDirectory;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:re_highlight/languages/all.dart' show builtinAllLanguages;
@@ -31,6 +36,7 @@ import 'package:archive/archive_io.dart' show TarFileEncoder;
 import 'package:flutter/services.dart'
     show
         MethodChannel,
+        StandardMessageCodec,
         MouseCursor,
         MouseCursorSession,
         Clipboard,
@@ -61,6 +67,9 @@ part 'network_panel.dart';
 part 'archive_panel.dart';
 part 'excel_panel.dart';
 part 'mac_menu.dart';
+part 'mac_dialog.dart';
+part 'browser_panel.dart';
+part 'local_files.dart';
 part 'load_panel.dart';
 
 const ink = Color(0xFF172039);
@@ -78,9 +87,15 @@ class XingxunDesktopApp extends StatefulWidget {
   State<XingxunDesktopApp> createState() => _AppState();
 }
 
+/// 用于在没有 Scaffold 上下文时（例如顶部菜单）弹提示。
+final scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
+
 class _AppState extends State<XingxunDesktopApp> {
   String language = 'zh';
   bool dark = false, desktop = false;
+
+  /// 自定义壁纸的本地路径（拷进应用支持目录，避免沙盒授权失效）。
+  String? wallpaper;
   @override
   void initState() {
     super.initState();
@@ -94,8 +109,37 @@ class _AppState extends State<XingxunDesktopApp> {
         language = prefs.getString('ui.language') == 'en' ? 'en' : 'zh';
         dark = prefs.getBool('ui.dark') ?? false;
         desktop = prefs.getBool('ui.desktop') ?? false;
+        wallpaper = prefs.getString('ui.wallpaper');
       });
     }
+  }
+
+  /// 选一张本地图片做壁纸：拷贝到应用支持目录后保存路径。
+  ///
+  /// 沙盒应用重启后原路径的授权可能失效，所以统一拷进应用容器。
+  Future<void> chooseWallpaper() async {
+    final picked = await FilePicker.pickFile(dialogTitle: '选择壁纸图片');
+    final source = picked?.path;
+    if (source == null || !mounted) return;
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final saved = await importWallpaper(File(source), dir);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('ui.wallpaper', saved);
+      if (!mounted) return;
+      setState(() => wallpaper = saved);
+    } catch (error) {
+      if (!mounted) return;
+      final messenger = scaffoldMessengerKey.currentState;
+      messenger?.showSnackBar(SnackBar(content: Text('更换壁纸失败：$error')));
+    }
+  }
+
+  Future<void> resetWallpaper() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('ui.wallpaper');
+    if (!mounted) return;
+    setState(() => wallpaper = null);
   }
 
   Future<void> changeAppearance({
@@ -116,6 +160,7 @@ class _AppState extends State<XingxunDesktopApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    scaffoldMessengerKey: scaffoldMessengerKey,
     title: '星巡 AI 智能运维',
     debugShowCheckedModeBanner: false,
     locale: Locale(language),
@@ -345,6 +390,43 @@ class ServerApi {
   void close() => _http.close(force: true);
 }
 
+/// 当前处在最前面的桌面窗口（section 名）；原生网页视图据此决定是否显示。
+final frontDesktopSection = ValueNotifier<String?>(null);
+
+/// 把目录选择器返回的 [Uri] 转成本地路径。
+///
+/// 不同平台/版本的 file_picker 有时返回 `file:///…`，有时直接返回普通路径
+/// （没有 scheme），后者用 `toFilePath()` 会抛异常，这里都兜住。
+String localPathFrom(Uri uri) {
+  if (uri.hasScheme && uri.scheme == 'file') return uri.toFilePath();
+  if (!uri.hasScheme) return uri.path;
+  return uri.toString();
+}
+
+/// 把选中的图片复制到 [dir]，返回持久路径。
+///
+/// 沙盒应用在重启后不一定还有原文件所在目录的授权，所以壁纸要拷进
+/// 应用自己的容器目录里。
+Future<String> importWallpaper(File source, Directory dir) async {
+  if (!await dir.exists()) await dir.create(recursive: true);
+  final extension = source.path.split('.').last.toLowerCase();
+  final safe =
+      const {
+        'png',
+        'jpg',
+        'jpeg',
+        'webp',
+        'avif',
+        'heic',
+        'gif',
+      }.contains(extension)
+      ? extension
+      : 'png';
+  final target = File('${dir.path}/wallpaper.$safe');
+  await source.copy(target.path);
+  return target.path;
+}
+
 class DesktopHome extends StatefulWidget {
   const DesktopHome({super.key, this.createApi = ServerApi.new});
   final ServerApi Function(ServerProfile, String) createApi;
@@ -463,12 +545,12 @@ class _DesktopHomeState extends State<DesktopHome> {
       protocol = uri.scheme;
     }
 
-    final result = await showDialog<ServerProfile>(
+    final result = await showMacDialog<ServerProfile>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setModalState) {
-          return AlertDialog(
+          return MacDialog(
             title: _UiLabel(existing == null ? '添加服务器' : '编辑服务器'),
             content: SizedBox(
               width: 480,
@@ -705,9 +787,9 @@ class _DesktopHomeState extends State<DesktopHome> {
   }
 
   Future<void> _removeServer(ServerProfile server) async {
-    final ok = await showDialog<bool>(
+    final ok = await showMacDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => MacDialog(
         title: const _UiLabel('删除服务器配置？'),
         content: Text(
           '将从本机客户端移除“${server.name.isEmpty ? server.origin : server.name}”。',
@@ -772,9 +854,9 @@ class _DesktopHomeState extends State<DesktopHome> {
       api?.close();
       final detail = error.toString().replaceFirst('Bad state: ', '');
       if (!mounted) return;
-      await showDialog<void>(
+      await showMacDialog<void>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => MacDialog(
           title: const _UiLabel('服务器连接失败'),
           content: SizedBox(
             width: 600,
@@ -839,7 +921,11 @@ class _DesktopHomeState extends State<DesktopHome> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          const Positioned.fill(child: _DesktopWallpaper()),
+          Positioned.fill(
+            child: _DesktopWallpaper(
+              path: (context.findAncestorStateOfType<_AppState>()?.wallpaper),
+            ),
+          ),
           if (_activeServer == null)
             Positioned.fill(
               child: ColoredBox(color: Colors.black.withValues(alpha: .35)),
@@ -878,6 +964,7 @@ class _DesktopHomeState extends State<DesktopHome> {
         'playground' => PlaygroundPanel(api: api, notify: _message),
         'shell' => _ShellPanel(api: api, notify: _message, autoConnect: true),
         'system' => PortsPanel(api: api),
+        'browser' => BrowserPanel(api: api),
         _ => _OverviewPanel(
           api: api,
           data: _status ?? {},
@@ -897,7 +984,14 @@ class _DesktopHomeState extends State<DesktopHome> {
 
   void _updateDesktop(VoidCallback action) => setState(action);
 
-  void _openSettings() => showDialog<void>(
+  /// 桌面菜单里的「更换壁纸」：交给 AppState 处理（壁纸状态在那里）。
+  Future<void> chooseWallpaper() async =>
+      context.findAncestorStateOfType<_AppState>()?.chooseWallpaper();
+
+  Future<void> resetWallpaper() async =>
+      context.findAncestorStateOfType<_AppState>()?.resetWallpaper();
+
+  void _openSettings() => showMacDialog<void>(
     context: context,
     builder: (_) => _SettingsDialog(
       server: _activeServer,
@@ -1037,6 +1131,12 @@ class _DesktopHomeState extends State<DesktopHome> {
                 '容器与镜像',
                 Icons.widgets_outlined,
                 'docker',
+                enabled: _activeServer != null,
+              ),
+              _sideButton(
+                '浏览器',
+                Icons.language,
+                'browser',
                 enabled: _activeServer != null,
               ),
               _sideButton(
@@ -1357,6 +1457,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                     'files' => _FilesPanel(api: _api!, notify: _message),
                     'nginx' => _NginxPanel(key: ObjectKey(_api), api: _api!),
                     'system' => PortsPanel(api: _api!),
+                    'browser' => BrowserPanel(api: _api!),
                     'docker' => DockerPanel(api: _api!, notify: _message),
                     _ => _OverviewPanel(
                       api: _api!,

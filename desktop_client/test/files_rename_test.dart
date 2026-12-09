@@ -79,22 +79,24 @@ Future<void> openFiles(WidgetTester tester, ServerApi api) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> doubleTap(WidgetTester tester, String name) async {
+/// Finder 行为：先单击选中，再在同一行上单击一次才进入重命名。
+/// 两次点击要间隔超过双击判定时间，否则会被当成双击（双击是打开）。
+Future<void> clickTwice(WidgetTester tester, String name) async {
   final target = find.text(name).last;
   await tester.tap(target);
-  await tester.pump(const Duration(milliseconds: 40));
+  await tester.pump(const Duration(milliseconds: 400));
   await tester.tap(target);
   await tester.pump(const Duration(milliseconds: 300));
 }
 
 void main() {
-  testWidgets('双击文件进入重命名，回车提交并发 rename', (tester) async {
+  testWidgets('单击选中后再单击进入重命名，回车提交并发 rename', (tester) async {
     final api = RenameApi();
     await openFiles(tester, api);
 
-    await doubleTap(tester, 'readme.txt');
+    await clickTwice(tester, 'readme.txt');
     final field = find.byKey(const ValueKey('file-rename-input'));
-    expect(field, findsOneWidget, reason: '双击后应出现内联输入框');
+    expect(field, findsOneWidget, reason: '再单击后应出现内联输入框');
     // 只选中主文件名，扩展名保持不动。
     final controller = tester.widget<TextField>(field).controller!;
     expect(controller.text, 'readme.txt');
@@ -117,11 +119,11 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('双击文件夹也能重命名', (tester) async {
+  testWidgets('文件夹同样可以再单击进入重命名', (tester) async {
     final api = RenameApi();
     await openFiles(tester, api);
 
-    await doubleTap(tester, 'releases');
+    await clickTwice(tester, 'releases');
     final field = find.byKey(const ValueKey('file-rename-input'));
     expect(field, findsOneWidget);
     expect(
@@ -147,7 +149,7 @@ void main() {
     final api = RenameApi();
     await openFiles(tester, api);
 
-    await doubleTap(tester, 'readme.txt');
+    await clickTwice(tester, 'readme.txt');
     expect(find.byKey(const ValueKey('file-rename-input')), findsOneWidget);
     await tester.enterText(
       find.byKey(const ValueKey('file-rename-input')),
@@ -167,7 +169,7 @@ void main() {
     final api = RenameApi();
     await openFiles(tester, api);
 
-    await doubleTap(tester, 'readme.txt');
+    await clickTwice(tester, 'readme.txt');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump(const Duration(milliseconds: 300));
     expect(api.calls.where((c) => c['op'] == 'rename'), isEmpty);
@@ -175,13 +177,70 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('图标视图里双击同样进入重命名', (tester) async {
+  testWidgets('图标视图里再单击同样进入重命名', (tester) async {
     final api = RenameApi();
     await openFiles(tester, api);
     await tester.tap(find.byTooltip('图标视图'));
     await tester.pumpAndSettle();
 
-    await doubleTap(tester, 'readme.txt');
+    await clickTwice(tester, 'readme.txt');
+    expect(find.byKey(const ValueKey('file-rename-input')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('双击是打开、不是重命名；单击一次只选中', (tester) async {
+    final api = RenameApi();
+    await openFiles(tester, api);
+
+    // 单击一次：只选中，不进入重命名。
+    await tester.tap(find.text('readme.txt').last);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('file-rename-input')), findsNothing);
+    expect(find.text('已选 1 项'), findsOneWidget);
+
+    // 快速双击：走「打开」，也不会进重命名输入框。
+    final target = find.text('readme.txt').last;
+    await tester.tap(target);
+    await tester.pump(const Duration(milliseconds: 40));
+    await tester.tap(target);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('file-rename-input')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('第一次点击只选中，绝不会直接进入重命名', (tester) async {
+    final api = RenameApi();
+    await openFiles(tester, api);
+    // 先选中别的行，再点目标行：仍然是选中，不是改名。
+    await tester.tap(find.text('releases').last);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('readme.txt').last);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('file-rename-input')), findsNothing);
+    expect(find.text('已选 1 项'), findsOneWidget);
+
+    // 同一行再点一次才进入重命名。
+    await tester.tap(find.text('readme.txt').last);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('file-rename-input')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('图标视图第一次点击也只选中', (tester) async {
+    final api = RenameApi();
+    await openFiles(tester, api);
+    await tester.tap(find.byTooltip('图标视图'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('readme.txt').last);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('file-rename-input')), findsNothing);
+
+    await tester.tap(find.text('readme.txt').last);
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const ValueKey('file-rename-input')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();

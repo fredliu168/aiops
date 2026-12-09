@@ -255,7 +255,7 @@ void main() {
           of: find.text('app.tar.gz'),
           matching: find.byType(ListTile),
         ),
-        matching: find.byType(PopupMenuButton<String>),
+        matching: find.byType(MacMenuButton<String>),
       ),
     );
     await settle();
@@ -265,7 +265,7 @@ void main() {
     expect(find.text('解压到指定目录'), findsOneWidget);
     expect(find.text('/data/app.tar.gz'), findsOneWidget);
     await tester.tap(
-      find.descendant(of: find.byType(AlertDialog), matching: find.text('取消')),
+      find.descendant(of: find.byType(MacDialog), matching: find.text('取消')),
     );
     await settle();
 
@@ -279,7 +279,7 @@ void main() {
       tester
           .widget<TextField>(
             find.descendant(
-              of: find.byType(AlertDialog),
+              of: find.byType(MacDialog),
               matching: find.byType(TextField),
             ),
           )
@@ -288,7 +288,7 @@ void main() {
       '/data/app',
     );
     await tester.tap(
-      find.descendant(of: find.byType(AlertDialog), matching: find.text('取消')),
+      find.descendant(of: find.byType(MacDialog), matching: find.text('取消')),
     );
     await settle();
     await tester.pumpWidget(const SizedBox());

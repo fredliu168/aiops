@@ -9,7 +9,7 @@ Future<void> extractArchive({
   required Future<void> Function() refresh,
 }) async {
   final name = archivePath.split('/').last;
-  final options = await showDialog<_ExtractOptions>(
+  final options = await showMacDialog<_ExtractOptions>(
     context: context,
     builder: (ctx) => _ExtractTargetDialog(
       archivePath: archivePath,
@@ -38,7 +38,7 @@ Future<void> extractArchive({
       throw StateError('无法在目标主机启动解压${stderr.isEmpty ? '' : '：$stderr'}');
     }
     if (!context.mounted) return;
-    result = await showDialog<ExtractProgress>(
+    result = await showMacDialog<ExtractProgress>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) =>
@@ -131,7 +131,7 @@ class _ExtractTargetDialogState extends State<_ExtractTargetDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return MacDialog(
       title: const _UiLabel('解压到指定目录'),
       content: SizedBox(
         width: 520,
@@ -275,7 +275,7 @@ class _ExtractProgressDialogState extends State<_ExtractProgressDialog> {
     final progress = _progress;
     final done = progress?.done ?? false;
     final ok = progress?.ok ?? false;
-    return AlertDialog(
+    return MacDialog(
       title: Row(
         children: [
           SizedBox(

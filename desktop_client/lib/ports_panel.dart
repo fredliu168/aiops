@@ -183,9 +183,9 @@ fi''';
     final action = allow ? '允许' : '拒绝';
     final description =
         '$action来自 ${from == 'any' ? '任意地址' : from} 的 ${proto.toUpperCase()} $target 入站连接。';
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMacDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: Text(sshRule ? '${allow ? '开放' : '关闭'} SSH 端口？' : '应用入站规则？'),
         content: Text(
           '$description\n规则将置于 UFW 入站规则首位。${sshRule && !allow ? '\n关闭后将阻止新的 SSH 连接。' : ''}',

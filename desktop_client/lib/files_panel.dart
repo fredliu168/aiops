@@ -17,6 +17,66 @@ Future<String> availableName(String folder, String name) async {
   throw StateError('目标目录里同名文件过多：$name');
 }
 
+/// 依次尝试 [candidates]，返回第一个能创建并写入文件的目录。
+///
+/// 沙盒应用里很多路径（例如容器内的 Downloads）看起来存在但写不了，
+/// 所以要实打实地建一个临时目录 + 写一个小文件来确认。
+Future<String?> firstWritableDirectory(
+  Iterable<String> candidates, {
+  Future<bool> Function(String path)? probe,
+}) async {
+  for (final path in candidates) {
+    if (path.isEmpty) continue;
+    final ok = probe == null ? _canWriteDirectory(path) : await probe(path);
+    if (ok) return path;
+  }
+  return null;
+}
+
+/// 用同步 I/O 探测目录可写：只建一个临时目录再删掉，开销很小，
+/// 但不受异步调度影响（拖放手势结束时必须立刻拿到结果）。
+bool _canWriteDirectory(String path) {
+  Directory? probe;
+  try {
+    final dir = Directory(path);
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    probe = dir.createTempSync('.xingxun-probe-');
+    return true;
+  } on FileSystemException {
+    return false;
+  } finally {
+    try {
+      probe?.deleteSync(recursive: true);
+    } on FileSystemException {
+      // 删不掉也不影响可写判断。
+    }
+  }
+}
+
+/// 一个后台传输任务（上传或下载），不阻塞界面的其它操作。
+class FileTransferTask {
+  FileTransferTask({required this.label, required this.direction});
+
+  /// 显示名，例如「index.html」。
+  final String label;
+
+  /// 上传 / 下载。
+  final String direction;
+
+  String detail = '';
+  double? fraction;
+  bool cancelled = false;
+  bool finished = false;
+  String? error;
+}
+
+/// 传输任务的作用域：让 [status]/[check] 知道当前是在哪个任务里执行，
+/// 从而把进度写到任务上而不是全局 busy 状态（下载/上传不再锁界面）。
+final _transferZoneKey = Object();
+
+FileTransferTask? get _zoneTask =>
+    Zone.current[_transferZoneKey] as FileTransferTask?;
+
 /// 拖出窗口的下载入口，测试里可以替换掉真实传输。
 Future<void> Function(List<Map<String, dynamic>> items, String folder)?
 dragOutHandler;
@@ -139,6 +199,12 @@ class _FilesPanelState extends State<_FilesPanel> {
   String? workspace;
   bool hidden = false, busy = false, cancelled = false;
   double? progress;
+
+  /// 正在跑和刚跑完的后台传输任务。
+  final List<FileTransferTask> transfers = [];
+
+  /// 当前 zone 里正在执行的传输任务（没有就是普通操作）。
+  FileTransferTask? get task => _zoneTask;
   final tree = <String, List<Map<String, dynamic>>>{};
   final expanded = <String>{''};
   final selected = <String>{};
@@ -165,6 +231,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     super.initState();
     _livePanels.add(this);
     loadDragOutDir();
+    loadLocalDir();
     FocusManager.instance.addEarlyKeyEventHandler(pathCompletionKey);
     run(() async {
       await navigate('');
@@ -225,15 +292,65 @@ class _FilesPanelState extends State<_FilesPanel> {
   }
 
   void check() {
-    if (!mounted || cancelled) throw StateError('操作已取消');
+    if (!mounted) throw StateError('操作已取消');
+    final current = task;
+    if (current != null) {
+      if (current.cancelled) throw StateError('已取消');
+      return;
+    }
+    if (cancelled) throw StateError('操作已取消');
   }
 
   void status(String label, [double? value]) {
     check();
+    final current = task;
+    if (current != null) {
+      // 后台任务：进度写到任务上，界面其它部分照常可用。
+      setState(() {
+        current.detail = label;
+        current.fraction = value;
+      });
+      return;
+    }
     setState(() {
       activity = label;
       progress = value;
     });
+  }
+
+  /// 以前台 busy 状态执行的操作（删除、重命名、解压等结构性操作）。
+  /// 传输类操作请用 [startTransfer]，它不会锁住界面。
+  Future<void> startTransfer(
+    String direction,
+    String label,
+    Future<void> Function() work,
+  ) async {
+    final created = FileTransferTask(label: label, direction: direction);
+    setState(() => transfers.add(created));
+    try {
+      await runZoned(work, zoneValues: {_transferZoneKey: created});
+      created.finished = true;
+      created.fraction = 1;
+    } catch (error) {
+      created.finished = true;
+      final message = error.toString().replaceFirst('Bad state: ', '');
+      created.error = message;
+      if (mounted) widget.notify(message);
+    } finally {
+      if (mounted) {
+        setState(() {});
+        // 传输完刷新当前目录（新文件可能出现在列表里）。
+        unawaited(refreshChangedDirectories({path}));
+        if (created.error == null) {
+          // 成功的任务过几秒自己消失，失败/取消的留着让人看见。
+          Future<void>.delayed(const Duration(seconds: 4), () {
+            if (mounted && created.finished && created.error == null) {
+              setState(() => transfers.remove(created));
+            }
+          });
+        }
+      }
+    }
   }
 
   Future<List<Map<String, dynamic>>> entries(
@@ -293,9 +410,9 @@ class _FilesPanelState extends State<_FilesPanel> {
     bool multiline = false,
   }) async {
     var value = initial;
-    return showDialog<String>(
+    return showMacDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: Text(title),
         content: SizedBox(
           width: multiline ? 720 : 360,
@@ -353,19 +470,32 @@ class _FilesPanelState extends State<_FilesPanel> {
       canPaste = false;
     }
     if (!mounted || busy) return;
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final action = await showMenu<String>(
+    final action = await showMacMenu<String>(
       context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
-      items: [
-        const PopupMenuItem(value: 'file', child: _UiLabel('新增文件')),
-        const PopupMenuItem(value: 'folder', child: _UiLabel('新建文件夹')),
+      position: position,
+      entries: [
+        const MacMenuEntry<String>.item(
+          '新增文件',
+          value: 'file',
+          icon: Icons.note_add_outlined,
+        ),
+        const MacMenuEntry<String>.item(
+          '新建文件夹',
+          value: 'folder',
+          icon: Icons.create_new_folder_outlined,
+        ),
         if (canPaste)
-          const PopupMenuItem(value: 'paste', child: _UiLabel('粘贴')),
-        const PopupMenuItem(value: 'dragOut', child: _UiLabel('拖放下载目录…')),
+          const MacMenuEntry<String>.item(
+            '粘贴',
+            value: 'paste',
+            icon: Icons.content_paste,
+          ),
+        const MacMenuEntry<String>.divider(),
+        const MacMenuEntry<String>.item(
+          '拖放下载目录…',
+          value: 'dragOut',
+          icon: Icons.download_for_offline_outlined,
+        ),
       ],
     );
     if (action == null || !mounted) return;
@@ -504,7 +634,7 @@ class _FilesPanelState extends State<_FilesPanel> {
       busy = false;
       activity = label;
     });
-    await showDialog<void>(
+    await showMacDialog<void>(
       context: context,
       barrierDismissible: false,
       barrierColor: const Color(0x47172039),
@@ -523,7 +653,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     List<int> savedBytes = original;
     _openFloatingEditor(
       context,
-      (_) => FileCodeEditorWindow(
+      (_, _) => FileCodeEditorWindow(
         name: name,
         path: join(home, target),
         initialText: initialText,
@@ -571,9 +701,9 @@ class _FilesPanelState extends State<_FilesPanel> {
     final directory = parent ?? path;
     final base = relativeToWorkspace(directory);
     if (base == null) throw StateError('所选目录不在可写工作区内');
-    final ok = await showDialog<bool>(
+    final ok = await showMacDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: const _UiLabel('删除所选项目？'),
         content: Text(
           '${items.map((e) => e['name']).join('、')}\n目录及其所有内容也将删除。',
@@ -624,9 +754,9 @@ class _FilesPanelState extends State<_FilesPanel> {
     }, prefix: '/history') as List).cast<Map<String, dynamic>>();
     check();
     if (!mounted) return;
-    final retry = await showDialog<Map<String, dynamic>>(
+    final retry = await showMacDialog<Map<String, dynamic>>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: const _UiLabel('传输记录'),
         content: SizedBox(
           width: 620,
@@ -780,6 +910,23 @@ class _FilesPanelState extends State<_FilesPanel> {
   /// 最近一次拖动的指针位置（全局坐标），用来判断是否拖出了窗口。
   Offset? dragGlobal;
 
+  /// 每个可见行的 key，框选时用来取矩形做相交判断。
+  final _rowKeys = <String, GlobalKey>{};
+  GlobalKey _rowKey(String name) =>
+      _rowKeys.putIfAbsent(name, () => GlobalKey(debugLabel: 'row-$name'));
+
+  /// 框选状态：按下的位置（全局 + 局部）和初始选中集。
+  Offset? marqueeFrom, marqueeTo;
+  Offset? marqueeLocalFrom, marqueeLocalTo;
+  Set<String> marqueeBase = {};
+  bool marqueeActive = false;
+
+  /// 本次按下时该行是否已经是唯一选中项。
+  ///
+  /// 单击要能选中，再单击才改名；只有「按下之前就已经选中」才算第二击，
+  /// 否则会在同一次点击里先选中又立刻改名。
+  bool pressedWasSelected = false;
+
   /// 正在重命名的条目名；为空表示没有内联编辑。
   String? renaming;
   final renameController = TextEditingController();
@@ -800,6 +947,106 @@ class _FilesPanelState extends State<_FilesPanel> {
       return;
     }
     await preview(name);
+  }
+
+  /// 把列表/图标区包一层：监听按下拖动做框选，并把选框画在上面。
+  Widget marqueeArea(Widget child) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: startMarquee,
+    onPointerMove: updateMarquee,
+    onPointerUp: (_) => endMarquee(),
+    onPointerCancel: (_) => endMarquee(),
+    child: Stack(
+      children: [
+        Positioned.fill(child: child),
+        ?marqueeRect(),
+      ],
+    ),
+  );
+
+  /// 在空白处按下拖动：矩形框选。
+  ///
+  /// 从行上按下仍然是拖动文件（拖放/拖出下载），和 Finder 一致。
+  void startMarquee(PointerDownEvent event) {
+    if (busy || !writable || event.buttons != 1) return;
+    final hit = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(
+      hit,
+      event.position,
+      View.of(context).viewId,
+    );
+    // 落在行上就不框选，交给行自己的拖动/点击逻辑。
+    final onRow = hit.path.any(
+      (entry) =>
+          entry.target is RenderMetaData &&
+          (entry.target as RenderMetaData).metaData == 'file-entry',
+    );
+    if (onRow) return;
+    final keyboard = HardwareKeyboard.instance;
+    final extend = keyboard.isMetaPressed || keyboard.isShiftPressed;
+    setState(() {
+      marqueeActive = true;
+      marqueeFrom = event.position;
+      marqueeTo = event.position;
+      marqueeLocalFrom = event.localPosition;
+      marqueeLocalTo = event.localPosition;
+      marqueeBase = extend ? Set<String>.from(selected) : <String>{};
+      if (!extend) selected.clear();
+    });
+  }
+
+  void updateMarquee(PointerMoveEvent event) {
+    if (!marqueeActive) return;
+    final from = marqueeFrom;
+    if (from == null) return;
+    final rect = Rect.fromPoints(from, event.position);
+    final picked = <String>{...marqueeBase};
+    for (final entry in _rowKeys.entries) {
+      final box = entry.value.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+      final origin = box.localToGlobal(Offset.zero);
+      if (rect.overlaps(origin & box.size)) picked.add(entry.key);
+    }
+    setState(() {
+      marqueeTo = event.position;
+      marqueeLocalTo = event.localPosition;
+      selected
+        ..clear()
+        ..addAll(picked);
+      selectionAnchor = picked.isEmpty ? null : picked.last;
+    });
+  }
+
+  void endMarquee() {
+    if (!marqueeActive) return;
+    setState(() {
+      marqueeActive = false;
+      marqueeFrom = null;
+      marqueeTo = null;
+      marqueeLocalFrom = null;
+      marqueeLocalTo = null;
+      marqueeBase = {};
+    });
+  }
+
+  /// 框选时画出来的半透明矩形。
+  Widget? marqueeRect() {
+    final from = marqueeLocalFrom, to = marqueeLocalTo;
+    if (!marqueeActive || from == null || to == null) return null;
+    final rect = Rect.fromPoints(from, to);
+    if (rect.width < 2 && rect.height < 2) return null;
+    return Positioned.fromRect(
+      rect: rect,
+      child: IgnorePointer(
+        child: Container(
+          decoration: BoxDecoration(
+            color: brandBlue.withValues(alpha: .12),
+            border: Border.all(color: brandBlue.withValues(alpha: .7)),
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+      ),
+    );
   }
 
   /// 双击进入内联重命名：选中该行，并在行内把文件名变成输入框。
@@ -1092,16 +1339,69 @@ class _FilesPanelState extends State<_FilesPanel> {
   /// 拖出窗口后要下载到哪个本地目录。
   ///
   /// 默认是用户主目录下的 Downloads，可在空白处菜单里改。
+  /// 当前配置的拖放下载目录（可能还没写入磁盘）。
+  ///
+  /// 沙盒里 `HOME` 指向容器目录，`$HOME/Downloads` 未必可写，所以真正的目录在
+  /// [resolveDragOutDir] 里按「已配置 → 系统下载目录 → 应用文档目录」挑选。
   String get dragOutDir {
     final saved = _dragOutDir;
     if (saved != null && saved.isNotEmpty) return saved;
-    final home = Platform.environment['HOME'];
-    return home == null || home.isEmpty
-        ? Directory.systemTemp.path
-        : '$home/Downloads';
+    return _fallbackDragOutDir ?? Directory.systemTemp.path;
   }
 
+  /// 上次使用的下载目录：目录选择器出错时用它兜底。
+  String? _lastDownloadDir;
+
+  /// 本地浏览面板上次停留的目录（保存在 SharedPreferences）。
+  String? _localDir;
+
+  /// 用户显式选择的拖放下载目录（保存在 SharedPreferences）。
   String? _dragOutDir;
+
+  /// 实际用过的可用目录，避免每次都探测。
+  String? _fallbackDragOutDir;
+
+  /// 取一个真正能写文件的下载目录。
+  ///
+  /// 顺序：已配置目录 → 上次成功的目录 → 系统下载目录 → 应用文档目录 → 临时目录。
+  /// 每个候选都实际建目录并写一个探针文件来确认（沙盒里很多路径看着在但写不了）。
+  Future<String> resolveDragOutDir() async {
+    final configured = _dragOutDir;
+    if (configured != null && configured.isNotEmpty) {
+      if (_canWriteDirectory(configured)) return configured;
+    }
+    final cached = _fallbackDragOutDir;
+    if (cached != null && _canWriteDirectory(cached)) return cached;
+    for (final candidate in await _systemDownloadCandidates()) {
+      if (_canWriteDirectory(candidate)) {
+        _fallbackDragOutDir = candidate;
+        return candidate;
+      }
+    }
+    final temp = '${Directory.systemTemp.path}/xingxun-downloads';
+    if (_canWriteDirectory(temp)) {
+      _fallbackDragOutDir = temp;
+      return temp;
+    }
+    throw StateError('找不到可写的下载目录，请在文件列表空白处右键「拖放下载目录…」选一个');
+  }
+
+  /// 系统提供的候选目录；平台通道不可用时直接跳过（不能让它卡住拖放）。
+  Future<List<String>> _systemDownloadCandidates() async {
+    final paths = <String>[];
+    Future<void> probe(Future<Directory?> Function() read) async {
+      try {
+        final dir = await read().timeout(const Duration(seconds: 2));
+        if (dir != null && dir.path.isNotEmpty) paths.add(dir.path);
+      } catch (_) {
+        // 没有权限或没有实现，换下一个候选。
+      }
+    }
+
+    await probe(getDownloadsDirectory);
+    await probe(getApplicationDocumentsDirectory);
+    return paths;
+  }
 
   static const _dragOutKey = 'files.dragOutDir';
 
@@ -1120,10 +1420,11 @@ class _FilesPanelState extends State<_FilesPanel> {
   Future<void> chooseDragOutDir() async {
     final picked = await FilePicker.pickDirectory(dialogTitle: '拖放下载保存到');
     if (picked == null) return;
-    setState(() => _dragOutDir = picked.toFilePath());
+    final path = localPathFrom(picked);
+    setState(() => _dragOutDir = path);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_dragOutKey, picked.toFilePath());
+      await prefs.setString(_dragOutKey, path);
     } catch (_) {
       // 存不下也不影响本次使用。
     }
@@ -1149,12 +1450,19 @@ class _FilesPanelState extends State<_FilesPanel> {
   Future<void> dragOutDownload(String name, String kind) async {
     final items = dragOutItems(name, kind);
     if (items.isEmpty) return;
-    final hook = dragOutHandler;
-    if (hook != null) {
-      await hook(items, dragOutDir);
+    String folder;
+    try {
+      folder = await resolveDragOutDir();
+    } catch (error) {
+      widget.notify('$error');
       return;
     }
-    await downloadInto(dragOutDir, items);
+    final hook = dragOutHandler;
+    if (hook != null) {
+      await hook(items, folder);
+      return;
+    }
+    await startTransfer('下载', name, () => downloadInto(folder, items));
   }
 
   Widget movable(String dir, String name, String kind, Widget child) {
@@ -1173,7 +1481,8 @@ class _FilesPanelState extends State<_FilesPanel> {
         // 被目录行或空白处接收了就只是内部移动；只有拖出窗口才算下载。
         if (details.wasAccepted || point == null) return;
         if ((Offset.zero & MediaQuery.sizeOf(context)).contains(point)) return;
-        run(() => dragOutDownload(name, kind));
+        // 拖出下载在后台跑，不锁界面。
+        unawaited(dragOutDownload(name, kind));
       },
       data: _DraggedEntry(
         directory: dir,
@@ -1210,26 +1519,66 @@ class _FilesPanelState extends State<_FilesPanel> {
   );
 
   /// 行操作菜单：行尾 ⋮ 与鼠标右键共用一份，避免两处走样。
-  List<PopupMenuEntry<String>> rowMenuItems({
+  /// 行右键菜单；[icon] 为 true 时带上图标（工具栏「更多操作」用）。
+  List<MacMenuEntry<String>> rowMenuItems({
     required bool file,
     required bool dir,
     required bool editable,
     required String name,
+    bool icon = false,
   }) => [
-    if (file) const PopupMenuItem(value: 'preview', child: _UiLabel('预览')),
+    if (file)
+      MacMenuEntry<String>.item(
+        '预览',
+        value: 'preview',
+        icon: icon ? Icons.visibility_outlined : null,
+      ),
     if (file && isArchiveName(name))
-      const PopupMenuItem(value: 'extract', child: _UiLabel('解压到…')),
+      MacMenuEntry<String>.item(
+        '解压到…',
+        value: 'extract',
+        icon: icon ? Icons.unarchive_outlined : null,
+      ),
     if (file && excelExtension.contains(extensionOf(name)))
-      const PopupMenuItem(value: 'sheet', child: _UiLabel('编辑表格')),
+      MacMenuEntry<String>.item(
+        '编辑表格',
+        value: 'sheet',
+        icon: icon ? Icons.table_chart_outlined : null,
+      ),
     if (editable) ...[
-      const PopupMenuItem(value: 'edit', child: _UiLabel('编辑文本')),
-      const PopupMenuItem(value: 'append', child: _UiLabel('追加文本')),
+      MacMenuEntry<String>.item(
+        '编辑文本',
+        value: 'edit',
+        icon: icon ? Icons.edit_outlined : null,
+      ),
+      MacMenuEntry<String>.item(
+        '追加文本',
+        value: 'append',
+        icon: icon ? Icons.playlist_add : null,
+      ),
     ],
     if (file || dir)
-      const PopupMenuItem(value: 'rename', child: _UiLabel('重命名')),
-    const PopupMenuItem(value: 'copy-local', child: _UiLabel('复制到本机')),
-    const PopupMenuItem(value: 'download', child: _UiLabel('下载')),
-    const PopupMenuItem(value: 'delete', child: _UiLabel('删除')),
+      MacMenuEntry<String>.item(
+        '重命名',
+        value: 'rename',
+        icon: icon ? Icons.drive_file_rename_outline : null,
+      ),
+    MacMenuEntry<String>.divider(),
+    MacMenuEntry<String>.item(
+      '复制到本机',
+      value: 'copy-local',
+      icon: icon ? Icons.copy_all_outlined : null,
+    ),
+    MacMenuEntry<String>.item(
+      '下载',
+      value: 'download',
+      icon: icon ? Icons.download_outlined : null,
+    ),
+    MacMenuEntry<String>.item(
+      '删除',
+      value: 'delete',
+      icon: icon ? Icons.delete_outline : null,
+    ),
   ];
 
   Future<void> rowAction(
@@ -1270,15 +1619,15 @@ class _FilesPanelState extends State<_FilesPanel> {
     required bool editable,
   }) async {
     if (relativeToWorkspace(parent) == null || busy) return;
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
-    final picked = await showMenu<String>(
+    final picked = await showMacMenu<String>(
       context: context,
-      position: RelativeRect.fromRect(
-        globalPosition & const Size(1, 1),
-        Offset.zero & (overlay?.size ?? const Size(800, 600)),
+      position: globalPosition,
+      entries: rowMenuItems(
+        file: file,
+        dir: dir,
+        editable: editable,
+        name: name,
       ),
-      items: rowMenuItems(file: file, dir: dir, editable: editable, name: name),
     );
     if (picked == null || !mounted) return;
     await run(() async {
@@ -1334,10 +1683,14 @@ class _FilesPanelState extends State<_FilesPanel> {
         final target = directoryAt(event.globalPosition);
         highlight(null);
         if (target != null) {
-          run(
-            () => _withDroppedFiles(
-              event,
-              (paths) => uploadPaths(paths, destination: target),
+          unawaited(
+            startTransfer(
+              '上传',
+              '拖放的文件',
+              () => _withDroppedFiles(
+                event,
+                (paths) => uploadPaths(paths, destination: target),
+              ),
             ),
           );
         }
@@ -1381,13 +1734,181 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
   }
 
+  /// 打开本地文件浏览面板：和远程当前目录互相拷贝。
+  Future<void> openLocalBrowser() async {
+    if (!mounted) return;
+    final remote = rows.where((r) => selected.contains(r['name'])).toList();
+    var start = _localDir;
+    if (start == null || start.isEmpty || !Directory(start).existsSync()) {
+      try {
+        start = (await getDownloadsDirectory())?.path;
+      } catch (_) {
+        start = null;
+      }
+      start ??= (await getApplicationDocumentsDirectory()).path;
+    }
+    if (!mounted) return;
+    await showMacDialog<void>(
+      context: context,
+      builder: (_) => LocalBrowserPanel(
+        initialDirectory: start!,
+        remoteCount: remote.length,
+        onDirectoryChanged: (dir) {
+          _localDir = dir;
+          unawaited(_saveLocalDir(dir));
+        },
+        onUpload: (paths) async {
+          await uploadPaths(paths, destination: path);
+        },
+        onDownloadHere: (dir) async {
+          final items = remote.isEmpty
+              ? <Map<String, dynamic>>[
+                  for (final name in selected)
+                    rows.firstWhere(
+                      (r) => r['name'] == name,
+                      orElse: () => <String, dynamic>{
+                        'name': name,
+                        'kind': 'file',
+                      },
+                    ),
+                ]
+              : remote;
+          if (items.isEmpty) return;
+          await startTransfer(
+            '下载',
+            items.length == 1
+                ? items.first['name'] as String
+                : '${items.length} 个条目',
+            () => downloadInto(dir, items),
+          );
+        },
+      ),
+    );
+  }
+
+  static const _localDirKey = 'files.localDir';
+
+  Future<void> _saveLocalDir(String dir) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_localDirKey, dir);
+    } catch (_) {
+      // 记不住也不影响使用。
+    }
+  }
+
+  Future<void> loadLocalDir() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_localDirKey);
+      if (saved != null && saved.isNotEmpty) _localDir = saved;
+    } catch (_) {
+      // 读不到就用默认下载目录。
+    }
+  }
+
+  /// 后台传输条：显示进度但**不挡操作**，可以边传边干别的。
+  Widget _transfersStrip() => Container(
+    key: const ValueKey('file-transfers'),
+    padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+    decoration: const BoxDecoration(
+      color: Color(0xFFF1F6FF),
+      border: Border(bottom: BorderSide(color: Color(0xFFDCE6F5))),
+    ),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final task in transfers)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              children: [
+                Icon(
+                  task.direction == '上传'
+                      ? Icons.upload_outlined
+                      : Icons.download_outlined,
+                  size: 14,
+                  color: brandBlue,
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 92,
+                  child: Text(
+                    task.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: task.fraction ?? 0,
+                      minHeight: 5,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 54,
+                  child: Text(
+                    task.cancelled
+                        ? '已取消'
+                        : task.finished
+                        ? (task.error == null ? '完成' : '失败')
+                        : '${((task.fraction ?? 0) * 100).toStringAsFixed(0)}%',
+                    style: const TextStyle(fontSize: 11, color: muted),
+                  ),
+                ),
+                if (!task.finished && !task.cancelled)
+                  TextButton(
+                    onPressed: () => setState(() => task.cancelled = true),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 24),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const _UiLabel('取消'),
+                  )
+                else
+                  IconButton(
+                    tooltip: _ui(context, '移除'),
+                    onPressed: () => setState(() => transfers.remove(task)),
+                    icon: const Icon(Icons.close, size: 13),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+
   Future<void> pickUpload(bool folder) async {
+    if (busy) return;
     if (folder) {
       final dir = await FilePicker.pickDirectory();
-      if (dir != null) await uploadPaths([dir.toFilePath()]);
+      if (dir == null || !mounted) return;
+      final path = localPathFrom(dir);
+      await startTransfer('上传', basename(path), () => uploadPaths([path]));
     } else {
       final files = await FilePicker.pickFiles();
-      await uploadPaths(files.map((f) => f.path!).toList());
+      if (!mounted || files.isEmpty) return;
+      final paths = files.map((f) => f.path!).toList();
+      await startTransfer(
+        '上传',
+        paths.length == 1 ? basename(paths.first) : '${paths.length} 个文件',
+        () => uploadPaths(paths),
+      );
     }
   }
 
@@ -1520,9 +2041,48 @@ class _FilesPanelState extends State<_FilesPanel> {
   }
 
   Future<void> download(List<Map<String, dynamic>> items) async {
-    final dest = await FilePicker.pickDirectory(dialogTitle: '选择下载位置');
-    if (dest == null) return;
-    await downloadInto(dest.toFilePath(), items);
+    // 下载现在跑在后台任务里，不需要等界面的 busy 结束；
+    // 但必须确认当前目录在可写工作区内，否则提示而不是静默返回。
+    if (items.isEmpty) return;
+    if (relative == null) {
+      widget.notify('当前目录不在可写工作区内，无法下载');
+      return;
+    }
+    final label = items.length == 1
+        ? items.first['name'] as String
+        : '${items.length} 个条目';
+    String? folder;
+    try {
+      final dest = await FilePicker.pickDirectory(dialogTitle: '选择下载位置');
+      if (!mounted) return;
+      if (dest != null) folder = localPathFrom(dest);
+    } catch (error) {
+      // 选择器出错时退回到上次用过的下载目录，仍然把东西下下来。
+      folder = _lastDownloadDir;
+      if (folder == null) {
+        reportTransferFailure('下载', label, error);
+        return;
+      }
+      widget.notify('目录选择失败，已改用 $folder');
+    }
+    if (folder == null || folder.isEmpty) return; // 用户取消
+    final target = folder;
+    _lastDownloadDir = target;
+    await startTransfer('下载', label, () => downloadInto(target, items));
+  }
+
+  /// 把失败直接显示在传输条上（同时提示一次）。
+  void reportTransferFailure(String direction, String label, Object error) {
+    final message = error.toString().replaceFirst('Bad state: ', '');
+    if (!mounted) return;
+    setState(() {
+      transfers.add(
+        FileTransferTask(label: label, direction: direction)
+          ..finished = true
+          ..error = message,
+      );
+    });
+    widget.notify('$direction $label 失败：$message');
   }
 
   /// 下载条目到指定目录；目标目录不存在时自动创建，同名文件自动改名。
@@ -1534,7 +2094,14 @@ class _FilesPanelState extends State<_FilesPanel> {
     if (base == null) throw StateError('当前目录不在可写工作区内，无法下载');
     if (items.isEmpty) return;
     final dest = Directory(folder);
-    if (!await dest.exists()) await dest.create(recursive: true);
+    try {
+      if (!await dest.exists()) await dest.create(recursive: true);
+    } on FileSystemException catch (error) {
+      throw StateError(
+        '无法写入 $folder（${error.osError?.message ?? error.message}），'
+        '请在文件列表空白处右键「拖放下载目录…」选择其它目录',
+      );
+    }
     final single = items.length == 1 && items.first['kind'] == 'file';
     final raw = single
         ? items.first['name'] as String
@@ -1544,7 +2111,15 @@ class _FilesPanelState extends State<_FilesPanel> {
     valid(raw);
     final name = await availableName(dest.path, raw);
     final out = File('${dest.path}/$name');
-    final temp = await dest.createTemp('.xingxun-');
+    final Directory temp;
+    try {
+      temp = await dest.createTemp('.xingxun-');
+    } on FileSystemException catch (error) {
+      throw StateError(
+        '无法在 $folder 建临时目录（${error.osError?.message ?? error.message}），'
+        '请在文件列表空白处右键「拖放下载目录…」选择其它目录',
+      );
+    }
     try {
       final data = await Directory('${temp.path}/data').create();
       for (final item in items) {
@@ -1726,48 +2301,65 @@ class _FilesPanelState extends State<_FilesPanel> {
           name = row['name'] as String,
           dir = row['kind'] == 'dir';
       final picked = selected.contains(name);
-      return dropRow(
-        dir ? join(path, name) : path,
-        Listener(
-          onPointerDown: busy || !writable
-              ? null
-              : (event) {
-                  if (event.buttons == 1) selectEntry(name);
-                },
-          child: InkWell(
-            onTap: busy || !writable ? null : () => selectEntry(name),
-            // 双击进入重命名（文件和文件夹都支持）。
-            onDoubleTap: writable && !busy ? () => startRename(name) : null,
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              decoration: BoxDecoration(
-                color: picked ? paleBlue : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: Center(
-                      child: entryIcon(name, row['kind'], size: 56),
+      return KeyedSubtree(
+        key: _rowKey(name),
+        child: dropRow(
+          dir ? join(path, name) : path,
+          Listener(
+            onPointerDown: busy || !writable
+                ? null
+                : (event) {
+                    if (event.buttons != 1) return;
+                    pressedWasSelected =
+                        selected.length == 1 && selected.contains(name);
+                    selectEntry(name);
+                  },
+            child: InkWell(
+              onTap: busy || !writable
+                  ? null
+                  : () {
+                      if (pressedWasSelected) {
+                        pressedWasSelected = false;
+                        startRename(name);
+                        return;
+                      }
+                      selectEntry(name);
+                    },
+              // 双击打开；单击已选中的再进入重命名。
+              onDoubleTap: writable && !busy
+                  ? () => run(() => openEntry(row, name))
+                  : null,
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: picked ? paleBlue : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: Center(
+                        child: entryIcon(name, row['kind'], size: 56),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  fileName(name, style: const TextStyle(fontSize: 12)),
-                  if (!dir)
-                    Text(
-                      _formatSize(row['bytes']),
-                      maxLines: 1,
-                      style: const TextStyle(fontSize: 11, color: muted),
-                    ),
-                ],
+                    const SizedBox(height: 6),
+                    fileName(name, style: const TextStyle(fontSize: 12)),
+                    if (!dir)
+                      Text(
+                        _formatSize(row['bytes']),
+                        maxLines: 1,
+                        style: const TextStyle(fontSize: 11, color: muted),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
+          folder: dir,
+          entry: row,
+          sourceDir: path,
         ),
-        folder: dir,
-        entry: row,
-        sourceDir: path,
       );
     },
   );
@@ -1807,7 +2399,11 @@ class _FilesPanelState extends State<_FilesPanel> {
       widget.notify(clipboard.isEmpty ? '剪贴板里没有可上传的文件' : '剪贴板里的文件不存在或无法读取');
       return;
     }
-    await run(() => uploadPaths(paths));
+    await startTransfer(
+      '上传',
+      paths.length == 1 ? basename(paths.first) : '${paths.length} 个条目',
+      () => uploadPaths(paths),
+    );
   }
 
   /// 文件列表区域的快捷键：
@@ -1881,7 +2477,8 @@ class _FilesPanelState extends State<_FilesPanel> {
     var saved = raw;
     _openFloatingEditor(
       context,
-      (_) => ExcelEditorWindow(
+      (_, close) => ExcelEditorWindow(
+        onClose: close,
         name: name,
         path: join(home, target),
         bytes: raw,
@@ -2166,18 +2763,12 @@ class _FilesPanelState extends State<_FilesPanel> {
         final box =
             locationField.currentContext?.findRenderObject() as RenderBox?;
         if (box == null) return;
-        final overlay =
-            Overlay.of(context).context.findRenderObject() as RenderBox;
-        chosen = await showMenu<String>(
+        chosen = await showMacMenu<String>(
           context: context,
-          position: RelativeRect.fromRect(
-            box.localToGlobal(Offset(0, box.size.height)) &
-                Size(box.size.width, 0),
-            Offset.zero & overlay.size,
-          ),
-          items: [
+          position: box.localToGlobal(Offset(0, box.size.height)),
+          entries: [
             for (final candidate in candidates)
-              PopupMenuItem(value: candidate, child: Text('$candidate/')),
+              MacMenuEntry<String>.item('$candidate/', value: candidate),
           ],
         );
       }
@@ -2270,9 +2861,9 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
     check();
     if (!mounted) return;
-    final result = await showDialog<String>(
+    final result = await showMacDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: Text('找到 ${found.length} 个文件'),
         content: SizedBox(
           width: 520,
@@ -2443,6 +3034,7 @@ class _FilesPanelState extends State<_FilesPanel> {
           Icons.account_tree_outlined,
           () => setState(() => showTree = !treeVisible),
         ),
+        tool('本地文件', Icons.folder_special_outlined, openLocalBrowser),
         tool('传输记录', Icons.history, () => run(records)),
         tool('粘贴上传', Icons.content_paste, writable ? pasteFromClipboard : null),
       ],
@@ -2494,7 +3086,7 @@ class _FilesPanelState extends State<_FilesPanel> {
               tool(
                 '下载所选',
                 Icons.download_outlined,
-                picked.isEmpty ? null : () => run(() => download(picked)),
+                picked.isEmpty ? null : () => download(picked),
               ),
               const SizedBox(width: 6),
               tool(
@@ -2889,8 +3481,9 @@ class _FilesPanelState extends State<_FilesPanel> {
               ),
             ],
           ),
+        if (transfers.isNotEmpty) _transfersStrip(),
         if (busy) ...[
-          LinearProgressIndicator(value: progress),
+          LinearProgressIndicator(value: progress ?? 0),
           Row(
             children: [
               Expanded(
@@ -2916,178 +3509,214 @@ class _FilesPanelState extends State<_FilesPanel> {
                   ? Center(child: Text(busy ? '读取中…' : '此目录为空'))
                   : widget.insertPath != null
                   ? ListView(children: playgroundEntries(path, 0))
-                  : iconView
-                  ? iconGrid(sorted)
-                  : ListView.builder(
-                      itemCount: sorted.length,
-                      itemBuilder: (context, i) {
-                        final row = sorted[i],
-                            name = row['name'] as String,
-                            dir = row['kind'] == 'dir',
-                            file = row['kind'] == 'file';
-                        final editable =
-                            file && writable && (row['bytes'] ?? 0) <= chunk;
-                        final modified = row['modified'] is num
-                            ? DateTime.fromMillisecondsSinceEpoch(
-                                row['modified'] * 1000,
-                              ).toLocal().toString().split('.').first
-                            : '—';
-                        return dropRow(
-                          dir ? join(path, name) : path,
-                          ListTile(
-                            selected: selected.contains(name),
-                            selectedTileColor: paleBlue,
-                            // 复选框槽宽固定为 40，标题栏用同样的 40 + 8 缩进对齐。
-                            leading: SizedBox(
-                              width: 40,
-                              height: 40,
-                              child: Checkbox(
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
-                                value: selected.contains(name),
-                                onChanged: busy || !writable || (!dir && !file)
-                                    ? null
-                                    : (_) => selectEntry(name, toggle: true),
-                              ),
-                            ),
-                            horizontalTitleGap: 8,
-                            minLeadingWidth: 0,
-                            title: GestureDetector(
-                              // 双击进入重命名（文件与文件夹都支持）。
-                              onDoubleTap: writable && !busy
-                                  ? () => startRename(name)
-                                  : null,
-                              child: Row(
-                                children: [
-                                  entryIcon(name, row['kind']),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: fileName(
-                                      name,
-                                      style: const TextStyle(
-                                        color: brandBlue,
-                                        fontSize: 13,
+                  : marqueeArea(
+                      iconView
+                          ? iconGrid(sorted)
+                          : ListView.builder(
+                              itemCount: sorted.length,
+                              itemBuilder: (context, i) {
+                                final row = sorted[i],
+                                    name = row['name'] as String,
+                                    dir = row['kind'] == 'dir',
+                                    file = row['kind'] == 'file';
+                                final editable =
+                                    file &&
+                                    writable &&
+                                    (row['bytes'] ?? 0) <= chunk;
+                                final modified = row['modified'] is num
+                                    ? DateTime.fromMillisecondsSinceEpoch(
+                                        row['modified'] * 1000,
+                                      ).toLocal().toString().split('.').first
+                                    : '—';
+                                return KeyedSubtree(
+                                  key: _rowKey(name),
+                                  child: dropRow(
+                                    dir ? join(path, name) : path,
+                                    Listener(
+                                      onPointerDown: (_) => pressedWasSelected =
+                                          selected.length == 1 &&
+                                          selected.contains(name),
+                                      child: ListTile(
+                                        selected: selected.contains(name),
+                                        selectedTileColor: paleBlue,
+                                        // 复选框槽宽固定为 40，标题栏用同样的 40 + 8 缩进对齐。
+                                        leading: SizedBox(
+                                          width: 40,
+                                          height: 40,
+                                          child: Checkbox(
+                                            materialTapTargetSize:
+                                                MaterialTapTargetSize
+                                                    .shrinkWrap,
+                                            value: selected.contains(name),
+                                            onChanged:
+                                                busy ||
+                                                    !writable ||
+                                                    (!dir && !file)
+                                                ? null
+                                                : (_) => selectEntry(
+                                                    name,
+                                                    toggle: true,
+                                                  ),
+                                          ),
+                                        ),
+                                        horizontalTitleGap: 8,
+                                        minLeadingWidth: 0,
+                                        title: GestureDetector(
+                                          // 双击打开（目录进入、表格进表格编辑器、压缩包解压）。
+                                          onDoubleTap: writable && !busy
+                                              ? () => run(
+                                                  () => openEntry(row, name),
+                                                )
+                                              : null,
+                                          child: Row(
+                                            children: [
+                                              entryIcon(name, row['kind']),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: fileName(
+                                                  name,
+                                                  style: const TextStyle(
+                                                    color: brandBlue,
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              horizontal: 16,
+                                            ),
+                                        onTap: busy
+                                            ? null
+                                            : () {
+                                                if (!writable) return;
+                                                // 按下前就已经选中 → 这是第二击，进入重命名。
+                                                if (pressedWasSelected) {
+                                                  pressedWasSelected = false;
+                                                  startRename(name);
+                                                  return;
+                                                }
+                                                selectEntry(name);
+                                              },
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            SizedBox(
+                                              width: width * .065,
+                                              child: Text(
+                                                dir
+                                                    ? '目录'
+                                                    : file
+                                                    ? '文件'
+                                                    : '其他',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              width: width * .11,
+                                              child: Text(
+                                                dir
+                                                    ? '文件夹'
+                                                    : _formatSize(row['bytes']),
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: muted,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              width: width * .115,
+                                              child: Text(
+                                                '${row['permissions'] ?? '—'}',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: muted,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              width: max(140, width * .21),
+                                              child: Text(
+                                                modified,
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: muted,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              width: 36,
+                                              height: 34,
+                                              child: MacMenuButton<String>(
+                                                enabled:
+                                                    writable &&
+                                                    !busy &&
+                                                    (file || dir),
+                                                tooltip: _ui(context, '更多操作'),
+                                                entries: () => rowMenuItems(
+                                                  file: file,
+                                                  dir: dir,
+                                                  editable: editable,
+                                                  name: name,
+                                                  icon: true,
+                                                ),
+                                                onSelected: (v) => run(
+                                                  () => rowAction(v, row, name),
+                                                ),
+                                                child: const Icon(
+                                                  Icons.more_horiz,
+                                                  size: 17,
+                                                  color: muted,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 5),
+                                            tool(
+                                              '下载',
+                                              Icons.download_outlined,
+                                              writable && (dir || file)
+                                                  ? () => download([row])
+                                                  : null,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            tool(
+                                              '删除',
+                                              Icons.delete_outline,
+                                              writable && (dir || file)
+                                                  ? () =>
+                                                        run(() => remove([row]))
+                                                  : null,
+                                              danger: true,
+                                            ),
+                                            SizedBox(
+                                              width: max(0, width * .17 - 116),
+                                            ),
+                                          ],
+                                        ),
+                                        shape: const Border(
+                                          bottom: BorderSide(
+                                            color: Color(0xffe4eaf3),
+                                          ),
+                                        ),
                                       ),
                                     ),
+                                    folder: dir,
+                                    entry: row,
+                                    sourceDir: path,
                                   ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                            ),
-                            onTap: busy
-                                ? null
-                                : () {
-                                    if (modifyingSelection && writable) {
-                                      selectEntry(name);
-                                    } else if (dir) {
-                                      run(() => navigate(join(path, name)));
-                                    } else if (file && writable) {
-                                      selectEntry(name);
-                                    }
-                                  },
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SizedBox(
-                                  width: width * .065,
-                                  child: Text(
-                                    dir
-                                        ? '目录'
-                                        : file
-                                        ? '文件'
-                                        : '其他',
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: width * .11,
-                                  child: Text(
-                                    dir ? '文件夹' : _formatSize(row['bytes']),
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: muted,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: width * .115,
-                                  child: Text(
-                                    '${row['permissions'] ?? '—'}',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: muted,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: max(140, width * .21),
-                                  child: Text(
-                                    modified,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: muted,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 36,
-                                  height: 34,
-                                  child: PopupMenuButton<String>(
-                                    enabled: writable && !busy && (file || dir),
-                                    padding: EdgeInsets.zero,
-                                    icon: const Icon(
-                                      Icons.more_horiz,
-                                      size: 17,
-                                      color: muted,
-                                    ),
-                                    tooltip: _ui(context, '更多操作'),
-                                    onSelected: (v) =>
-                                        run(() => rowAction(v, row, name)),
-                                    itemBuilder: (_) => rowMenuItems(
-                                      file: file,
-                                      dir: dir,
-                                      editable: editable,
-                                      name: name,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 5),
-                                tool(
-                                  '下载',
-                                  Icons.download_outlined,
-                                  writable && (dir || file)
-                                      ? () => run(() => download([row]))
-                                      : null,
-                                ),
-                                const SizedBox(width: 5),
-                                tool(
-                                  '删除',
-                                  Icons.delete_outline,
-                                  writable && (dir || file)
-                                      ? () => run(() => remove([row]))
-                                      : null,
-                                  danger: true,
-                                ),
-                                SizedBox(width: max(0, width * .17 - 116)),
-                              ],
-                            ),
-                            shape: const Border(
-                              bottom: BorderSide(color: Color(0xffe4eaf3)),
-                            ),
-                          ),
-                          folder: dir,
-                          entry: row,
-                          sourceDir: path,
-                        );
-                      },
                     ),
             ),
           ),

@@ -292,11 +292,7 @@ class MacFileWindow extends StatelessWidget {
             color: background ?? (dark ? _darkBar : Colors.white),
             child: Column(
               children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanUpdate: (e) => move(e.delta),
-                  child: _titleBar(),
-                ),
+                _titleBar(move),
                 if (error != null) _errorBar(),
                 Expanded(child: child),
                 _footer(),
@@ -308,7 +304,7 @@ class MacFileWindow extends StatelessWidget {
     );
   }
 
-  Widget _titleBar() => Container(
+  Widget _titleBar(ValueChanged<Offset> move) => Container(
     key: const ValueKey('file-window-title'),
     height: 48,
     decoration: BoxDecoration(
@@ -348,6 +344,15 @@ class MacFileWindow extends StatelessWidget {
                   ),
               ],
             ),
+          ),
+        ),
+        // 空白区域（标题文字之上、按钮之下）负责拖动和双击最大化，
+        // 这样点按钮不会被双击识别器抢走。
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onDoubleTap: onToggleLarge,
+            onPanUpdate: (event) => move(event.delta),
           ),
         ),
         Positioned(
@@ -540,9 +545,9 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
   Future<void> close() async {
     if (saving) return;
     if (dirty) {
-      final leave = await showDialog<bool>(
+      final leave = await showMacDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => MacDialog(
           title: const _UiLabel('放弃未保存的修改？'),
           content: Text(widget.name),
           actions: [
@@ -605,9 +610,9 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
   /// 切换为追加模式：清空编辑区，保存时把新增内容追加到原文件末尾。
   Future<void> switchToAppend() async {
     if (saving || append) return;
-    final ok = await showDialog<bool>(
+    final ok = await showMacDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: const _UiLabel('切换为追加模式？'),
         content: const _UiLabel('编辑框将清空，保存时会把新增内容追加到原文件。'),
         actions: [
@@ -1073,6 +1078,21 @@ final _editorDock = ValueNotifier<int>(0);
 final _editorTitles = <OverlayEntry, String>{};
 final _editorRaise = <OverlayEntry, VoidCallback>{};
 
+/// 浮层编辑器是否被「点桌面」收起。收起时用 Offstage 隐藏，不销毁状态。
+final _editorsHidden = ValueNotifier<bool>(false);
+
+/// 点桌面时收起所有浮层编辑器（文件窗口由 `_DesktopWindows` 自己最小化）。
+void hideFloatingEditors() {
+  if (_floatingEditors.isEmpty || _editorsHidden.value) return;
+  _editorsHidden.value = true;
+  _activeEditor.value = null;
+}
+
+/// 有编辑器重新打开或被激活时，把收起的浮层放回来。
+void _showFloatingEditors() {
+  if (_editorsHidden.value) _editorsHidden.value = false;
+}
+
 void _closeFloatingEditors() {
   for (final close in _floatingEditors.values.toList()) {
     close();
@@ -1094,9 +1114,13 @@ class _FloatingEditorScope extends InheritedWidget {
       oldWidget.active != active;
 }
 
+/// 打开一个浮层窗口；[builder] 会拿到一个 close 回调，用它关闭窗口。
+///
+/// 浮层不是路由，**不能**用 `Navigator.pop` 关闭，否则会把底层页面弹掉（黑屏）。
 void _openFloatingEditor(
   BuildContext context,
-  WidgetBuilder builder, {
+  Widget Function(BuildContext context, void Function([bool saved]) close)
+  builder, {
   ValueChanged<bool>? onClosed,
   String title = '编辑器',
 }) {
@@ -1126,39 +1150,45 @@ void _openFloatingEditor(
 
   entry = OverlayEntry(
     builder: (_) => inherited.wrap(
-      ValueListenableBuilder<OverlayEntry?>(
-        valueListenable: _activeEditor,
-        builder: (_, active, child) => _FloatingEditorScope(
-          close: close,
-          offset: offset,
-          active: active == entry,
-          child: FocusScope(
-            autofocus: true,
-            child: Listener(
-              behavior: HitTestBehavior.deferToChild,
-              onPointerDown: (_) {
-                if (_activeEditor.value == entry) return;
-                _activeEditor.value = entry;
-                _floatingEditors.remove(entry);
-                _floatingEditors[entry] = close;
-                overlay.rearrange([entry], below: entry);
-              },
-              child: child,
+      ValueListenableBuilder<bool>(
+        valueListenable: _editorsHidden,
+        builder: (_, hidden, child) => Offstage(offstage: hidden, child: child),
+        child: ValueListenableBuilder<OverlayEntry?>(
+          valueListenable: _activeEditor,
+          builder: (_, active, child) => _FloatingEditorScope(
+            close: close,
+            offset: offset,
+            active: active == entry,
+            child: FocusScope(
+              autofocus: true,
+              child: Listener(
+                behavior: HitTestBehavior.deferToChild,
+                onPointerDown: (_) {
+                  if (_activeEditor.value == entry) return;
+                  _activeEditor.value = entry;
+                  _floatingEditors.remove(entry);
+                  _floatingEditors[entry] = close;
+                  overlay.rearrange([entry], below: entry);
+                },
+                child: child,
+              ),
             ),
           ),
+          child: Builder(builder: (context) => builder(context, close)),
         ),
-        child: Builder(builder: builder),
       ),
     ),
   );
   _floatingEditors[entry] = close;
   _editorTitles[entry] = title;
   _editorRaise[entry] = () {
+    _showFloatingEditors();
     overlay.rearrange([entry], below: entry);
     _activeEditor.value = entry;
   };
   _editorDock.value++;
   overlay.insert(entry);
+  _showFloatingEditors();
   _activeEditor.value = entry;
 }
 

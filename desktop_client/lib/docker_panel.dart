@@ -67,9 +67,9 @@ class _DockerPanelState extends State<DockerPanel> {
   }
 
   Future<bool> confirm(String title, String body) async =>
-      await showDialog<bool>(
+      await showMacDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => MacDialog(
           title: Text(title),
           content: SingleChildScrollView(child: Text(body)),
           actions: [
@@ -87,9 +87,9 @@ class _DockerPanelState extends State<DockerPanel> {
       false;
   Future<String?> archivePath(bool exporting) async {
     String path = '';
-    return showDialog<String>(
+    return showMacDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: Text(exporting ? '导出镜像到服务器' : '从服务器导入镜像'),
         content: TextField(
           autofocus: true,

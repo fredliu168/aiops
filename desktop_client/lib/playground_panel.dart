@@ -436,9 +436,9 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
   }
 
   Future<bool> confirm(String label) async =>
-      await showDialog<bool>(
+      await showMacDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => MacDialog(
           title: Text(label),
           actions: [
             TextButton(
@@ -529,7 +529,7 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
   }
 
   Future<void> settings() async {
-    await showDialog(
+    await showMacDialog(
       context: context,
       builder: (_) => _ModelSettings(config: config, api: widget.api),
     );
@@ -814,9 +814,9 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
 
   Future<void> editReply(_Json message) async {
     String text = message['text'];
-    final next = await showDialog<String>(
+    final next = await showMacDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MacDialog(
         title: const _UiLabel('编辑回复原文'),
         content: SizedBox(
           width: 580,
@@ -1698,7 +1698,7 @@ class _ModelSettingsState extends State<_ModelSettings> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => MacDialog(
     title: const _UiLabel('模型配置'),
     content: SizedBox(
       width: 450,

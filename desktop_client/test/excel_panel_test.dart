@@ -135,4 +135,42 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+
+  testWidgets('关闭按钮走外部回调，不会擅自弹出路由', (tester) async {
+    var closed = 0;
+    tester.view.physicalSize = const Size(1000, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              children: [
+                const Text('底层页面'),
+                Expanded(
+                  child: ExcelEditorWindow(
+                    name: '预算.xlsx',
+                    path: '/data/预算.xlsx',
+                    bytes: sampleXlsx(),
+                    onSave: (_) async {},
+                    onClose: () => closed++,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(closed, 1, reason: '关闭应交给外部（浮层）而不是 Navigator.pop');
+    // 底层页面必须还在，没有黑屏。
+    expect(find.text('底层页面'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
 }

@@ -11,6 +11,7 @@ class ExcelEditorWindow extends StatefulWidget {
     required this.path,
     required this.bytes,
     required this.onSave,
+    this.onClose,
   });
 
   final String name;
@@ -19,6 +20,10 @@ class ExcelEditorWindow extends StatefulWidget {
 
   /// 保存回调：参数是重新打包后的 xlsx 字节。
   final Future<void> Function(Uint8List bytes) onSave;
+
+  /// 关闭窗口。浮层窗口不是路由，必须由外部移除（缺省时退回 Navigator.pop，
+  /// 只在作为独立页面/对话框使用时才安全）。
+  final VoidCallback? onClose;
 
   @override
   State<ExcelEditorWindow> createState() => _ExcelEditorWindowState();
@@ -118,9 +123,9 @@ class _ExcelEditorWindowState extends State<ExcelEditorWindow> {
   Future<void> close() async {
     if (saving) return;
     if (dirty) {
-      final leave = await showDialog<bool>(
+      final leave = await showMacDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => MacDialog(
           title: const _UiLabel('放弃未保存的修改？'),
           content: Text(widget.name),
           actions: [
@@ -137,7 +142,13 @@ class _ExcelEditorWindowState extends State<ExcelEditorWindow> {
       );
       if (leave != true || !mounted) return;
     }
-    if (mounted) Navigator.pop(context);
+    if (!mounted) return;
+    final close = widget.onClose;
+    if (close != null) {
+      close();
+    } else {
+      Navigator.pop(context, true);
+    }
   }
 
   @override
