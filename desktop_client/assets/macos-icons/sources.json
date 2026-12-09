@@ -1,0 +1,146 @@
+{
+  "folder": {
+    "name": "Files",
+    "author": "Random Ics",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Files_lHESQXfhG9_lowResPng-a03e8c43f8.png",
+    "source": "https://macosicons.com/?icon=lHESQXfhG9"
+  },
+  "file": {
+    "name": "Document",
+    "author": "epicdude2121",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Document_Py5ABaKCA3_lowResPng-485b34c76f.png",
+    "source": "https://macosicons.com/?icon=Py5ABaKCA3"
+  },
+  "archive": {
+    "name": "Archive Utility",
+    "author": "Random Ics",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Archive_Utility_G9xMOEzEy9_lowResPng-b2fb1908a6.png",
+    "source": "https://macosicons.com/?icon=G9xMOEzEy9"
+  },
+  "code": {
+    "name": "Visual Studio Code",
+    "author": "uncentered",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/low_res_Visual_Studio_Code_AbbwakLI1v-607321049f.png",
+    "source": "https://macosicons.com/?icon=AbbwakLI1v"
+  },
+  "image": {
+    "name": "Preview",
+    "author": "Agent David",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Preview_HRDRzVQylc_lowResPng-ffae5b55fa.png",
+    "source": "https://macosicons.com/?icon=HRDRzVQylc"
+  },
+  "audio": {
+    "name": "Music",
+    "author": "SOFLANA",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Music_mgwT5vLYdG_lowResPng-80f574d349.png",
+    "source": "https://macosicons.com/?icon=mgwT5vLYdG"
+  },
+  "video": {
+    "name": "QuickTime Player",
+    "author": "renegadaddy",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/QuickTime_Player_h3EzjrD1or_lowResPng-7704465900.png",
+    "source": "https://macosicons.com/?icon=h3EzjrD1or"
+  },
+  "pdf": {
+    "name": "PDF ",
+    "author": "thecoffeeguy",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/PDF__by2hBaBDFM_lowResPng-9d61e048dd.png",
+    "source": "https://macosicons.com/?icon=by2hBaBDFM"
+  },
+  "sheet": {
+    "name": "Numbers",
+    "author": "matthewgromov199",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Numbers_rP2GqdiuMb_lowResPng-d7cf86d6a1.png",
+    "source": "https://macosicons.com/?icon=rP2GqdiuMb"
+  },
+  "slides": {
+    "name": "Keynote",
+    "author": "matthewgromov199",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Keynote_9ZMmSdW0XO_lowResPng-efff8d3c82.png",
+    "source": "https://macosicons.com/?icon=9ZMmSdW0XO"
+  },
+  "config": {
+    "name": "System Settings",
+    "author": "iuriveiga",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/System_Settings_vraoiEgA8q_lowResPng-717d077ff9.png",
+    "source": "https://macosicons.com/?icon=vraoiEgA8q"
+  },
+  "database": {
+    "name": "DB Browser for SQLite",
+    "author": "c_l_nguyen",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/DB_Browser_for_SQLite_9jGX8SvIVw_lowResPng-fcfd8fc6c4.png",
+    "source": "https://macosicons.com/?icon=9jGX8SvIVw"
+  },
+  "servers": {
+    "name": "Server",
+    "author": "virgile_arlaud",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Server_PxhCNKcbFT_lowResPng-f9e686e9bc.png",
+    "source": "https://macosicons.com/?icon=PxhCNKcbFT"
+  },
+  "overview": {
+    "name": "Activity Monitor",
+    "author": "jonathan101",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Activity_Monitor_6VQhaKTBEV_lowResPng-568e639018.png",
+    "source": "https://macosicons.com/?icon=6VQhaKTBEV"
+  },
+  "playground": {
+    "name": "Google Chat",
+    "author": "tmmrc",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Google_Chat_UFZZAeKNKg_lowResPng-1a1404f956.png",
+    "source": "https://macosicons.com/?icon=UFZZAeKNKg"
+  },
+  "nginx": {
+    "name": "Nginx",
+    "author": "eldershi",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/low_res_Nginx_IG40yP4Ary-a581935b66.png",
+    "source": "https://macosicons.com/?icon=IG40yP4Ary"
+  },
+  "files": {
+    "name": "Finder",
+    "author": "xerus",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Finder_e2VUUcLy4v_lowResPng-6aca98665b.png",
+    "source": "https://macosicons.com/?icon=e2VUUcLy4v"
+  },
+  "shell": {
+    "name": "Terminal",
+    "author": "xerus",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Terminal_4M3jQW9cFG_lowResPng-9a9bddd9a5.png",
+    "source": "https://macosicons.com/?icon=4M3jQW9cFG"
+  },
+  "docker": {
+    "name": "Docker (gradient)",
+    "author": "MetalTxus",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Docker__gradient__gfLCdyKPCn_lowResPng-cebaa452cd.png",
+    "source": "https://macosicons.com/?icon=gfLCdyKPCn"
+  },
+  "system": {
+    "name": "System Settings",
+    "author": "iuriveiga",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/System_Settings_vraoiEgA8q_lowResPng-717d077ff9.png",
+    "source": "https://macosicons.com/?icon=vraoiEgA8q"
+  },
+  "python": {
+    "name": "Python",
+    "author": "Jxck",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Python_A9gkJcIgbJ_lowResPng-2fbbf28a22.png",
+    "source": "https://macosicons.com/?icon=A9gkJcIgbJ"
+  },
+  "text": {
+    "name": "Visual Studio Code",
+    "author": "uncentered",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/low_res_Visual_Studio_Code_AbbwakLI1v-607321049f.png",
+    "source": "https://macosicons.com/?icon=AbbwakLI1v"
+  },
+  "txt": {
+    "name": "Notepad++",
+    "author": "macOSicons",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/low_res_Notepad___REshr27tbj-8dc2a4b9d8.png",
+    "source": "https://macosicons.com/?icon=REshr27tbj"
+  },
+  "excel": {
+    "name": "Microsoft Excel (Liquid Glass)",
+    "author": "macOSicons",
+    "url": "https://s3-new.macosicons.com/macosicons/parse/Microsoft_Excel__Liquid_Glass__GccGpCimYb_lowResPng-028e16f7ee.png",
+    "source": "https://macosicons.com/?icon=GccGpCimYb"
+  }
+}

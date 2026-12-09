@@ -1,0 +1,176 @@
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xingxun_desktop/main.dart';
+
+class WindowApi extends Fake implements ServerApi {
+  @override
+  Future<bool> checkHealth() async => true;
+
+  @override
+  void close() {}
+
+  @override
+  Future<dynamic> call(
+    Map<String, Object?> operation, {
+    String prefix = '',
+  }) async {
+    return switch (operation['op']) {
+      'serverstatus' => <String, dynamic>{
+        'host': 'demo',
+        'kernel': '6.1',
+        'uptime': 60,
+        'load': ['0.1', '0.1', '0.1'],
+        'memory': 1,
+        'available': 1,
+        'disk': 1,
+        'diskUsed': 0,
+      },
+      'shell' => <String, dynamic>{'stdout': ''},
+      'home' || 'page' => <String, dynamic>{
+        'entries': <dynamic>[],
+        'workspace': '',
+        'home_label': '/data',
+      },
+      _ => <String, dynamic>{},
+    };
+  }
+}
+
+Finder windowsByKey() => find.byWidgetPredicate(
+  (widget) =>
+      widget.key is ValueKey<String> &&
+      (widget.key! as ValueKey<String>).value.startsWith('desktop-window-'),
+);
+
+/// 文件管理所在的那个窗口（桌面模式会同时开着服务器窗口）。
+Finder filesWindow() => find.ancestor(
+  of: find.byKey(const ValueKey('file-blank-surface')),
+  matching: windowsByKey(),
+);
+
+/// 窗口内容容器的 key 形如 desktop-window-3，缩放把手 key 形如 resize-3-1.0-1.0。
+String filesWindowId(WidgetTester tester) {
+  final widget = tester.widget<Widget>(filesWindow().first);
+  final value = (widget.key! as ValueKey<String>).value;
+  return value.substring('desktop-window-'.length);
+}
+
+Finder resizeHandle({required double x, required double y}) =>
+    find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith('resize-') &&
+          (widget.key! as ValueKey<String>).value.endsWith('-$x-$y'),
+    );
+
+Future<void> openDesktopWindow(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1440, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  const profile = ServerProfile(
+    id: 'test',
+    name: '测试服务器',
+    origin: 'http://localhost',
+    rememberSecret: true,
+  );
+  SharedPreferences.setMockInitialValues({
+    'xingxun.desktop.servers.v1': jsonEncode([profile.toJson()]),
+    'ui.desktop': true,
+  });
+  FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
+  await tester.pumpWidget(XingxunDesktopApp(createApi: (_, _) => WindowApi()));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('点击连接管理'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// 桌面模式下点击 Dock 里的文件管理。
+Future<void> tapFilesDock(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('文件管理'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('最大化后拖边缘可以还原并缩放', (tester) async {
+    await openDesktopWindow(tester);
+    await tapFilesDock(tester);
+
+    final before = tester.getRect(filesWindow());
+    await tester.tap(
+      find.descendant(of: filesWindow(), matching: find.byTooltip('最大化')),
+    );
+    await tester.pumpAndSettle();
+    final maximized = tester.getRect(filesWindow());
+    expect(maximized.width, greaterThan(before.width));
+    expect(maximized.height, greaterThan(before.height));
+    expect(
+      find.descendant(of: filesWindow(), matching: find.byTooltip('最大化')),
+      findsNothing,
+    );
+
+    // 拖右下角：应该先还原成普通窗口，再按拖动量缩小。
+    final handle = find.byKey(
+      ValueKey('resize-${filesWindowId(tester)}-1.0-1.0'),
+    );
+    expect(handle, findsOneWidget);
+    final start = tester.getCenter(handle);
+    await tester.dragFrom(start, const Offset(-200, -150));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(of: filesWindow(), matching: find.byTooltip('最大化')),
+      findsOneWidget,
+      reason: '拖动后应退出最大化',
+    );
+    final resized = tester.getRect(filesWindow());
+    expect(resized.width, lessThan(maximized.width));
+    expect(resized.height, lessThan(maximized.height));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('最大化后拖标题栏可以还原并移动', (tester) async {
+    await openDesktopWindow(tester);
+    await tapFilesDock(tester);
+
+    await tester.tap(
+      find.descendant(of: filesWindow(), matching: find.byTooltip('最大化')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: filesWindow(), matching: find.byTooltip('最大化')),
+      findsNothing,
+    );
+
+    final title = find.descendant(
+      of: filesWindow(),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith('window-title-'),
+      ),
+    );
+    final start = tester.getCenter(title);
+    await tester.dragFrom(start, const Offset(120, 80));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(of: filesWindow(), matching: find.byTooltip('最大化')),
+      findsOneWidget,
+      reason: '拖动后应退出最大化',
+    );
+    final moved = tester.getRect(filesWindow());
+    expect(moved.left, greaterThan(0));
+    expect(moved.top, greaterThan(0));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+}

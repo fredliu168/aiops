@@ -1,0 +1,375 @@
+part of 'main.dart';
+
+extension _DesktopLayout on _DesktopHomeState {
+  static const _apps = [
+    (
+      section: 'servers',
+      title: '我的服务器',
+      icon: Icons.dns_outlined,
+      color: Color(0xff4489ef),
+    ),
+    (
+      section: 'overview',
+      title: 'Monitor',
+      icon: Icons.dashboard_outlined,
+      color: Color(0xff9169db),
+    ),
+    (
+      section: 'playground',
+      title: 'Playground',
+      icon: Icons.auto_awesome,
+      color: Color(0xff6860d6),
+    ),
+    (
+      section: 'nginx',
+      title: 'Nginx 配置',
+      icon: Icons.settings_ethernet,
+      color: Color(0xff37a687),
+    ),
+    (
+      section: 'files',
+      title: '文件管理',
+      icon: Icons.folder_outlined,
+      color: Color(0xff4aace2),
+    ),
+    (
+      section: 'shell',
+      title: 'Terminal',
+      icon: Icons.terminal,
+      color: Color(0xff354154),
+    ),
+    (
+      section: 'docker',
+      title: '容器与镜像',
+      icon: Icons.widgets_outlined,
+      color: Color(0xff418ac9),
+    ),
+    (
+      section: 'system',
+      title: '系统配置',
+      icon: Icons.tune,
+      color: Color(0xff778393),
+    ),
+  ];
+
+  Widget _desktopMenuBar() {
+    Widget menu(
+      String label,
+      List<MacMenuEntry<VoidCallback>> Function() entries, {
+      bool bold = false,
+    }) {
+      final item = MacMenuButton<VoidCallback>(
+        entries: entries,
+        onSelected: (action) => action(),
+        tooltip: label,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      );
+      return item;
+    }
+
+    MacMenuEntry<VoidCallback> item(String label, VoidCallback action) =>
+        MacMenuEntry<VoidCallback>.item(label, onSelected: action);
+    final app = context.findAncestorStateOfType<_AppState>();
+    void help() => showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Help'),
+        content: const Text(
+          '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小，点桌面空白处最小化全部窗口。\n'
+          '文件双击改名，回车打开；⌘C 复制到本机，⌘V 粘贴上传，Tab 补全路径。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const _UiLabel('完成'),
+          ),
+        ],
+      ),
+    );
+    return Positioned(
+      left: 0,
+      top: 0,
+      right: 0,
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            height: 32,
+            color: Theme.of(context).colorScheme.surface.withValues(alpha: .52),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 7),
+                  child: Icon(Icons.auto_awesome, size: 15),
+                ),
+                menu(
+                  _ui(context, '星巡 AI 智能运维'),
+                  () => [
+                    item('我的服务器', () => _openSection('servers')),
+                    MacMenuEntry.divider(),
+                    item('系统设置', _openSettings),
+                    item(
+                      '关于',
+                      () => showAboutDialog(
+                        context: context,
+                        applicationName: _ui(context, '星巡 AI 智能运维'),
+                      ),
+                    ),
+                  ],
+                  bold: true,
+                ),
+                menu('Edit', () {
+                  final focused = FocusManager.instance.primaryFocus?.context;
+                  final copy = focused == null
+                      ? null
+                      : Actions.handler(focused, CopySelectionTextIntent.copy);
+                  final paste = focused == null
+                      ? null
+                      : Actions.handler(
+                          focused,
+                          const PasteTextIntent(SelectionChangedCause.toolbar),
+                        );
+                  return [
+                    MacMenuEntry<VoidCallback>.item(
+                      '复制',
+                      enabled: copy != null,
+                      onSelected: copy,
+                    ),
+                    MacMenuEntry<VoidCallback>.item(
+                      '粘贴',
+                      enabled: paste != null,
+                      onSelected: paste,
+                    ),
+                  ];
+                }),
+                menu(
+                  'View',
+                  () => [
+                    item('亮色', () => app?.changeAppearance(night: false)),
+                    item('暗色', () => app?.changeAppearance(night: true)),
+                  ],
+                ),
+                menu(
+                  'Window',
+                  () => [
+                    item(
+                      '新建窗口',
+                      () => _desktopWindows.currentState?.open(
+                        _section,
+                        duplicate: true,
+                      ),
+                    ),
+                    MacMenuEntry.divider(),
+                    for (final w
+                        in _desktopWindows.currentState?.windows ??
+                            <_DesktopWindow>[])
+                      item(_desktopWindowTitle(w.section), () {
+                        w.minimized = false;
+                        _desktopWindows.currentState?.focus(w);
+                      }),
+                    for (final entry in _editorTitles.keys)
+                      item(
+                        _editorTitles[entry]!,
+                        () => _editorRaise[entry]?.call(),
+                      ),
+                  ],
+                ),
+                menu('Help', () => [item('使用帮助', help)]),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 打开某个工作区：已经在 Dock 里的就聚焦窗口，服务端窗口从菜单打开。
+  void _openSection(String section) {
+    _updateDesktop(() => _section = section);
+    _desktopWindows.currentState?.open(section);
+  }
+
+  /// 窗口标题：Dock 应用用注册表里的名字，其它（如服务端）用固定名称。
+  String _desktopWindowTitle(String section) => _apps
+      .firstWhere(
+        (a) => a.section == section,
+        orElse: () => (
+          section: section,
+          title: section == 'servers' ? '我的服务器' : section,
+          icon: Icons.dns_outlined,
+          color: brandBlue,
+        ),
+      )
+      .title;
+
+  Widget _desktopDock() => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface.withValues(alpha: .32),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white.withValues(alpha: .5)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: SizedBox(
+            height: 72,
+            width: min(
+              (_dockOrder.length + _editorTitles.length) * 66.0,
+              MediaQuery.sizeOf(context).width - 32,
+            ),
+            child: ReorderableListView.builder(
+              scrollDirection: Axis.horizontal,
+              buildDefaultDragHandles: false,
+              onReorderItem: (a, b) {
+                if (a < _dockOrder.length && b < _dockOrder.length) {
+                  _reorderDock(a, b);
+                }
+              },
+              itemCount: _dockOrder.length + _editorTitles.length,
+              proxyDecorator: (child, index, animation) =>
+                  Material(color: Colors.transparent, child: child),
+              itemBuilder: (_, index) {
+                if (index >= _dockOrder.length) {
+                  final entry = _editorTitles.keys.elementAt(
+                    index - _dockOrder.length,
+                  );
+                  return SizedBox(
+                    key: ObjectKey(entry),
+                    width: 66,
+                    child: Column(
+                      children: [
+                        IconButton(
+                          tooltip: _editorTitles[entry],
+                          onPressed: () => _editorRaise[entry]?.call(),
+                          icon: Image.asset(
+                            'assets/macos-icons/text.png',
+                            width: 58,
+                            height: 58,
+                          ),
+                          padding: EdgeInsets.zero,
+                        ),
+                        const SizedBox(height: 4),
+                        const Icon(Icons.circle, size: 4),
+                      ],
+                    ),
+                  );
+                }
+                final section = _dockOrder[index];
+                final settings = section == 'settings';
+                final app = _apps.firstWhere(
+                  (a) => a.section == section,
+                  orElse: () => _apps.last,
+                );
+                final enabled =
+                    settings || section == 'servers' || _activeServer != null;
+                return ReorderableDragStartListener(
+                  key: ValueKey('dock-$section'),
+                  index: index,
+                  child: SizedBox(
+                    width: 66,
+                    child: Column(
+                      children: [
+                        Tooltip(
+                          message: _ui(context, settings ? '系统设置' : app.title),
+                          child: SizedBox(
+                            width: 58,
+                            height: 58,
+                            child: IconButton(
+                              style: IconButton.styleFrom(
+                                side: BorderSide.none,
+                                padding: EdgeInsets.zero,
+                                backgroundColor: Colors.transparent,
+                                disabledBackgroundColor: Colors.transparent,
+                              ),
+                              onPressed: !enabled
+                                  ? null
+                                  : settings
+                                  ? _openSettings
+                                  : () {
+                                      _desktopWindows.currentState?.open(
+                                        section,
+                                      );
+                                      _updateDesktop(() => _section = section);
+                                    },
+                              icon: Image.asset(
+                                'assets/macos-icons/${settings ? 'system' : section}.png',
+                                width: 58,
+                                height: 58,
+                                errorBuilder: (_, _, _) =>
+                                    Icon(app.icon, size: 26),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Container(
+                          width: 4,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: !settings && _section == section
+                                ? Theme.of(context).colorScheme.onSurface
+                                : Colors.transparent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+// The supplied image is 4096 x 2160, with photo content in its top 1664 rows.
+class _DesktopWallpaper extends StatelessWidget {
+  const _DesktopWallpaper();
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, bounds) {
+      final width = max(bounds.maxWidth, bounds.maxHeight * 4096 / 1664);
+      final photoHeight = width * 1664 / 4096;
+      return ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.center,
+          maxWidth: double.infinity,
+          maxHeight: double.infinity,
+          child: SizedBox(
+            width: width,
+            height: photoHeight,
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.topCenter,
+                maxHeight: double.infinity,
+                child: Image.asset(
+                  'assets/golden-gate-photo.png',
+                  width: width,
+                  height: width * 2160 / 4096,
+                  fit: BoxFit.fill,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
