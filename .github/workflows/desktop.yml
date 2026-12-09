@@ -56,7 +56,7 @@ jobs:
         run: flutter build ${{ matrix.platform }} --release --no-pub
       - name: Package macOS DMG
         if: matrix.platform == 'macos'
-        run: python3 tools/package_macos.py
+        run: python3 tools/package_macos.py --adhoc-sign
       - name: Package Windows application and runtime
         if: matrix.platform == 'windows'
         run: python tools/package_windows.py

@@ -5,12 +5,15 @@
 ```sh
 cd desktop_client
 flutter build macos --release --no-pub
-python3 tools/package_macos.py
+python3 tools/package_macos.py --adhoc-sign
 ```
 
 输出为 `dist/xingxun-desktop-macos-universal.dmg` 和对应的 `.sha256`。
 脚本验证主程序与所有 Mach-O 库均包含 arm64、x86_64，验证应用签名完整性，
 通过 `ditto` 保留执行权限和 framework 符号链接，然后检查磁盘映像。
+`--adhoc-sign` 在打包副本中从内到外刷新临时签名，修复 Flutter 增量构建后
+App.framework 已更新而外层签名未更新的情况；仅接受原本采用临时签名的构建，
+不会将 Developer ID 签名降级为临时签名。正式签名产物应不带此参数打包。
 请传输 DMG，在目标 Mac 上打开并拖入 Applications，避免直接传输应用包内部文件。
 
 目前应用使用 ad-hoc 临时签名，尚未经过 Apple 公证，完整性校验成功不等于
