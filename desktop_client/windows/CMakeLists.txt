@@ -88,8 +88,13 @@ if(PLUGIN_BUNDLED_LIBRARIES)
 endif()
 
 # Distribute the Visual C++ runtime beside the EXE for machines without VS.
-set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ".")
+# Flutter's install prefix is a generator expression. Collect the runtime files,
+# then use the same explicit destination as its other DLL install rules.
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
 include(InstallRequiredSystemLibraries)
+install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
 
 # Copy the native assets provided by the hook/build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
