@@ -1,0 +1,7 @@
+# Embedded scripts must match their source on Windows and macOS checkouts.
+*.dart text eol=lf
+*.py text eol=lf
+*.mjs text eol=lf
+*.sh text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf

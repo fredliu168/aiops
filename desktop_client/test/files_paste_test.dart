@@ -125,7 +125,7 @@ void main() {
         .map((call) => '${call['path']}')
         .toList();
     expect(created, hasLength(1));
-    expect(created.single, clipboard.path.split('/').last);
+    expect(created.single, clipboard.path.split(Platform.pathSeparator).last);
     await tester.pumpWidget(const SizedBox());
   });
 

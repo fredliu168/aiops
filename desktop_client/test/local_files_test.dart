@@ -42,7 +42,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     }
-    expect(changed.last, '${root.path}/photos');
+    expect(changed.last, '${root.path}${Platform.pathSeparator}photos');
     expect(find.text('这个目录是空的'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();

@@ -403,9 +403,16 @@ final frontDesktopSection = ValueNotifier<String?>(null);
 ///
 /// 不同平台/版本的 file_picker 有时返回 `file:///…`，有时直接返回普通路径
 /// （没有 scheme），后者用 `toFilePath()` 会抛异常，这里都兜住。
-String localPathFrom(Uri uri) {
-  if (uri.hasScheme && uri.scheme == 'file') return uri.toFilePath();
+String localPathFrom(Uri uri, {bool? windows}) {
+  final useWindows = windows ?? Platform.isWindows;
+  if (uri.hasScheme && uri.scheme == 'file') {
+    return uri.toFilePath(windows: useWindows);
+  }
   if (!uri.hasScheme) return uri.path;
+  // Some pickers return C:/Users/... as a URI whose scheme is the drive letter.
+  if (useWindows && RegExp(r'^[a-zA-Z]$').hasMatch(uri.scheme)) {
+    return '${uri.scheme.toUpperCase()}:${uri.path.replaceAll('/', r'\')}';
+  }
   return uri.toString();
 }
 
