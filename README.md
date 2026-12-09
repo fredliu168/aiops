@@ -10,16 +10,16 @@ Rust 服务内置中文网页，管理员可浏览一个配置好的文件目录
 demo_dir=$(mktemp -d)
 mkdir "$demo_dir/data"
 (umask 077 && openssl rand -hex 32 > "$demo_dir/key")
-KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" cargo run --locked --release
+KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" ADMIN_USERNAME=admin ADMIN_PASSWORD='replace-with-a-long-random-password' cargo run --locked --release
 ```
 
-在浏览器打开 http://localhost:8010，从上面的 key 文件读取 64 位十六进制密钥并输入连接框。当前标签页刷新后自动验证并恢复登录，退出登录后清除会话密钥。服务默认监听回环地址。
+首次部署时设置 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 引导系统管理员账号；两项必须同时设置，密码至少 12 位。打开 http://localhost:8011/account 登录管理员账号，在系统管理区手动创建普通用户。用户不能自行注册。账号密码用 Argon2 哈希保存，浏览器账号会话使用 HttpOnly Cookie。服务默认监听回环地址。
 
 ## 多主机管理
 
-在登录页点击「主机管理」，或登录后点击顶栏中的当前主机地址。为每台主机填写名称、管理地址和该服务自己的 64 位十六进制密钥。地址可以使用 HTTPS 域名、带端口的 IP 或本地 SSH 隧道入口。例如，两条隧道可以分别绑定到 `http://127.0.0.1:18113` 和 `http://127.0.0.1:18114`。直接填写远程 IP 时默认使用 HTTPS，管理入口需提供浏览器信任的证书。
+普通用户在 `/account` 登录后可管理自己的服务器清单，分别填写名称、服务器 IP / 域名、服务端口（默认 `8010`）和目标服务的 64 位十六进制密钥。主机资料按用户 ID 隔离；密钥使用服务端主密钥加密后保存在 SQLite。远程管理入口使用 HTTPS 并提供浏览器信任的证书；本机 SSH 隧道入口使用 HTTP，例如在客户端填写 `localhost` 和端口 `18113`，对应转发地址 `http://127.0.0.1:18113`。
 
-点击「连接」会在独立标签页打开所选主机的管理界面，各目标需部署支持多主机登录的版本。主机目录保存在添加它的浏览器站点。默认密钥仅在当前标签页会话中保存，勾选「在本浏览器长期保存此密钥」后会写入该站点的本地存储。删除配置只移除本地记录。
+点击服务器卡片会在独立标签页打开所选主机的管理界面，各目标需部署支持多主机登录的版本。系统管理员可以在账号中心查看全部用户，以及用户新增、修改、删除主机配置的审计记录。审计记录不包含密钥，也不记录远程服务器内的 Shell 命令或其他运维操作。
 
 ## Flutter Desktop 本地客户端
 
@@ -34,6 +34,40 @@ Terminal、Playground 和系统配置可并排使用，便于执行服务器命�
 ![桌面内置浏览器：本地渲染网页，通过服务器出口访问](docs/images/desktop-browser.png)
 
 内置浏览器在客户端本地渲染网页，通过当前服务器的 IP、协议和端口建立加密转发通道；支持网址搜索、前进后退、网页标题同步，以及选中文字后复制到本机剪贴板。
+
+客户端使用 Flutter Desktop 构建为本机窗口应用，不需要打开服务器上部署的网页，也不需要在本机运行 Node.js。需要安装 Flutter SDK 和对应平台的桌面构建工具。macOS 双击 `start-pc-client.command`，Windows 双击 `start-pc-client.bat`，Linux 执行 `./start-pc-client.sh`；首次启动会生成 Flutter 桌面平台工程。
+
+客户端包含本机服务器清单、服务器状态概览、文件管理、Shell 和 Docker 管理。服务器资料保存在本机；连接密钥默认仅在应用运行期间保留，勾选后通过系统安全存储保存。HTTPS 使用操作系统信任的证书链；自签名或私有 CA 可在服务器配置中选择 PEM 根证书，TLS 证书验证始终开启。SSH 本地转发可使用 HTTP，并限制为本机地址。管理界面和加密 API 请求均由 Flutter 客户端直接完成。
+
+已知问题：Flutter 3.50（含当前最新的 3.50.2）在 macOS 上有无障碍桥回归——只要本机有 AX 客户端附着（VoiceOver、输入法如微信输入法、窗口或剪贴板工具等），并且文本类语义节点的值发生变化，引擎就会向 AXPlatformNodeCocoa 发送它没有实现的 `startEditing`，进程以 `unrecognized selector` 直接 abort（见 flutter/flutter#196761、#197134，修复 PR #196583 尚未进入 stable）。客户端已把运行中会变化的文本（容器与镜像的操作结果、Shell 单次命令输出、负载/网络卡片的提示行等）从 `SelectableText` 换成普通 `Text` 加「复制」按钮，静态文本（路径、错误详情、统计口径）仍可选中复制；新增代码请沿用这条约定。
+
+`.xlsx` / `.xlsm` 表格可以直接在客户端打开：按回车（或行菜单「编辑表格」）进入表格窗口，显示全部工作表、列标题和行号，选中单元格后在顶部输入框改内容（回车写回并下移一行），⌘S / Ctrl+S 保存回服务器；有未保存修改时标题后带星号。保存只重写改动过的单元格，工作表里的样式、行高、列宽、合并单元格和其它部件（workbook、sharedStrings 等）原样写回，不会因编辑丢格式；文件上限 4 MiB，旧版 `.xls` 需要先另存为 `.xlsx`。
+
+文件编辑器左侧显示行号，⌘S / Ctrl+S 保存，有未保存修改时窗口标题后带星号、保存后星号消失，关闭窗口前会提示放弃或继续编辑。
+
+macOS 风格桌面模式：把文件/文件夹拖出窗口即自动下载到本地目录（默认 `~/Downloads`，可在文件列表空白处右键「拖放下载目录…」修改并记住）；同名文件自动改成 `name (1).ext`；拖到窗口内的目录行或列表空白处仍是移动位置，不会下载；同一个文件可以在两个文件管理窗口之间拖动来移动位置；最大化后拖动标题栏或窗口边缘会自动还原为普通窗口并继续移动/缩放。
+
+文件图标沿用 `assets/macos-icons/` 下的 macOS App 图标，`.txt` 使用 Notepad++ 图标（来源 https://macosicons.com/?icon=REshr27tbj），图标出处记录在 `assets/macos-icons/sources.json`。
+
+桌面壁纸可以更换：**右键点桌面**或菜单栏 View 里选「更换壁纸…」挑一张本机图片，「恢复默认壁纸」回到内置的金门大桥照片。选中的图片会拷进应用容器目录（`wallpaper.jpg` 等），所以重启后仍然生效、也不依赖沙盒对原目录的授权；路径失效时自动回退默认壁纸。
+
+桌面 Dock 里带一个**浏览器**应用：点开后可输入网址浏览网页（`http`/`https` 都支持，裸域名自动补 `https://`，本机/内网地址补 `http://`，非网址内容用 Bing 搜索），带前进、后退、刷新/停止和加载进度。页面由系统 **WKWebView** 原生渲染（`xingxun/web` 通道，macOS 端实现在 `MainFlutterWindow.swift`），不是 iframe/pseudo 实现；原生视图只在浏览器窗口位于最前时显示，最小化或切到别的窗口会自动隐藏，避免盖住其它界面。
+
+文件管理支持**框选**：在列表空白处按下鼠标拖动，会画出选择矩形，扫过的条目一起选中（按住 ⌘ 或 Shift 则是在原有选择上追加）；从行上按下拖动仍然是拖动文件（跨窗口移动 / 拖出下载）。
+
+文件管理工具栏的**本地文件**按钮会把本机目录映射出来：浏览本地文件和目录（点目录进入、点文件选中，可「选择目录…」授权其它位置），选中后可以「上传到远程」当前目录、「复制」到系统剪贴板（可直接粘贴到 Finder），也可以把远程选中的条目「远程文件下载到此」。浏览位置会被记住，下次打开直接回到上次的本地目录。
+
+文件管理里**单击选中，再在同一行单击一次**就进入行内重命名（Finder 的交互）：输入框只预选主文件名（扩展名保留），回车提交、Esc 取消、点别处也放弃；改名走服务端 `rename`，其它窗口会一起刷新。**双击**或按**回车**是打开（目录进入、表格进表格编辑器、压缩包解压、其它预览），行菜单里也有对应入口。
+
+文件管理的列表带标题栏（名称 / 大小 / 权限 / 修改时间），点击列头按该列排序，再点一次切换升序降序；默认按名称升序，与服务端返回顺序一致。
+
+文件管理支持把系统剪贴板里复制的文件或文件夹直接上传到当前目录：在文件列表里按 ⌘V / Ctrl+V（或点工具栏的「粘贴上传」），剪贴板里没有文件时会给出提示。
+
+文件管理里点击压缩包（或用行末菜单的「解压到…」）会先询问目标目录，然后在目标主机上后台解压并显示进度：支持 `.zip`、`.tar`、`.tar.gz`、`.tgz`、`.tar.bz2`、`.txz`、`.tar.xz`、`.gz`、`.bz2`、`.xz`；目标目录不存在时自动创建；默认不覆盖同名文件；软链接、硬链接和设备文件会被跳过；含路径穿越的成员会被拒绝；单次最多写出 4 GiB。解压由服务端 `python3`（镜像自带，不需要 `unzip`/`7z`）执行，脚本源码在 `desktop_client/tools/extract_archive.py`，通过 `python3 desktop_client/tools/embed_extract_script.py` 同步进客户端；脚本自测用 `python3 desktop_client/tools/extract_archive_selftest.py`。
+
+概览页的「系统负载」卡片用三条进度条（1 / 5 / 15 分钟，按 CPU 核心数换算占用比例）和趋势图显示负载，数据来自 `/proc/loadavg` 与 `nproc`，客户端每 5 秒采样一次，不需要额外安装软件包。
+
+概览页的「网络传输」卡片除接口汇总外，还按进程列出上传、下载的字节数和包数。数据由客户端在目标主机执行 `ss -t -u -n -p -i` 与 `ps -eo pid=,user=,comm=,etimes=` 取得，因此服务端需要 iproute2（`ss`）和 procps（`ps`），镜像已内置这两个包；服务运行在容器网络命名空间内时只能统计该命名空间中的进程，需要宿主机全量进程流量时应以 `--network=host --pid=host` 运行服务。统计口径：汇总来自 `/proc/net/dev`，只统计物理网卡（不含回环、容器和隧道接口）；进程表来自 `ss` 的活动 TCP 连接（UDP 没有对应计数），连接关闭后累计不再增长，数字按本次打开概览页后的采样累计。
 
 ## Linux 测试机镜像部署
 
@@ -58,8 +92,9 @@ docker load < xingxun-aiops-image.tar.gz
 demo_dir=$(mktemp -d)
 mkdir "$demo_dir/data"
 (umask 077 && openssl rand -hex 32 > "$demo_dir/key")
+: "${ADMIN_PASSWORD:?请先设置至少 12 位的管理员密码}"
 sudo chown 65532:65532 "$demo_dir/data" "$demo_dir/key"
-docker run -d --name xingxun-aiops-test --restart unless-stopped --read-only   --cap-drop ALL --security-opt no-new-privileges   -p 127.0.0.1:18010:8010   --mount "type=bind,src=$demo_dir/data,dst=/data"   --mount "type=bind,src=$demo_dir/key,dst=/run/secrets/api-key,readonly"   xingxun-aiops:0.1.0
+docker run -d --name xingxun-aiops-test --restart unless-stopped --read-only   --cap-drop ALL --security-opt no-new-privileges   -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD   -p 127.0.0.1:18010:8010   --mount "type=bind,src=$demo_dir/data,dst=/data"   --mount "type=bind,src=$demo_dir/key,dst=/run/secrets/api-key,readonly"   xingxun-aiops:0.1.0
 curl --fail http://127.0.0.1:18010/health
 ```
 
@@ -67,6 +102,29 @@ curl --fail http://127.0.0.1:18010/health
 - `PLAYGROUND_DIR=/app/playground` 已在镜像里设置；AI 工作进程用镜像自带的 `node` 启动。
 - 文件管理页的「Docker 管理」需要访问宿主机 Docker；如要启用，额外挂载 `-v /var/run/docker.sock:/var/run/docker.sock`，并自行在镜像里安装 `docker` CLI（镜像未内置）。
 - 容器以 UID 65532 运行；宿主机密钥文件和数据目录需要允许该 UID 读取和写入。
+
+镜像里只包含构建时的系统包：升级 `iproute2`、`procps` 等依赖后需要重新执行 `./deploy/build-image.sh` 构建镜像，再删除并重建容器（`docker rm -f xingxun-aiops-test`），已有容器不会自动获得新包。
+
+### 统计宿主机全量进程流量
+
+镜像已内置 iproute2（`ss`）和 procps（`ps`），概览页按进程统计网络收发量时不需要再在目标机单独安装。但容器默认只能看到自己的网络与 PID 命名空间，要统计宿主机上的全部进程还需额外放开：
+
+```sh
+docker run -d --name xingxun-aiops-test --restart unless-stopped \
+  --network=host --pid=host \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD \
+  -e LISTEN=127.0.0.1:8010 \
+  --mount "type=bind,src=$demo_dir/data,dst=/data" \
+  --mount "type=bind,src=$demo_dir/key,dst=/run/secrets/api-key,readonly" \
+  xingxun-aiops:0.1.0
+curl --fail http://127.0.0.1:8010/health
+```
+
+- `--network=host` 时 `-p` 会被忽略，服务直接监听宿主机地址，因此这里用 `LISTEN=127.0.0.1:8010` 只绑回环；镜像自带的健康检查固定访问 `127.0.0.1:8010`，改成别的端口会一直显示 unhealthy。
+- `ss -p` 要把套接字归属到进程，需要能读其它进程的 `/proc/<pid>/fd`；以 UID 65532 运行时通常只能列出套接字、拿不到宿主机进程名。需要完整归属时再放宽隔离（例如 `--user 0:0 --cap-add DAC_READ_SEARCH`），属于按需取舍。
+- `ps` 的账号名按容器内 `/etc/passwd` 解析，宿主机上的用户可能显示为 UID 数字。
+- 不需要宿主机全量流量时用上面的默认示例即可；两种模式都不影响其它面板。
 
 浏览器在管理员电脑运行时，可通过 SSH 本地转发访问内置网页。例如连接测试机后保持该会话打开。
 

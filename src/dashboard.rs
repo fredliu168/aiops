@@ -36,7 +36,7 @@ pub fn status() -> io::Result<Value> {
         .collect();
     let disk_bytes = |i: usize| disk_fields.get(i)?.parse::<u64>().ok()?.checked_mul(1024);
     Ok(
-        json!({"host":read("/proc/sys/kernel/hostname")?, "kernel":read("/proc/sys/kernel/osrelease")?,
+        json!({"serverVersion":env!("CARGO_PKG_VERSION"), "host":read("/proc/sys/kernel/hostname")?, "kernel":read("/proc/sys/kernel/osrelease")?,
         "uptime":read("/proc/uptime")?.split_whitespace().next().unwrap_or("0"),
         "load":read("/proc/loadavg")?.split_whitespace().take(3).collect::<Vec<_>>(),
         "memory":bytes("MemTotal:"),"available":bytes("MemAvailable:"),

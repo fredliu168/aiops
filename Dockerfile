@@ -21,10 +21,11 @@ RUN cargo build --locked --release
 FROM ${NODE_IMAGE}
 # Optional Debian apt mirror host, e.g. mirrors.tencentyun.com
 ARG APT_MIRROR=
+# iproute2 (ss) 与 procps (ps) 用于概览页按进程统计网络收发量。
 RUN if [ -n "$APT_MIRROR" ]; then \
       sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list 2>/dev/null || true; \
     fi && \
-    apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
+    apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates iproute2 procps && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # Optional npm registry mirror, e.g. https://registry.npmmirror.com
 ARG NPM_REGISTRY=

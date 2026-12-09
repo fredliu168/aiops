@@ -156,6 +156,16 @@ try {
   await assert.rejects(request({op:"edit",path,original:hash("a"),text:"lost"}));
   await request({op:"edit",path,original:hash("b"),text:"c",append:true});
   assert.equal((await request({op:"read",path})).data,"YmM=");
+  // 二进制覆盖保存（客户端保存编辑后的 xlsx 走这条）。
+  await request({op:"save",path:"sheet.bin",original:"",data:"AAEC",create:true});
+  assert.equal((await request({op:"read",path:"sheet.bin"})).data,"AAEC");
+  const binHash = createHash("sha256").update(Buffer.from([0,1,2])).digest("hex");
+  await assert.rejects(request({op:"save",path:"sheet.bin",original:hash("wrong"),data:"Aw=="}));
+  assert.equal((await request({op:"read",path:"sheet.bin"})).data,"AAEC");
+  await request({op:"save",path:"sheet.bin",original:binHash,data:"AwQF"});
+  assert.equal((await request({op:"read",path:"sheet.bin"})).data,"AwQF");
+  await assert.rejects(request({op:"save",path:"missing.bin",original:"",data:"AA=="}));
+  await request({op:"delete",path:"sheet.bin",recursive:false});
   for(let i=0;i<101;i++) await writeFile(join(dir,"data/docs",String(i)),"");
   const first=await request({op:"page",path:"docs"});
   assert.equal(first.entries.length,100);

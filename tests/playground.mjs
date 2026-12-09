@@ -50,11 +50,15 @@ function sse(res, body){
     return;
   }
   if (JSON.stringify(body.messages.filter(m=>m.role==="user").at(-1)).includes("测试工具")) {
+    const diagnostic = body.messages.at(-1).content.toString().includes("磁盘") || JSON.stringify(body.messages.at(-1).content).includes("磁盘");
+    const names = (body.tools || []).map(tool => tool.function.name);
+    const suggestion = names.includes("run_command");
+    if (suggestion) assert.ok(!names.includes("shell"));
     res.write(chunk({role:"assistant",content:null,tool_calls:[
-      {index:0,id:"call_1",type:"function",function:{name:"shell",arguments:""}},
+      {index:0,id:"call_1",type:"function",function:{name:suggestion?"run_command":"shell",arguments:""}},
     ]}));
     res.write(chunk({tool_calls:[
-      {index:0,function:{arguments:JSON.stringify({command:"printf TOOL_OK"})}},
+      {index:0,function:{arguments:JSON.stringify({command:diagnostic?"df -h":"printf TOOL_OK"})}},
     ]}));
     res.write(finish("tool_calls"));
     res.write("data: [DONE]\n\n");
@@ -62,6 +66,7 @@ function sse(res, body){
     return;
   }
   res.write(chunk({role:"assistant",content:""}));
+  res.write(chunk({reasoning_content:"正在整理查询结果"}));
   for (const part of reply) res.write(chunk({content:part}));
   res.write(finish("stop"));
   res.write("data: [DONE]\n\n");
@@ -109,7 +114,7 @@ try {
   const key = await importSecret(secret);
   const op = body => call(key,body,base);
 
-  assert.deepEqual(await op({op:"playground_config"}), {endpoint:"",model:"",hasKey:false,models:[]});
+  assert.deepEqual(await op({op:"playground_config"}), {endpoint:"",model:"",hasKey:false,desktopDiagnostics:true,models:[]});
   await op({op:"playground_save_config",endpoint,model:"fake-model",key:"test-key",models:["fake-model"]});
   const saved = await op({op:"playground_config"});
   assert.equal(saved.hasKey,true);
@@ -129,7 +134,7 @@ try {
   await op({op:"playground_delete_session",id:"session-1"});
   assert.equal((await op({op:"playground_sessions"})).length,0);
 
-  async function chat(text) {
+  async function chat(text, options = {}) {
     const offering = await fetch(base + "/v1/challenge", {method:"POST"});
     assert.ok(offering.ok);
     const {challenge} = await offering.json();
@@ -143,7 +148,7 @@ try {
     const responseKey = await derive("response");
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const sealed = await crypto.subtle.encrypt({name:"AES-GCM",iv},requestKey,
-      encoder.encode(JSON.stringify({model:"fake-model",messages:[{role:"user",text}]})));
+      encoder.encode(JSON.stringify({...options,model:"fake-model",messages:[{role:"user",text}]})));
     const response = await fetch(base + "/v1/playground", {method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({challenge,iv:Buffer.from(iv).toString("base64"),
@@ -182,6 +187,7 @@ try {
   }
 
   const plain = await chat("你好");
+  assert.ok(plain.events.findIndex(e=>e.type==="thinking" && e.text==="正在整理查询结果") >= 0);
   assert.equal(plain.streamed, reply);
   assert.equal(plain.done.text, reply);
   assert.ok(plain.events.some(event => event.type === "begin"));
@@ -191,7 +197,11 @@ try {
   assert.ok(tool.events.some(event => event.type === "tool" && event.name.includes("shell")));
   assert.ok(tool.done.text.includes("TOOL_OK"), "tool output should reach the model");
 
-  const file = await chat("请读取文件");
+  const desktop = await chat("请测试工具调用", {desktop_diagnostics:true});
+  assert.ok(desktop.events.some(event => event.command === "printf TOOL_OK"));
+  const report = await chat("请测试工具调用：磁盘", {desktop_diagnostics:true});
+  assert.ok(report.events.some(event => event.name === "诊断完成" && event.detail.includes("Filesystem")));
+  const file = await chat("请读取文件", {desktop_diagnostics:true});
   assert.ok(file.events.some(event => event.type === "tool" && event.name.includes("read_text_file")));
   assert.ok(file.done.text.includes("FILE_TOOL_OK"), "file tool content should reach the model");
   console.log("Playground tests passed");

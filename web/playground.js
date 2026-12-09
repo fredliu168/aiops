@@ -397,7 +397,8 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
 
   async function streamChat(history, onEvent, signal, summarize = false) {
     if (!connected()) throw Error("未连接");
-    const offering = await fetch("/v1/challenge", { method: "POST", cache: "no-store" });
+    const apiRoot=globalThis.XINGXUN_PC_API_ROOT||"";
+    const offering = await fetch(apiRoot+"/v1/challenge", { method: "POST", cache: "no-store" });
     if (!offering.ok) throw Error("无法建立连接");
     const { challenge } = await offering.json();
     const derive = direction => crypto.subtle.deriveKey(
@@ -416,7 +417,7 @@ export function initPlayground({ getKey, call, encode, decode, files = {} }) {
         messages: history.slice(-24).map(({ role, text }) => ({ role, text })),
       })),
     );
-    const response = await fetch("/v1/playground", {
+    const response = await fetch(apiRoot+"/v1/playground", {
       method: "POST",
       signal,
       headers: { "Content-Type": "application/json" },

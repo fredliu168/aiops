@@ -58,6 +58,13 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
+// Report names and command lines are both fixed by the service.
+const PI_REPORTS: &[(&str, &str)] = &[
+    ("gpu", "nvidia-smi"), ("stopped_containers", "docker ps -a --filter status=exited"),
+    ("disk", "df -h"), ("uptime", "uptime"), ("memory", "free -h"),
+    ("kernel", "uname -a"), ("clock", "date"), ("directory", "pwd"),
+];
+
 fn valid_session_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id
@@ -133,6 +140,8 @@ pub struct Chat {
     #[serde(default)]
     summarize: bool,
     #[serde(default)]
+    desktop_diagnostics: bool,
+    #[serde(default)]
     model: Option<String>,
     messages: Vec<Turn>,
 }
@@ -165,9 +174,10 @@ async fn read_config(app: &App) -> Result<Value, io::Error> {
             "endpoint":endpoint,
             "model":model,
             "hasKey":!key.is_empty(),
+            "desktopDiagnostics":true,
             "models":serde_json::from_str::<Vec<String>>(&models).map_err(|_| io::Error::other(DB_ERROR))?
         }),
-        None => json!({"endpoint":"","model":"","hasKey":false,"models":[]}),
+        None => json!({"endpoint":"","model":"","hasKey":false,"desktopDiagnostics":true,"models":[]}),
     })
 }
 
@@ -634,12 +644,14 @@ pub async fn chat(State(app): State<Shared>, Json(msg): Json<Envelope>) -> Respo
     let app = app.clone();
     let challenge = msg.challenge.clone();
     let summarize = request.summarize;
+    let diagnostics = request.desktop_diagnostics;
     let messages = request.messages;
     tokio::spawn(async move {
         let _permit = permit;
         let mut seq = 0u64;
+        let reports: std::collections::BTreeMap<_, _> = PI_REPORTS.iter().copied().collect();
         let initial =
-            json!({"endpoint":endpoint,"model":model,"key":key,"messages":messages,"stream":true,"summarize":summarize});
+            json!({"endpoint":endpoint,"model":model,"key":key,"messages":messages,"stream":true,"summarize":summarize,"diagnostics":diagnostics,"reports":reports});
         if input
             .write_all(format!("{initial}\n").as_bytes())
             .await
@@ -670,7 +682,11 @@ pub async fn chat(State(app): State<Shared>, Json(msg): Json<Envelope>) -> Respo
                 .await;
                 break;
             }
-            let line = match tokio::time::timeout(remaining, lines.next_line()).await {
+            let received = tokio::select! {
+                _ = sender.closed() => break,
+                received = tokio::time::timeout(remaining, lines.next_line()) => received,
+            };
+            let line = match received {
                 Ok(Ok(Some(line))) => line,
                 Ok(Ok(None)) => {
                     emit(
@@ -728,6 +744,21 @@ pub async fn chat(State(app): State<Shared>, Json(msg): Json<Envelope>) -> Respo
             }
             let next = match event["type"].as_str() {
                 Some("list_directory" | "read_text_file") => file_tool(&app, &event),
+                Some("shell") if diagnostics || summarize => json!({"error":"当前模式仅支持只读诊断"}),
+                Some("diagnostic_report") if diagnostics && !summarize => {
+                    let command = PI_REPORTS.iter().find_map(|(name, command)| {
+                        (Some(*name) == event["report"].as_str()).then_some(*command)
+                    });
+                    match command {
+                        Some(command) => shell_tool(&app, &json!({"command":command})).await,
+                        None => json!({"error":"未知诊断项目"}),
+                    }
+                }
+                Some("server_status") if diagnostics && !summarize => match tokio::task::spawn_blocking(crate::dashboard::status).await {
+                    Ok(Ok(value)) => value,
+                    Ok(Err(error)) => json!({"error":error.to_string()}),
+                    Err(error) => json!({"error":error.to_string()}),
+                },
                 Some("shell") => shell_tool(&app, &event).await,
                 Some("done") => {
                     let mut event = event;

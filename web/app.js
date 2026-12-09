@@ -29,8 +29,14 @@ export async function importSecret(hex) {
 }
 
 export async function call(key, operation, base = "", signal) {
-  const offer = await fetch(base + "/v1/challenge", {method: "POST", signal, cache:"no-store"});
-  if (!offer.ok) throw Error("无法建立连接");
+  const apiRoot=(globalThis.XINGXUN_PC_API_ROOT||"")+base;
+  const offer = await fetch(apiRoot + "/v1/challenge", {method: "POST", signal, cache:"no-store"});
+  if (!offer.ok) {
+    const detail=await offer.text().catch(()=>"");
+    let message=detail;
+    try{const data=JSON.parse(detail);message=data.message||data.error||detail}catch{}
+    throw Error(message?`无法建立连接（HTTP ${offer.status}）：${message}`:`无法建立连接（HTTP ${offer.status}）`);
+  }
   const {challenge} = await offer.json();
   async function derive(direction) {
     return crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt:encoder.encode(challenge),
@@ -38,7 +44,7 @@ export async function call(key, operation, base = "", signal) {
   }
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({name:"AES-GCM",iv}, await derive("request"), encoder.encode(JSON.stringify(operation)));
-  const res = await fetch(base + "/v1/call", {method:"POST", signal, headers:{"Content-Type":"application/json"},
+  const res = await fetch(apiRoot + "/v1/call", {method:"POST", signal, headers:{"Content-Type":"application/json"},
     body:JSON.stringify({challenge,iv:encode(iv),data:encode(new Uint8Array(data))})});
   if (!res.ok) throw Error(res.status === 401 ? "认证失败或请求已过期" : "请求失败 " + res.status);
   const reply = await res.json();
@@ -550,7 +556,7 @@ if (typeof document !== "undefined") {
   async function openTransfer(file,signal){
     let {token}=await call(key,{op:"transfer",file},"",signal);
     return async function chunk(offset,body,probe=false){
-      const send=()=>fetch("/v1/data",{method:"POST",signal,cache:"no-store",headers:{
+      const send=()=>fetch((globalThis.XINGXUN_PC_API_ROOT||"")+"/v1/data",{method:"POST",signal,cache:"no-store",headers:{
         Authorization:"Bearer "+token,"X-Offset":String(offset),...(probe?{"X-Probe":"1"}:{})},body});
       let response=await send();
       if(response.status===401){
@@ -646,6 +652,7 @@ if (typeof document !== "undefined") {
   }
   async function login(secret=$("secret").value) {
     busy=true;
+    $("home").hidden=true;
     $("submit-login").disabled=true;
     $("login-status").textContent="正在验证密钥…";
     try {
@@ -658,7 +665,7 @@ if (typeof document !== "undefined") {
       $("management").hidden=false;
       $("term-connect").disabled=false;
       shellCwd=null;
-      $("status").textContent="已连接 "+location.host;
+      $("status").textContent="已连接 "+(globalThis.XINGXUN_PC_TARGET_LABEL||location.host);
       selectPage();
       document.querySelector(".topbar nav a[aria-current]")?.focus();
     } catch(e) {
@@ -1247,6 +1254,11 @@ if (typeof document !== "undefined") {
   window.visualViewport?.addEventListener("resize", sizeFileTree);
   new ResizeObserver(sizeFileTree).observe(document.querySelector(".topbar"));
   function selectPage() {
+    const isHome = !location.hash || location.hash === "#home";
+    $("home").hidden = !isHome || !!key;
+    $("login").hidden = isHome || !!key;
+    $("management").hidden = !key;
+    if (isHome || !key) return;
     const records=location.hash==="#transfers";
     $("upload-records").hidden=!records;
     if(records && key) reloadRecords().catch(e=>$("status").textContent=e.message);
@@ -1389,7 +1401,7 @@ if (typeof document !== "undefined") {
       sendQueue = Promise.resolve();
       const scheme = location.protocol === "https:" ? "wss" : "ws";
       if (terminal) terminal.reset();
-      socket = new WebSocket(scheme + "://" + location.host + "/v1/term?s=" + encodeURIComponent(session));
+      socket = new WebSocket(scheme + "://" + location.host + (globalThis.XINGXUN_PC_API_ROOT||"") + "/v1/term?s=" + encodeURIComponent(session));
       const activeSocket = socket;
       let receiveQueue = Promise.resolve();
       socket.binaryType = "arraybuffer";
@@ -1650,10 +1662,12 @@ if (typeof document !== "undefined") {
   let editingHost=null;
   function profiles(){return JSON.parse(localStorage.getItem(profileStore)||"[]");}
   function tabKeys(){return JSON.parse(sessionStorage.getItem(sessionSecrets)||"{}");}
-  function hostOrigin(raw){
-    const input=raw.trim();
-    const local=/^(localhost|127(?:\.\d+){3}|\[::1\])(:\d+)?\/?$/i.test(input);
-    const url=new URL(input.includes("://")?input:(local?"http://":"https://")+input);
+  function hostOrigin(raw,port){
+    const input=raw.trim(),number=Number(port);
+    if(!Number.isInteger(number)||number<1||number>65535)throw Error("服务端口需为 1 到 65535 之间的整数。");
+    if(input.includes("://")||/[/?#@\s]/.test(input))throw Error("请填写纯 IP 或域名，端口请单独填写。");
+    const local=/^(localhost|127(?:\.\d+){3}|\[::1\])$/i.test(input);
+    const url=new URL((local?"http://":"https://")+input+":"+number);
     if(!["http:","https:"].includes(url.protocol)||url.username||url.password||url.pathname!=="/"||url.search||url.hash)
       throw Error("请填写管理入口的 IP 或地址，可包含端口。");
     if(url.protocol==="http:"&&!/^(localhost|127(?:\.\d+){3}|\[::1\])$/i.test(url.hostname))
@@ -1663,7 +1677,8 @@ if (typeof document !== "undefined") {
   function editHost(profile){
     editingHost=profile?.origin||null;
     $("host-name").value=profile?.name||"";
-    $("host-address").value=profile?.origin||"";
+    $("host-address").value="";$("host-port").value="8010";
+    if(profile){const url=new URL(profile.origin);$("host-address").value=url.hostname;$("host-port").value=url.port||(url.protocol==="https:"?"443":"80");}
     $("host-key").value=profile?(tabKeys()[profile.origin]||profile.secret||""):"";
     $("host-remember").checked=Boolean(profile?.secret);
     $("host-save").textContent=profile?"保存修改":"保存主机";
@@ -1682,7 +1697,9 @@ if (typeof document !== "undefined") {
   }
   function renderHosts(){
     const list=$("host-list");list.replaceChildren();
-    for(const profile of profiles()){
+    const savedProfiles=profiles();
+    renderHostHome(savedProfiles);
+    for(const profile of savedProfiles){
       const row=document.createElement("div");row.className="host-row";
       const name=document.createElement("strong");name.textContent=profile.name||profile.origin;
       if(profile.name){const address=document.createElement("small");address.textContent=profile.origin;name.append(address);}
@@ -1699,19 +1716,32 @@ if (typeof document !== "undefined") {
       list.append(row);
     }
   }
+  function renderHostHome(savedProfiles=profiles()){
+    const grid=$("host-home-cards");if(!grid)return;grid.replaceChildren();
+    const card=document.createElement("a");card.className="host-home-card";card.href="/account";card.style.display="block";card.style.textDecoration="none";
+    const icon=document.createElement("span");icon.className="host-home-icon";icon.setAttribute("aria-hidden","true");icon.textContent="⌘";
+    const label=document.createElement("strong");label.textContent="登录账号管理服务器";
+    const address=document.createElement("small");address.textContent="每个账号拥有独立的服务器清单";
+    card.append(icon,label,address);grid.append(card);
+  }
   function showHosts(){
     editHost(null);renderHosts();$("host-note").textContent="";hostDialog.showModal();
   }
+  $("home-add-host").onclick=()=>location.href="/account";
   $("manage-hosts").textContent=location.host;
   $("manage-hosts").title="主机管理";
   $("manage-hosts").setAttribute("aria-label","主机管理 · "+location.host);
-  $("login-hosts").onclick=$("manage-hosts").onclick=showHosts;
+  if(globalThis.XINGXUN_PC_CLIENT){
+    $("manage-hosts").textContent="返回客户端";
+    $("manage-hosts").onclick=()=>location.href="/";
+    $("login-hosts").onclick=()=>location.href="/";
+  }else $("login-hosts").onclick=$("manage-hosts").onclick=showHosts;
   $("host-close").onclick=()=>hostDialog.close();
   hostDialog.addEventListener("close",()=>editHost(null));
   hostForm.onsubmit=e=>{
     e.preventDefault();
     try{
-      const origin=hostOrigin($("host-address").value),secret=$("host-key").value;
+      const origin=hostOrigin($("host-address").value,$("host-port").value),secret=$("host-key").value;
       const all=profiles(),keys=tabKeys();
       if(origin!==editingHost&&all.some(p=>p.origin===origin))throw Error("该管理地址已存在，请点击编辑。");
       const profile={origin,name:$("host-name").value.trim()};
@@ -1745,5 +1775,10 @@ if (typeof document !== "undefined") {
   try { saved=sessionStorage.getItem(sessionKey); } catch {}
   if(launcher)launcher.postMessage({type:"host-ready",token:launchToken},"*");
   else if(saved) login(saved);
+  else if(location.hash === "#admin") {
+    $("home").hidden=true;
+    $("login").hidden=false;
+    history.replaceState(null,"",location.pathname+location.search);
+  } else if(location.hash && !location.hash.startsWith("#connect-host=")) $("home").hidden=true;
 
 }

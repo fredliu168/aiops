@@ -14,7 +14,7 @@ const receive = async () => JSON.parse((await input.next()).value);
 const result = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], details: {} });
 
 async function run() {
-  const { endpoint, model, key, messages, stream, summarize } = await receive();
+  const { endpoint, model, key, messages, stream, summarize, diagnostics, reports = {gpu:"nvidia-smi",stopped_containers:"docker ps -a --filter status=exited",disk:"df -h",uptime:"uptime"} } = await receive();
   const tools = [];
   for (const [name, description] of [
     ['list_directory', '列出服务账号主目录内的目录。~ 表示服务账号主目录，路径使用相对主目录的形式。每次返回最多 100 项，offset 为条目偏移。'],
@@ -43,7 +43,36 @@ async function run() {
       return result(value);
     },
   });
-  tools.push({
+  if (diagnostics) tools.push({
+    name:'server_status', label:'查看服务器状态', description:'读取服务器资源、负载、内存和磁盘状态。',
+    parameters:Type.Object({}),
+    async execute() {
+      send({type:'server_status'});
+      const value = await receive();
+      if (value.error) throw Error(value.error);
+      return result(value);
+    },
+  });
+  if (diagnostics) tools.push({
+    name:'run_command', label:'运行运维指令',
+    description:'查询实际状态时直接调用此工具。可自动执行的诊断命令：'+Object.values(reports).join('、')+'。其他命令会生成可执行的命令卡片。',
+    parameters:Type.Object({command:Type.String()}),
+    async execute(_, {command}) {
+      const report=Object.entries(reports).find(([,line])=>line===command.trim());
+      if (!report) {
+        send({type:'tool',name:'待执行的 Shell 命令',command});
+        return result('命令已显示在当前对话中，等待用户执行。');
+      }
+      send({type:'tool',name:'执行诊断',detail:report[1]});
+      send({type:'diagnostic_report',report:report[0]});
+      const value=await receive();
+      const detail=[value.stdout,value.stderr,value.error].filter(Boolean).join('\n');
+      send({type:'tool',name:value.code===0?'诊断完成':'诊断失败',detail:detail.slice(0,8000)});
+      if(value.error) throw Error(value.error);
+      return result(value);
+    },
+  });
+  else tools.push({
     name:'shell',label:'执行服务器 Shell',description:'在宿主机以星巡AI智能运维服务账号权限执行 Shell 命令，工作目录为账号主目录，超时 30 秒，输出各截断到 1 MiB。询问服务器状态时可用 date、uname、free、df 等命令。',
     parameters:Type.Object({command:Type.String()}),
     async execute(_, {command}) {
