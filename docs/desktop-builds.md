@@ -1,17 +1,21 @@
-# macOS / Windows 自动构建
+# macOS / Windows 自动构建与发布
 
-推送 `main`、推送 `v*` 标签或在 GitHub Actions 手动执行 **Desktop builds**，
+推送 `main`、推送 `v*` 标签或在 GitHub Actions 手动执行 **Desktop builds and releases**，
 会分别在 macOS 与 Windows runner 运行客户端测试并构建 Release。
 Pull Request 也执行相同检查。Flutter 固定为已在本机验证的 3.50.2，升级时应一并验证依赖锁文件。
 
-打开仓库 **Actions → Desktop builds → 对应运行 → Artifacts** 下载：
+推送 `main`（或在 `main` 手动执行工作流）后，只有两个平台的测试、构建与打包全部成功，才会自动发布 [GitHub Release](https://github.com/fredliu168/aiops/releases)。PR 与 `v*` 标签触发的构建仅保存 Artifacts，不自动发布。
+
+每次自动发布使用唯一标签 `desktop-main-<运行编号>-<提交短 SHA>`，指向本次实际构建提交，并设置为 Latest。发布资产先写入草稿，全部上传成功后再公开；重新运行同一次构建会补全草稿，已公开版本保持不变。仅发布任务获得 `contents: write`，构建任务维持只读权限。
+
+打开仓库 **Releases → Latest** 下载；也可从 **Actions → Desktop builds and releases → 对应运行 → Artifacts** 下载：
 
 | 平台 | 安装包 | 架构 |
 | --- | --- | --- |
 | macOS | `xingxun-desktop-macos-universal.dmg` | arm64 + x86_64，包括 M 系列 Mac |
 | Windows | `xingxun-desktop-windows-x64.zip` | x64 |
 
-产物包含 SHA-256 文件，保留 14 天。macOS DMG 保留 framework 链接和执行权限；
+产物包含 SHA-256 文件，发布前再次检查摘要。Actions Artifacts 保留 14 天；Release 资产不受该 14 天保留期影响。macOS DMG 保留 framework 链接和执行权限；
 Windows ZIP 包含 EXE、Flutter DLL、插件 DLL、Visual C++ 运行库及 data 目录，须完整解压。
 Windows ARM64 原生构建尚未配置。
 

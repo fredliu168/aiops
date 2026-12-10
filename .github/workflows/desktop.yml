@@ -1,4 +1,4 @@
-name: Desktop builds
+name: Desktop builds and releases
 
 on:
   push:
@@ -83,3 +83,70 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  release:
+    name: Publish macOS and Windows release
+    needs: desktop
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages from this build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: xingxun-desktop-*-${{ github.sha }}
+          path: release-assets
+          merge-multiple: true
+      - name: Verify both packages and checksums
+        working-directory: release-assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for package in xingxun-desktop-macos-universal.dmg xingxun-desktop-windows-x64.zip; do
+            test -s "$package"
+            test -s "$package.sha256"
+            sha256sum --check "$package.sha256"
+          done
+      - name: Publish release with both platforms
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="desktop-main-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}"
+          title="Desktop main #${GITHUB_RUN_NUMBER} (${GITHUB_SHA:0:7})"
+          notes="$RUNNER_TEMP/desktop-release-notes.md"
+          cat > "$notes" <<EOF
+          自动构建自 main 分支，提交：${GITHUB_SHA}。
+
+          - macOS：Universal DMG，支持 Apple Silicon / Intel。
+          - Windows：x64 ZIP，完整解压后运行 xingxun_desktop.exe。
+          - 两个平台均附 SHA-256 校验文件。
+
+          macOS 当前使用 ad-hoc 签名，尚未 Developer ID 公证；Windows 尚未配置代码签名。
+          构建记录：https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+          assets=(
+            release-assets/xingxun-desktop-macos-universal.dmg
+            release-assets/xingxun-desktop-macos-universal.dmg.sha256
+            release-assets/xingxun-desktop-windows-x64.zip
+            release-assets/xingxun-desktop-windows-x64.zip.sha256
+          )
+          # A rerun resumes an incomplete draft; an already published release is left intact.
+          state="$RUNNER_TEMP/desktop-release-state.txt"
+          if gh release view "$tag" --json isDraft --jq '.isDraft' > "$state"; then
+            if [[ "$(cat "$state")" == "false" ]]; then
+              echo "Release $tag is already published."
+              exit 0
+            fi
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" --draft \
+              --target "$GITHUB_SHA" --title "$title" --notes-file "$notes"
+          fi
+          # Publish only after all assets have uploaded successfully.
+          gh release edit "$tag" --draft=false --latest --title "$title" --notes-file "$notes"
+          gh release view "$tag" --json url --jq '.url' >> "$GITHUB_STEP_SUMMARY"
