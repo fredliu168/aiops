@@ -1,0 +1,48 @@
+name: Publish Linux server image
+
+on:
+  push:
+    branches: [v1.1]
+    paths:
+      - '.github/workflows/server-image.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'Dockerfile'
+      - 'src/**'
+      - 'playground/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out v1.1
+        uses: actions/checkout@v4
+        with:
+          ref: v1.1
+
+      - name: Build server image
+        run: docker build --pull -t xingxun-aiops:1.1 .
+
+      - name: Export compressed image and checksum
+        run: |
+          docker save xingxun-aiops:1.1 | gzip -1 > xingxun-aiops-v1.1.tar.gz
+          sha256sum xingxun-aiops-v1.1.tar.gz > xingxun-aiops-v1.1.tar.gz.sha256
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view server-v1.1 >/dev/null 2>&1; then
+            gh release create server-v1.1 \
+              --target v1.1 \
+              --title '星巡服务端 v1.1' \
+              --notes 'Linux amd64 Docker image archive for the v1.1 server. Verify the SHA-256 file before loading.'
+          fi
+          gh release upload server-v1.1 \
+            xingxun-aiops-v1.1.tar.gz \
+            xingxun-aiops-v1.1.tar.gz.sha256 \
+            --clobber
