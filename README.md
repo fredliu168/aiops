@@ -1,6 +1,6 @@
 # 星巡AI智能运维 测试版本
 
-Rust 服务内置中文网页，管理员可浏览一个配置好的文件目录，上传新文件及下载已有文件。每个文件上限 10 GiB，每块最多 4 MiB，单个目录最多列出 4096 项。文件写入成功后才以目标名称发布，同名上传会失败。每个服务实例使用独立的管理密钥。完整产品范围见 [REQUIREMENTS.md](REQUIREMENTS.md)。
+Rust 服务提供加密客户端 API，管理员可浏览一个配置好的文件目录，上传新文件及下载已有文件。每个文件上限 10 GiB，每块最多 4 MiB，单个目录最多列出 4096 项。文件写入成功后才以目标名称发布，同名上传会失败。每个服务实例使用独立的管理密钥。完整产品范围见 [REQUIREMENTS.md](REQUIREMENTS.md)。
 
 ## 本机运行
 
@@ -10,16 +10,8 @@ Rust 服务内置中文网页，管理员可浏览一个配置好的文件目录
 demo_dir=$(mktemp -d)
 mkdir "$demo_dir/data"
 (umask 077 && openssl rand -hex 32 > "$demo_dir/key")
-KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" ADMIN_USERNAME=admin ADMIN_PASSWORD='replace-with-a-long-random-password' cargo run --locked --release
+KEY_FILE="$demo_dir/key" FILE_ROOT="$demo_dir/data" cargo run --locked --release
 ```
-
-首次部署时设置 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 引导系统管理员账号；两项必须同时设置，密码至少 12 位。打开 http://localhost:8011/account 登录管理员账号，在系统管理区手动创建普通用户。用户不能自行注册。账号密码用 Argon2 哈希保存，浏览器账号会话使用 HttpOnly Cookie。服务默认监听回环地址。
-
-## 多主机管理
-
-普通用户在 `/account` 登录后可管理自己的服务器清单，分别填写名称、服务器 IP / 域名、服务端口（默认 `8010`）和目标服务的 64 位十六进制密钥。主机资料按用户 ID 隔离；密钥使用服务端主密钥加密后保存在 SQLite。远程管理入口使用 HTTPS 并提供浏览器信任的证书；本机 SSH 隧道入口使用 HTTP，例如在客户端填写 `localhost` 和端口 `18113`，对应转发地址 `http://127.0.0.1:18113`。
-
-点击服务器卡片会在独立标签页打开所选主机的管理界面，各目标需部署支持多主机登录的版本。系统管理员可以在账号中心查看全部用户，以及用户新增、修改、删除主机配置的审计记录。审计记录不包含密钥，也不记录远程服务器内的 Shell 命令或其他运维操作。
 
 ## Flutter Desktop 本地客户端
 
@@ -71,7 +63,7 @@ macOS 风格桌面模式：把文件/文件夹拖出窗口即自动下载到本�
 
 ## Linux 测试机镜像部署
 
-镜像内包含 Rust 服务、Node.js 22、Playground 的 npm 依赖和文件预览组件（file viewer），不需要在目标机安装 Rust 或 Node。构建需要能访问 crates.io 和 npm registry；国内网络可先配置 Cargo/npm 镜像或给 Docker 构建配置代理。
+镜像内包含 Rust 服务、Node.js 22 和 Playground 的 npm 依赖，不需要在目标机安装 Rust 或 Node。构建需要能访问 crates.io 和 npm registry；国内网络可先配置 Cargo/npm 镜像或给 Docker 构建配置代理。
 
 ```sh
 ./deploy/build-image.sh xingxun-aiops:0.1.0
@@ -126,26 +118,26 @@ curl --fail http://127.0.0.1:8010/health
 - `ps` 的账号名按容器内 `/etc/passwd` 解析，宿主机上的用户可能显示为 UID 数字。
 - 不需要宿主机全量流量时用上面的默认示例即可；两种模式都不影响其它面板。
 
-浏览器在管理员电脑运行时，可通过 SSH 本地转发访问内置网页。例如连接测试机后保持该会话打开。
+客户端在管理员电脑运行时，可通过 SSH 本地转发访问服务 API。例如连接测试机后保持该会话打开。
 
 ```sh
 ssh -NT -L 127.0.0.1:18010:127.0.0.1:8010 fred@192.168.50.108
 ```
 
-打开 http://localhost:18010 。如需独立部署前端，将 web 目录内容复制到本机或服务器的静态站点，将同源 /v1/ 请求反向代理到选定 Rust 服务的 /v1/ 路径。远程网页入口需要 HTTPS，以提供可信页面和浏览器 Web Crypto 环境。代理的请求体上限应至少为 8 MiB，并允许 `/v1/term` 的 WebSocket Upgrade 透传。目标由部署配置指定。
+服务仅提供客户端 API，不再托管 Web 管理界面。客户端 API 使用 `/v1/` 路径，反向代理的请求体上限应至少为 8 MiB，并允许 `/v1/term` 与 `/v1/browser-proxy` 的 WebSocket Upgrade 透传。
 
 ## Shell 与 Web 终端
 
 Shell 页面有两种用法，命令都由本机进程直接执行，不经过 ssh。
 
 - 单次命令：任意命令交给 `/bin/sh -c`，首次工作目录为 `BROWSE_HOME`（未设置时为 `HOME`）。服务端通过一个额外的管道回报命令结束时的 `$PWD`，浏览器在下次请求中带回，因此 `cd` 后的目录会保留。stdout 与 stderr 各截断到 1 MiB，命令运行超过 30 秒会被终止并标记 `timed_out`。vim、less、htop 等需要终端的交互式程序会直接返回提示，请改用「连接终端」。
-- 持续终端：点「连接终端」时服务端在本机 `forkpty` 启动 `$SHELL`（未设置时为 `/bin/sh`），浏览器通过 WebSocket `/v1/term` 与它交互。终端是完整的 PTY，支持光标控制、颜色和全屏程序；`xterm.js` 已放在 `web/vendor`，页面不加载外部 CDN。
+- 持续终端：客户端连接时服务端在本机 `forkpty` 启动 `$SHELL`（未设置时为 `/bin/sh`），桌面客户端通过 WebSocket `/v1/term` 与它交互。终端是完整的 PTY，支持光标控制、颜色和全屏程序。
 
 终端帧同样加密：`/v1/call` 的 `terminal` 操作返回一次性会话 ID 和 32 字节随机盐，双方用 HKDF 从主密钥、盐和方向标签派生出请求/响应两个 AES-256-GCM 密钥。WebSocket 上的每条二进制帧为 12 字节 nonce 加 GCM 密文，序号从 0 严格递增，服务端拒绝乱序、重放或校验失败的帧。会话票据 60 秒内有效且只能使用一次；服务端同时最多 4 个终端会话，超出时返回 429。
 
 ## Playground（AI 助手）
 
-Playground 页面用自然语言查询服务器状态、执行命令和读取文本文件，回复通过 `/v1/playground` 逐段加密流式返回。模型配置与历史会话保存在 `FILE_ROOT/.api-ssh/playground.sqlite3`，可用 `PLAYGROUND_DB` 覆盖路径；页面「模型设置」里填写 endpoint、模型名和密钥。
+Playground 用自然语言查询服务器状态、执行命令和读取文本文件，回复通过 `/v1/playground` 逐段加密流式返回。模型配置与历史会话保存在 `FILE_ROOT/.api-ssh/playground.sqlite3`，可用 `PLAYGROUND_DB` 覆盖路径；模型配置在桌面客户端的设置中填写。
 
 AI 逻辑由 Node 工作进程执行：`PLAYGROUND_DIR` 指向包含 `agent.mjs` 的目录（默认 `playground`），`PLAYGROUND_NODE` 指定 node 可执行文件（默认取 `PATH` 里的 `node`）。部署时在该目录执行 `npm install`，需要 Node.js 22.19+。`deploy/start.sh` 会自动从 `~/.nvm` 选择最高版本的 v22 Node。
 
@@ -175,6 +167,6 @@ macOS 14 及以上客户端使用本地 WKWebView，浏览器窗口单独配置�
 
 推送 `main` 后，[GitHub Actions](https://github.com/fredliu168/aiops/actions/workflows/desktop.yml) 自动运行客户端测试并构建 macOS Universal DMG 与 Windows x64 ZIP。两个平台全部成功后自动发布 [GitHub Release](https://github.com/fredliu168/aiops/releases/latest)，包含安装包和 SHA-256；运行记录的 Artifacts 也保留 14 天。每次发布绑定实际构建提交，详见 [跨平台构建说明](docs/desktop-builds.md)。
 
-公网 HTTPS 仅提供客户端协议接口；Web 管理页面仅在服务器本机 `http://127.0.0.1:8011` 开放，不能通过公网 IP 打开。访问与部署配置见 [入口访问策略](docs/access-policy.md)。服务端镜像构建不再安装 noVNC，旧远程浏览器会话已移除；客户端本地浏览器代理继续保留。
+服务端仅监听客户端 API，不包含 Web 管理界面。访问与部署配置见 [入口访问策略](docs/access-policy.md)。服务端镜像不包含静态网页或 file-viewer 前端组件；客户端本地浏览器代理继续保留。
 
 服务端与客户端的后续开发优先级见 [检查清单](docs/review-2026-12-09.md)。

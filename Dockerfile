@@ -12,7 +12,6 @@ RUN if [ -n "$CARGO_MIRROR" ]; then \
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-COPY web ./web
 RUN cargo build --locked --release
 
 # The runtime image includes Node because the Playground worker is a Node/Pi
@@ -27,18 +26,13 @@ RUN if [ -n "$APT_MIRROR" ]; then \
     fi && \
     apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates iproute2 procps && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-# Optional npm registry mirror, e.g. https://registry.npmmirror.com
-ARG NPM_REGISTRY=
-RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi
-RUN npm pack @file-viewer/web-full@3.3.7 --pack-destination /tmp --silent && mkdir file-viewer && tar -xzf /tmp/file-viewer-web-full-3.3.7.tgz -C file-viewer --strip-components=2 package/dist && rm /tmp/file-viewer-web-full-3.3.7.tgz
 COPY playground/package.json playground/package-lock.json ./playground/
 RUN cd playground && npm ci --omit=dev --ignore-scripts
 COPY --from=build /src/target/release/xingxun-aiops /usr/local/bin/xingxun-aiops
 COPY playground/agent.mjs playground/models.mjs ./playground/
-# The worker runs as an unprivileged UID; keep its sources readable.
 RUN chmod -R a+rX /app/playground
 ENV BROWSE_HOME=/data LISTEN=0.0.0.0:8010 FILE_ROOT=/data KEY_FILE=/run/secrets/api-key \
-    WEB_LISTEN=127.0.0.1:8011 PLAYGROUND_DIR=/app/playground
+    PLAYGROUND_DIR=/app/playground
 USER 65532:65532
 EXPOSE 8010
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

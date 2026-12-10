@@ -1,14 +1,12 @@
 use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
     extract::{
         DefaultBodyLimit, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Form,
     },
     http::{HeaderMap, StatusCode, header},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -31,7 +29,6 @@ use std::{
 
 mod dashboard;
 mod browser_proxy;
-mod web_access;
 mod playground;
 mod terminal;
 
@@ -82,120 +79,6 @@ async fn challenge(State(app): State<Shared>) -> Response {
     )
         .into_response()
 }
-
-#[derive(Deserialize)]
-struct AccountForm { username: String, password: String }
-
-async fn account_page() -> Html<&'static str> { Html(include_str!("../web/account.html")) }
-
-fn account_cookie(headers: &HeaderMap) -> Option<String> {
-    headers.get(header::COOKIE)?.to_str().ok()?.split(';').find_map(|part| {
-        let (name,value)=part.trim().split_once('=')?;
-        (name=="xingxun_session" && value.len()==64 && value.bytes().all(|b|b.is_ascii_hexdigit())).then(||value.to_owned())
-    })
-}
-
-async fn account_session(State(app): State<Shared>, headers: HeaderMap) -> Response {
-    let Some(token)=account_cookie(&headers) else {return StatusCode::UNAUTHORIZED.into_response()};
-    let user=sqlx::query_as::<_,(String,String)>("SELECT username,role FROM user_sessions JOIN users ON users.id=user_sessions.user_id WHERE token=? AND expires>unixepoch()")
-        .bind(token).fetch_optional(&app.db).await;
-    match user { Ok(Some((username,role))) => Json(json!({"username":username,"role":role})).into_response(), _ => StatusCode::UNAUTHORIZED.into_response() }
-}
-
-async fn account_login(State(app): State<Shared>, headers: HeaderMap, Form(form): Form<AccountForm>) -> Response {
-    let username=form.username.trim().to_lowercase();
-    let row=sqlx::query_as::<_,(i64,String,String)>("SELECT id,password_hash,role FROM users WHERE username=?").bind(username).fetch_optional(&app.db).await;
-    let Ok(Some((user_id,hash,_role)))=row else{return (StatusCode::UNAUTHORIZED,"用户名或密码错误").into_response()};
-    let Ok(parsed)=PasswordHash::new(&hash) else{return StatusCode::INTERNAL_SERVER_ERROR.into_response()};
-    if Argon2::default().verify_password(form.password.as_bytes(),&parsed).is_err(){return (StatusCode::UNAUTHORIZED,"用户名或密码错误").into_response()}
-    let token=random_id();
-    if sqlx::query("INSERT INTO user_sessions(token,user_id,expires) VALUES(?,?,unixepoch()+2592000)").bind(&token).bind(user_id).execute(&app.db).await.is_err(){return StatusCode::INTERNAL_SERVER_ERROR.into_response()}
-    let mut response=Json(json!({"username":form.username.trim()})).into_response();
-    let secure=matches!(headers.get("x-forwarded-proto").and_then(|v|v.to_str().ok()),Some("https"));
-    let cookie=format!("xingxun_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000{}",if secure{"; Secure"}else{""});
-    response.headers_mut().insert(header::SET_COOKIE,cookie.parse().unwrap());
-    response
-}
-
-async fn account_logout(State(app): State<Shared>, headers: HeaderMap) -> Response {
-    if let Some(token)=account_cookie(&headers){let _=sqlx::query("DELETE FROM user_sessions WHERE token=?").bind(token).execute(&app.db).await;}
-    let mut response=StatusCode::NO_CONTENT.into_response();response.headers_mut().insert(header::SET_COOKIE,"xingxun_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0".parse().unwrap());response
-}
-
-async fn admin_user_create(State(app): State<Shared>, headers: HeaderMap, Form(form): Form<AccountForm>) -> Response {
-    let Some(token)=account_cookie(&headers) else{return StatusCode::UNAUTHORIZED.into_response()};
-    let admin=sqlx::query_scalar::<_,bool>("SELECT users.role='admin' FROM user_sessions JOIN users ON users.id=user_sessions.user_id WHERE token=? AND expires>unixepoch()")
-        .bind(token).fetch_optional(&app.db).await;
-    if !matches!(admin,Ok(Some(true))){return StatusCode::FORBIDDEN.into_response()}
-    let username=form.username.trim().to_lowercase();
-    if !(3..=40).contains(&username.len())||!username.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-')||!(12..=256).contains(&form.password.len()){
-        return (StatusCode::BAD_REQUEST,"用户名需为 3-40 位字母、数字、下划线或连字符；密码需为 12-256 位").into_response()
-    }
-    let salt=SaltString::generate(&mut rand::thread_rng());
-    let Ok(hash)=Argon2::default().hash_password(form.password.as_bytes(),&salt) else{return StatusCode::INTERNAL_SERVER_ERROR.into_response()};
-    match sqlx::query("INSERT INTO users(username,password_hash,role) VALUES(?,?,'user')").bind(username).bind(hash.to_string()).execute(&app.db).await{
-        Ok(_)=>(StatusCode::CREATED,"用户已创建").into_response(),Err(_)=>(StatusCode::CONFLICT,"用户名已存在").into_response()
-    }
-}
-
-async fn admin_users(State(app): State<Shared>, headers: HeaderMap) -> Response {
-    let Some(token)=account_cookie(&headers) else{return StatusCode::UNAUTHORIZED.into_response()};
-    let admin=sqlx::query_scalar::<_,bool>("SELECT users.role='admin' FROM user_sessions JOIN users ON users.id=user_sessions.user_id WHERE token=? AND expires>unixepoch()")
-        .bind(token).fetch_optional(&app.db).await;
-    if !matches!(admin,Ok(Some(true))){return StatusCode::FORBIDDEN.into_response()}
-    match sqlx::query_as::<_,(i64,String,String)>("SELECT id,username,role FROM users ORDER BY username").fetch_all(&app.db).await{
-        Ok(rows)=>Json(json!({"users":rows.into_iter().map(|(id,username,role)|json!({"id":id,"username":username,"role":role})).collect::<Vec<_>>()})).into_response(),
-        Err(_)=>StatusCode::INTERNAL_SERVER_ERROR.into_response()
-    }
-}
-
-async fn admin_audit(State(app): State<Shared>, headers: HeaderMap) -> Response {
-    let Some(token)=account_cookie(&headers) else{return StatusCode::UNAUTHORIZED.into_response()};
-    let admin=sqlx::query_scalar::<_,bool>("SELECT users.role='admin' FROM user_sessions JOIN users ON users.id=user_sessions.user_id WHERE token=? AND expires>unixepoch()")
-        .bind(token).fetch_optional(&app.db).await;
-    if !matches!(admin,Ok(Some(true))){return StatusCode::FORBIDDEN.into_response()}
-    match sqlx::query_as::<_,(String,String,String,i64)>("SELECT users.username,action,origin,created FROM user_host_audit JOIN users ON users.id=user_host_audit.user_id ORDER BY created DESC LIMIT 500").fetch_all(&app.db).await{
-        Ok(rows)=>Json(json!({"events":rows.into_iter().map(|(username,action,origin,created)|json!({"username":username,"action":action,"origin":origin,"created":created})).collect::<Vec<_>>()})).into_response(),
-        Err(_)=>StatusCode::INTERNAL_SERVER_ERROR.into_response()
-    }
-}
-
-#[derive(Deserialize)]
-struct HostRecord { name: String, origin: String, secret: Option<String>, previous_origin: Option<String> }
-async fn account_hosts(State(app): State<Shared>, headers: HeaderMap, method: axum::http::Method, body: axum::body::Bytes) -> Response {
-    let Some(token)=account_cookie(&headers) else{return StatusCode::UNAUTHORIZED.into_response()};
-    let user=sqlx::query_scalar::<_,i64>("SELECT user_id FROM user_sessions WHERE token=? AND expires>unixepoch()").bind(token).fetch_optional(&app.db).await;
-    let Ok(Some(user_id))=user else{return StatusCode::UNAUTHORIZED.into_response()};
-    if method==axum::http::Method::GET {
-        let rows=sqlx::query_as::<_,(String,String,Option<String>)>("SELECT name,origin,secret FROM user_hosts WHERE user_id=? ORDER BY name,origin").bind(user_id).fetch_all(&app.db).await;
-        return match rows {Ok(rows)=>Json(json!({"hosts":rows.into_iter().map(|(name,origin,secret)|json!({"name":name,"origin":origin,"secret":secret.and_then(|v|unseal_host_secret(&app.secret,&v))})).collect::<Vec<_>>()})).into_response(),Err(_)=>StatusCode::INTERNAL_SERVER_ERROR.into_response()};
-    }
-    if method==axum::http::Method::DELETE {
-        let Ok(body)=serde_json::from_slice::<serde_json::Value>(&body) else{return StatusCode::BAD_REQUEST.into_response()};
-        let Some(origin)=body["origin"].as_str() else{return StatusCode::BAD_REQUEST.into_response()};
-        let removed=sqlx::query("DELETE FROM user_hosts WHERE user_id=? AND origin=?").bind(user_id).bind(origin).execute(&app.db).await;
-        return match removed {Ok(result)=>{if result.rows_affected()>0{let _=sqlx::query("INSERT INTO user_host_audit(user_id,action,origin,created) VALUES(?,'删除',?,unixepoch())").bind(user_id).bind(origin).execute(&app.db).await;}StatusCode::NO_CONTENT.into_response()},Err(_)=>StatusCode::INTERNAL_SERVER_ERROR.into_response()};
-    }
-    let Ok(host)=serde_json::from_slice::<HostRecord>(&body) else{return StatusCode::BAD_REQUEST.into_response()};
-    if host.name.len()>80||host.origin.len()>2048||!host.origin.starts_with("https://")&&!host.origin.starts_with("http://127.")&&!host.origin.starts_with("http://localhost")||host.secret.as_ref().is_some_and(|s|!s.is_empty()&&!valid_secret(s)){return StatusCode::BAD_REQUEST.into_response()}
-    let previous=host.previous_origin.as_deref().filter(|p|!p.is_empty()&&*p!=host.origin);
-    let existing=sqlx::query_scalar::<_,i64>("SELECT 1 FROM user_hosts WHERE user_id=? AND origin=?").bind(user_id).bind(&host.origin).fetch_optional(&app.db).await;
-    if previous.is_some()&&matches!(existing,Ok(Some(_))){return (StatusCode::CONFLICT,"目标地址已存在于你的服务器列表中").into_response()}
-    let old_exists=if let Some(previous)=previous{sqlx::query_scalar::<_,i64>("SELECT 1 FROM user_hosts WHERE user_id=? AND origin=?").bind(user_id).bind(previous).fetch_optional(&app.db).await.ok().flatten().is_some()}else{false};
-    let action=if matches!(existing,Ok(Some(_)))||old_exists {"修改"} else {"新增"};
-    let had_secret=host.secret.is_some();
-    let encrypted=host.secret.filter(|s|!s.is_empty()).and_then(|s|seal_host_secret(&app.secret,&s));
-    if had_secret && encrypted.is_none(){return StatusCode::INTERNAL_SERVER_ERROR.into_response()}
-    let mut tx=match app.db.begin().await{Ok(tx)=>tx,Err(_)=>return StatusCode::INTERNAL_SERVER_ERROR.into_response()};
-    if let Some(previous)=previous{if sqlx::query("DELETE FROM user_hosts WHERE user_id=? AND origin=?").bind(user_id).bind(previous).execute(&mut *tx).await.is_err(){return StatusCode::INTERNAL_SERVER_ERROR.into_response()}}
-    if sqlx::query("INSERT INTO user_hosts(user_id,name,origin,secret) VALUES(?,?,?,?) ON CONFLICT(user_id,origin) DO UPDATE SET name=excluded.name,secret=COALESCE(excluded.secret,user_hosts.secret)").bind(user_id).bind(&host.name).bind(&host.origin).bind(encrypted).execute(&mut *tx).await.is_err(){return StatusCode::INTERNAL_SERVER_ERROR.into_response()}
-    if sqlx::query("INSERT INTO user_host_audit(user_id,action,origin,created) VALUES(?,?,?,unixepoch())").bind(user_id).bind(action).bind(&host.origin).execute(&mut *tx).await.is_err(){return StatusCode::INTERNAL_SERVER_ERROR.into_response()}
-    match tx.commit().await {Ok(_)=>StatusCode::NO_CONTENT.into_response(),Err(_)=>StatusCode::INTERNAL_SERVER_ERROR.into_response()}
-}
-
-fn valid_secret(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit())}
-fn seal_host_secret(master:&[u8;32],secret:&str)->Option<String>{let cipher=Aes256Gcm::new(master.into());let mut nonce=[0;12];OsRng.fill_bytes(&mut nonce);let encrypted=cipher.encrypt((&nonce).into(),secret.as_bytes()).ok()?;Some(STANDARD.encode([nonce.as_slice(),encrypted.as_slice()].concat()))}
-fn unseal_host_secret(master:&[u8;32],value:&str)->Option<String>{let bytes=STANDARD.decode(value).ok()?;let (nonce,data)=bytes.split_at_checked(12)?;let plain=Aes256Gcm::new(master.into()).decrypt(nonce.into(),data).ok()?;String::from_utf8(plain).ok()}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Envelope {
@@ -1606,29 +1489,6 @@ async fn security_headers(
     response
 }
 
-async fn viewer_asset(axum::extract::Path(name): axum::extract::Path<String>) -> Result<Response, StatusCode> {
-    let path = Path::new(&name);
-    if !path.components().all(|c| matches!(c, Component::Normal(_))) {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    let mime = match path.extension().and_then(|s| s.to_str()) {
-        Some("js" | "mjs") => "text/javascript",
-        Some("wasm") => "application/wasm",
-        Some("css") => "text/css",
-        Some("json") => "application/json",
-        Some("svg") => "image/svg+xml",
-        Some("html") => "text/html",
-        Some("png") => "image/png",
-        Some("woff2") => "font/woff2",
-        _ => "application/octet-stream",
-    };
-    let bytes = tokio::task::spawn_blocking(move || {
-        let assets = Dir::open_ambient_dir("file-viewer", cap_std::ambient_authority())?;
-        assets.read(name)
-    }).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.map_err(|_| StatusCode::NOT_FOUND)?;
-    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let secret = fs::read_to_string(env::var("KEY_FILE")?)?;
@@ -1666,22 +1526,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS transfer_history(rid TEXT PRIMARY KEY, record TEXT NOT NULL, updated INTEGER NOT NULL)").execute(&db).await?;
-    sqlx::query("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,username TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'user')").execute(&db).await?;
-    let _=sqlx::query("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'").execute(&db).await;
-    sqlx::query("CREATE TABLE IF NOT EXISTS user_sessions(token TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL)").execute(&db).await?;
-    sqlx::query("CREATE TABLE IF NOT EXISTS user_hosts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,origin TEXT NOT NULL,secret TEXT,PRIMARY KEY(user_id,origin))").execute(&db).await?;
-    sqlx::query("CREATE TABLE IF NOT EXISTS user_host_audit(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,action TEXT NOT NULL,origin TEXT NOT NULL,created INTEGER NOT NULL)").execute(&db).await?;
-    match (env::var("ADMIN_USERNAME"),env::var("ADMIN_PASSWORD")){
-        (Ok(username),Ok(password))=>{
-            let username=username.trim().to_lowercase();
-            if !(3..=40).contains(&username.len())||!username.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-')||!(12..=256).contains(&password.len()){return Err("ADMIN_USERNAME/ADMIN_PASSWORD 格式无效（密码至少 12 位）".into())}
-            let salt=SaltString::generate(&mut rand::thread_rng());
-            let hash=Argon2::default().hash_password(password.as_bytes(),&salt).map_err(|_|io::Error::other("管理员密码哈希失败"))?.to_string();
-            sqlx::query("INSERT INTO users(username,password_hash,role) VALUES(?,?,'admin') ON CONFLICT(username) DO UPDATE SET role='admin'").bind(username).bind(hash).execute(&db).await?;
-        }
-        (Err(env::VarError::NotPresent),Err(env::VarError::NotPresent))=>{},
-        _=>return Err("ADMIN_USERNAME 与 ADMIN_PASSWORD 必须同时设置".into()),
-    }
     playground::initialize(&db).await?;
     let app = Arc::new(App {
         db,
@@ -1700,100 +1544,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tickets: Mutex::default(),
         live_terminals: Mutex::default(),
     });
-    let website = Router::new()
-        .route("/", get(async || Html(include_str!("../web/index.html"))))
-        .route("/account", get(account_page))
-        .route("/account.js", get(async || ([(header::CONTENT_TYPE,"text/javascript")],include_str!("../web/account.js"))))
-        .route("/api/account/login", post(account_login))
-        .route("/api/account/logout", post(account_logout))
-        .route("/api/account/session", get(account_session))
-        .route("/api/account/hosts", get(account_hosts).post(account_hosts).delete(account_hosts))
-        .route("/api/admin/users", get(admin_users).post(admin_user_create))
-        .route("/api/admin/audit", get(admin_audit))
-        .route(
-            "/vendor/xterm.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/vendor/xterm.js"),
-                )
-            }),
-        )
-        .route(
-            "/vendor/addon-fit.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/vendor/addon-fit.js"),
-                )
-            }),
-        )
-        .route(
-            "/vendor/xterm.css",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../web/vendor/xterm.css"),
-                )
-            }),
-        )
-        .route(
-            "/vendor/marked.umd.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/vendor/marked.umd.js"),
-                )
-            }),
-        )
-        .route(
-            "/vendor/purify.min.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/vendor/purify.min.js"),
-                )
-            }),
-        )
-        .route(
-            "/vendor/marked-LICENSE",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-                    include_str!("../web/vendor/marked-LICENSE"),
-                )
-            }),
-        )
-        .route(
-            "/vendor/dompurify-LICENSE",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-                    include_str!("../web/vendor/dompurify-LICENSE"),
-                )
-            }),
-        )
-        .route(
-            "/playground.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/playground.js"),
-                )
-            }),
-        )
-        .route(
-            "/app.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/app.js"),
-                )
-            }),
-        )
-        .route("/file-viewer/{*name}", get(viewer_asset))
-        .route("/xingxun.svg", get(async || ([(header::CONTENT_TYPE, "image/svg+xml")], include_str!("../web/xingxun.svg"))))
-        ;
     let api = Router::new()
         .route("/health", get(async || "ok"))
         .route("/v1/data", post(binary))
@@ -1804,11 +1554,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/playground", post(playground::chat))
         .route("/v1/browser-proxy", get(browser_proxy::connect))
         .route("/v1/term", get(terminal_handler));
-    let configure = |router: Router<Shared>| router
+    let api = api
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(axum::middleware::from_fn(security_headers))
-        .with_state(app.clone());
-    let website = configure(website.merge(api.clone()));
-    web_access::serve(configure(api), website).await?;
+        .with_state(app);
+    let address = env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:8010".into());
+    let listener = tokio::net::TcpListener::bind(&address).await?;
+    eprintln!("Client API listening on {}", listener.local_addr()?);
+    axum::serve(listener, api).await?;
     Ok(())
 }
