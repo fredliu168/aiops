@@ -25,6 +25,7 @@ class _ShellPanelState extends State<_ShellPanel> {
   WebSocket? socket;
   xt.Terminal terminal = xt.Terminal(maxLines: 5000);
   int generation = 0;
+  final terminalViewKey = GlobalKey<_TerminalSessionViewState>();
   @override
   void initState() {
     super.initState();
@@ -34,7 +35,10 @@ class _ShellPanelState extends State<_ShellPanel> {
   @override
   void didUpdateWidget(_ShellPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.autoConnect && !oldWidget.autoConnect) connect();
+    if (widget.autoConnect && !oldWidget.autoConnect) {
+      connect();
+      terminalViewKey.currentState?.requestKeyboard();
+    }
   }
 
   void line(String text) {
@@ -389,22 +393,10 @@ class _ShellPanelState extends State<_ShellPanel> {
           ),
           if (connected)
             Expanded(
-              child: xt.TerminalView(
-                terminal,
-                autofocus: true,
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                textStyle: xt.TerminalStyle(
-                  fontFamily: 'Menlo',
-                  fontSize: terminalFontSize,
-                  height: 1.4,
-                ),
-                onSecondaryTapUp: (_, _) async {
-                  final current = socket;
-                  final data = await Clipboard.getData(Clipboard.kTextPlain);
-                  if (mounted && socket == current && data?.text != null) {
-                    terminal.paste(data!.text!);
-                  }
-                },
+              child: TerminalSessionView(
+                key: terminalViewKey,
+                terminal: terminal,
+                fontSize: terminalFontSize,
               ),
             )
           else ...[
@@ -534,4 +526,79 @@ class _TerminalSink implements StringSink {
   void writeCharCode(int charCode) => write(String.fromCharCode(charCode));
   @override
   void writeln([Object? value = '']) => write('$value\n');
+}
+
+/// The input surface is separate from the WebSocket/session lifetime.
+class TerminalSessionView extends StatefulWidget {
+  const TerminalSessionView({
+    super.key,
+    required this.terminal,
+    this.fontSize = 14,
+  });
+  final xt.Terminal terminal;
+  final double fontSize;
+
+  @override
+  State<TerminalSessionView> createState() => _TerminalSessionViewState();
+}
+
+class _TerminalSessionViewState extends State<TerminalSessionView> {
+  final terminalFocus = FocusNode(debugLabel: 'terminal-input');
+  final viewKey = GlobalKey<xt.TerminalViewState>();
+
+  @override
+  void initState() {
+    super.initState();
+    requestKeyboard();
+  }
+
+  @override
+  void didUpdateWidget(TerminalSessionView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.terminal != widget.terminal) requestKeyboard();
+  }
+
+  void requestKeyboard() {
+    // The desktop activates the window on pointer-down. ExcludeFocus is only
+    // removed during the next build; requesting input during the tap loses it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !terminalFocus.canRequestFocus) return;
+      terminalFocus.requestFocus();
+      viewKey.currentState?.requestKeyboard();
+    });
+  }
+
+  @override
+  void dispose() {
+    terminalFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => requestKeyboard(),
+      child: xt.TerminalView(
+        widget.terminal,
+        key: viewKey,
+        focusNode: terminalFocus,
+        autofocus: true,
+        keyboardType: TextInputType.text,
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        textStyle: xt.TerminalStyle(
+          fontFamily: 'Menlo',
+          fontSize: widget.fontSize,
+          height: 1.4,
+        ),
+        onSecondaryTapUp: (_, _) async {
+          final terminal = widget.terminal;
+          final data = await Clipboard.getData(Clipboard.kTextPlain);
+          if (mounted && widget.terminal == terminal && data?.text != null) {
+            terminal.paste(data!.text!);
+          }
+        },
+      ),
+    );
+  }
 }
