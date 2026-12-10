@@ -27,7 +27,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"星巡 AI 智能运维", origin, size)) {
+  if (!window.Create(L"\u661f\u5de1 AI \u667a\u80fd\u8fd0\u7ef4", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

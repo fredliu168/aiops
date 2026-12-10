@@ -21,6 +21,11 @@ def main():
                      'data/flutter_assets', 'msvcp140.dll', 'vcruntime140.dll']:
         if not (app / relative).exists():
             raise SystemExit(f'Missing runtime component: {relative}')
+    # Validate the actual executable, not just the source encoding. This guards
+    # the native title against locale-dependent MSVC builds before publishing.
+    title_utf16 = '星巡 AI 智能运维'.encode('utf-16-le')
+    if title_utf16 not in (app / 'xingxun_desktop.exe').read_bytes():
+        raise SystemExit('Native window title is not valid UTF-16; check the runner /utf-8 setting')
     for path in app.rglob('*'):
         if path.is_file() and path.suffix.lower() in {'.exe', '.dll'}:
             with path.open('rb') as stream:
