@@ -34,9 +34,11 @@ void main() {
       await tester.tap(find.byType(TerminalView));
       await tester.pump();
       expect(tester.testTextInput.hasAnyClients, isTrue);
-      tester.testTextInput.enterText('echo hello');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE, character: 'e');
+      await tester.sendKeyEvent(LogicalKeyboardKey.space, character: ' ');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'A');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      expect(output.join(), 'echo hello\r');
+      expect(output.join(), 'e A\r');
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpWidget(const SizedBox());
     },
@@ -61,6 +63,7 @@ void main() {
         composing: TextRange(start: 0, end: 5),
       ),
     );
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyG, character: 'g');
     expect(output.join(), 'ls');
     tester.testTextInput.enterText('中文');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);

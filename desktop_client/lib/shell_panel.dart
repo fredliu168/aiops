@@ -545,6 +545,7 @@ class TerminalSessionView extends StatefulWidget {
 class _TerminalSessionViewState extends State<TerminalSessionView> {
   final terminalFocus = FocusNode(debugLabel: 'terminal-input');
   final viewKey = GlobalKey<xt.TerminalViewState>();
+  final scrollController = ScrollController();
 
   @override
   void initState() {
@@ -561,16 +562,40 @@ class _TerminalSessionViewState extends State<TerminalSessionView> {
   void requestKeyboard() {
     // The desktop activates the window on pointer-down. ExcludeFocus is only
     // removed during the next build; requesting input during the tap loses it.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
       if (!mounted || !terminalFocus.canRequestFocus) return;
       terminalFocus.requestFocus();
       viewKey.currentState?.requestKeyboard();
     });
+    // Clicking an already active terminal may not schedule a build.
+    binding.ensureVisualUpdate();
+  }
+
+  KeyEventResult handleWindowsKey(FocusNode _, KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    final text = event.character;
+    if (event is KeyUpEvent ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed ||
+        text == null ||
+        text.isEmpty ||
+        text.runes.any((code) => code < 0x20 || code == 0x7f)) {
+      return KeyEventResult.ignored;
+    }
+
+    // xterm invokes this hook only outside active IME composition.
+    widget.terminal.textInput(text);
+    final scroll = scrollController.position;
+    scroll.jumpTo(scroll.maxScrollExtent);
+    return KeyEventResult.handled;
   }
 
   @override
   void dispose() {
     terminalFocus.dispose();
+    scrollController.dispose();
     super.dispose();
   }
 
@@ -583,8 +608,12 @@ class _TerminalSessionViewState extends State<TerminalSessionView> {
         widget.terminal,
         key: viewKey,
         focusNode: terminalFocus,
+        scrollController: scrollController,
         autofocus: true,
         keyboardType: TextInputType.text,
+        onKeyEvent: defaultTargetPlatform == TargetPlatform.windows
+            ? handleWindowsKey
+            : null,
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         textStyle: xt.TerminalStyle(
           fontFamily: 'Menlo',

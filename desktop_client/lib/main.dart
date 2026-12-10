@@ -5,7 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/foundation.dart' show Factory, defaultTargetPlatform;
 import 'package:flutter/gestures.dart'
     show
         HitTestResult,
