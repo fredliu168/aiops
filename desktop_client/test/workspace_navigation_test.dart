@@ -33,6 +33,63 @@ class NavigationApi extends Fake implements ServerApi {
 }
 
 void main() {
+  testWidgets('saving a TLS exception reconnects the active server', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const profile = ServerProfile(
+      id: 'test',
+      name: '测试服务器',
+      origin: 'https://localhost',
+      rememberSecret: true,
+    );
+    SharedPreferences.setMockInitialValues({
+      'xingxun.desktop.servers.v1': jsonEncode([profile.toJson()]),
+    });
+    FlutterSecureStorage.setMockInitialValues({
+      'server-key-test': List.filled(64, 'a').join(),
+    });
+    final clients = <ServerProfile>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DesktopHome(
+          createApi: (profile, _) {
+            clients.add(profile);
+            return NavigationApi();
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('点击连接管理'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('服务器管理'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑服务器'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('高级 TLS 设置（可选）'));
+    await tester.pumpAndSettle();
+    final checkbox = find.text('忽略 HTTPS 证书验证');
+    await tester.ensureVisible(checkbox);
+    await tester.tap(checkbox);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存服务器'));
+    await tester.pumpAndSettle();
+    expect(clients.map((client) => client.allowInvalidCertificate), [
+      false,
+      false,
+      true,
+      true,
+    ]);
+    expect(find.byTooltip('刷新目录树'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Playground draft survives repeated navigation to Nginx', (
     tester,
   ) async {

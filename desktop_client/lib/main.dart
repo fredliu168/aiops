@@ -373,8 +373,12 @@ class ServerApi {
       }
       throw const FormatException('服务端响应缺少业务结果');
     } on HandshakeException catch (error) {
+      final detail = error.toString();
+      final reason = detail.contains('CERTIFICATE_VERIFY_FAILED')
+          ? 'HTTPS 证书校验失败'
+          : 'TLS 握手失败';
       throw StateError(
-        '连接阶段：$stage\n目标：${_origin.host}:${_origin.port}\nHTTPS 证书校验失败：${error.message}',
+        '连接阶段：$stage\n目标：${_origin.host}:${_origin.port}\n$reason：$detail',
       );
     } on SocketException catch (error) {
       final osError = error.osError;
@@ -796,13 +800,32 @@ class _DesktopHomeState extends State<DesktopHome> {
         ),
       ),
     );
-    if (result != null) {
+    if (result != null && mounted) {
+      final active = _activeServer;
+      final reconnect =
+          active?.id == result.id &&
+          (active!.origin != result.origin ||
+              active.allowInvalidCertificate !=
+                  result.allowInvalidCertificate ||
+              active.caCertPath != result.caCertPath ||
+              active.caData != result.caData);
+      if (reconnect) {
+        _closeFloatingEditors();
+        _api?.close();
+      }
       setState(() {
         _servers.removeWhere((server) => server.id == result.id);
         _servers.add(result);
+        if (reconnect) {
+          _activeServer = null;
+          _api = null;
+          _status = null;
+          _section = 'servers';
+        }
       });
       await _saveServers();
       _probe(result);
+      if (reconnect && mounted) await _connect(result);
     }
   }
 
@@ -909,9 +932,11 @@ class _DesktopHomeState extends State<DesktopHome> {
     try {
       final data =
           await api.call({'op': 'serverstatus'}) as Map<String, dynamic>;
-      if (mounted) setState(() => _status = data);
+      if (mounted && identical(_api, api)) setState(() => _status = data);
     } catch (error) {
-      _message(error.toString().replaceFirst('Bad state: ', ''));
+      if (identical(_api, api)) {
+        _message(error.toString().replaceFirst('Bad state: ', ''));
+      }
     }
   }
 
