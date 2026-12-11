@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xingxun_desktop/main.dart';
 
 class FakeApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   FakeApi({this.models = const []});
   final List<String> models;
   int historyLength = 1;

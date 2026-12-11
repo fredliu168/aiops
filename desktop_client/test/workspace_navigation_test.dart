@@ -8,6 +8,8 @@ import 'package:xingxun_desktop/main.dart';
 
 class NavigationApi extends Fake implements ServerApi {
   @override
+  String? get adminUsername => null;
+  @override
   Future<bool> checkHealth() async => true;
   @override
   void close() {}

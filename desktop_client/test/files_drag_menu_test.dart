@@ -11,6 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
 class FilesApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   final calls = <Map<String, Object?>>[];
 
   @override

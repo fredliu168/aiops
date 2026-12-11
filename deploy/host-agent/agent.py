@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Host management endpoint restricted to a configured Unix peer UID."""
+import argparse
+import hashlib
+import hmac
+import secrets
+import time
+import threading
+import json
+import os
+import pathlib
+import socket
+import socketserver
+import struct
+import subprocess
+
+APPROVALS = {}
+ATTEMPTS = []
+LOCK = threading.Lock()
+
+UNITS = ("ssh.socket", "sshd.socket", "ssh.service", "sshd.service")
+
+
+def run(args):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=35,
+                            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or result.stdout.strip() or "Command failed")
+    return result.stdout
+
+
+def nginx_file(root, name):
+    if not isinstance(name, str) or not name.endswith(".conf") or pathlib.Path(name).name != name:
+        raise ValueError("Invalid configuration name")
+    path = root / name
+    if path.is_symlink():
+        raise ValueError("Symbolic links are not managed")
+    return path
+
+
+def operate(request, config):
+    action = request.get("action")
+    if action == "authorize":
+        now = time.monotonic()
+        ATTEMPTS[:] = [attempt for attempt in ATTEMPTS if now - attempt < 300]
+        if len(ATTEMPTS) >= 5:
+            raise ValueError("Too many authentication attempts")
+        password = request.get("password", "")
+        if not isinstance(password, str) or len(password) > 256:
+            raise ValueError("Authentication failed")
+        secret = config.get("admin_password", {})
+        actual = hashlib.scrypt(password.encode(), salt=bytes.fromhex(secret.get("salt", "")),
+                                n=16384, r=8, p=1).hex()
+        if not secret or not hmac.compare_digest(actual, secret["hash"]):
+            ATTEMPTS.append(now)
+            raise ValueError("Authentication failed")
+        ATTEMPTS.clear()
+        operation = request["operation"]
+        validate_write(operation, config)
+        ticket = secrets.token_hex(32)
+        with LOCK:
+            now = time.monotonic()
+            for expired in [key for key, value in APPROVALS.items() if value[0] <= now]:
+                del APPROVALS[expired]
+            if len(APPROVALS) >= 256:
+                raise ValueError("Too many pending approvals")
+            APPROVALS[ticket] = (now + 60, operation)
+        return {"ticket": ticket}
+    if action == "execute":
+        with LOCK:
+            approval = APPROVALS.pop(request.get("ticket", ""), None)
+        if not approval or approval[0] <= time.monotonic() or approval[1] != request.get("operation"):
+            raise ValueError("Approval expired or invalid")
+        try:
+            result = execute_write(approval[1], config)
+        except Exception:
+            print(json.dumps({"event":"execution","action":approval[1].get("action"),"status":"failed"}), flush=True)
+            raise
+        print(json.dumps({"event":"execution","action":approval[1].get("action"),"status":"completed"}), flush=True)
+        return result
+    root = pathlib.Path(config["nginx_directory"])
+    if action == "status":
+        units = {}
+        for unit in UNITS:
+            result = subprocess.run(["systemctl", "show", unit, "-p", "Id", "-p", "LoadState",
+                                     "-p", "ActiveState", "-p", "UnitFileState"],
+                                    capture_output=True, text=True, timeout=5)
+            units[unit] = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        return {"ssh": units, "listeners": run(["ss", "-lntup"]), "scope": "host"}
+    if action in ("docker_containers", "docker_images"):
+        args = ["docker", "container" if action.endswith("containers") else "image",
+                "ls", "-a", "--no-trunc", "--format", "{{json .}}"]
+        return [json.loads(line) for line in run(args).splitlines()]
+    if action == "nginx_list":
+        return sorted(p.name for p in root.glob("*.conf") if p.is_file() and not p.is_symlink())
+    if action == "nginx_read":
+        path = nginx_file(root, request.get("name"))
+        if path.stat().st_size > 1024 * 1024:
+            raise ValueError("Configuration too large")
+        content = path.read_text()
+        return {"text": content, "version": hashlib.sha256(content.encode()).hexdigest()}
+    raise ValueError("Operation is not enabled")
+
+
+def validate_write(operation, config):
+    action = operation.get("action")
+    if action in ("docker_start", "docker_stop", "docker_restart", "docker_remove"):
+        target = operation.get("id")
+        if target not in config.get("managed_containers", []):
+            raise ValueError("Container is outside the managed scope")
+        return
+    if action in ("ssh_start", "ssh_stop"):
+        if operation.get("unit") not in UNITS:
+            raise ValueError("Invalid SSH unit")
+        if action == "ssh_stop" and not config.get("allow_ssh_stop", False):
+            raise ValueError("Stopping SSH requires host configuration")
+        return
+    if action in ("file_save", "file_read"):
+        target = operation.get("path")
+        if target not in config.get("managed_files", []):
+            raise ValueError("File is outside the managed scope")
+        path = pathlib.Path(target)
+        if not path.is_absolute() or any(parent.is_symlink() for parent in [path, *path.parents]):
+            raise ValueError("Symbolic links are not managed")
+        if path.parent.stat().st_uid != 0 or path.parent.stat().st_mode & 0o022:
+            raise ValueError("Managed parent must be controlled by root")
+        if action == "file_save" and (not isinstance(operation.get("text"), str) or len(operation["text"].encode()) > 1024 * 1024):
+            raise ValueError("File too large")
+        return
+    if action == "nginx_save_reload":
+        directory = pathlib.Path(config["nginx_directory"])
+        if directory.stat().st_uid != 0 or directory.stat().st_mode & 0o022:
+            raise ValueError("Managed configuration directory must be controlled by root")
+        if operation.get("name") not in config.get("managed_nginx_files", []):
+            raise ValueError("Configuration is outside the managed scope")
+        nginx_file(pathlib.Path(config["nginx_directory"]), operation["name"])
+        content = operation.get("text", "")
+        if not isinstance(content, str) or len(content.encode()) > 1024 * 1024:
+            raise ValueError("Configuration too large")
+        return
+    raise ValueError("Unsupported privileged operation")
+
+
+def execute_write(operation, config):
+    validate_write(operation, config)
+    action = operation["action"]
+    if action == "file_read":
+        content = pathlib.Path(operation["path"]).read_bytes()
+        if len(content) > 1024 * 1024:
+            raise ValueError("File too large")
+        return {"text":content.decode(), "version":hashlib.sha256(content).hexdigest()}
+    if action.startswith("docker_"):
+        return {"message": run(["docker", action.removeprefix("docker_").replace("remove", "rm"),
+                                operation["id"]])}
+    if action.startswith("ssh_"):
+        return {"message": run(["systemctl", action.removeprefix("ssh_"), operation["unit"]])}
+    if action in ("file_save", "file_read"):
+        path = pathlib.Path(operation["path"])
+        root = path.parent
+    else:
+        root = pathlib.Path(config["nginx_directory"])
+        path = nginx_file(root, operation["name"])
+    original = path.read_bytes() if path.exists() else None
+    mode = path.stat().st_mode & 0o777 if original is not None else 0o600
+    version = hashlib.sha256(original or b"").hexdigest()
+    if operation.get("version") != version:
+        raise ValueError("Configuration changed; refresh and approve again")
+    if path.exists() and path.stat().st_uid != 0:
+        raise ValueError("Managed configuration must be owned by root")
+    temporary = root / (".xingxun-" + secrets.token_hex(12))
+    def replace(content):
+        with temporary.open("xb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    try:
+        replace(operation["text"].encode())
+        if action == "nginx_save_reload":
+            run(config.get("nginx_check", ["nginx", "-t"]))
+            run(config.get("nginx_reload", ["systemctl", "reload", "nginx"]))
+    except Exception:
+        if original is None:
+            path.unlink(missing_ok=True)
+        else:
+            replace(original)
+        raise
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"message": "Saved and verified"}
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        _, uid, _ = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != self.server.config["uid"]:
+            return
+        self.request.settimeout(10)
+        try:
+            line = self.rfile.readline(1024 * 1024 + 1)
+            if len(line) > 1024 * 1024 or not line.endswith(b"\n"):
+                raise ValueError("Request too large")
+            result = {"ok": operate(json.loads(line), self.server.config)}
+        except Exception as error:
+            result = {"error": str(error)}
+        self.wfile.write(json.dumps(result).encode() + b"\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", required=True)
+    args = parser.parse_args()
+    config = json.loads(pathlib.Path(args.config).read_text())
+    path = pathlib.Path(config["socket"])
+    path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+    if path.exists():
+        path.unlink()
+    with socketserver.UnixStreamServer(str(path), Handler) as server:
+        server.config = config
+        os.chown(path, 0, config["gid"])
+        os.chmod(path, 0o660)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

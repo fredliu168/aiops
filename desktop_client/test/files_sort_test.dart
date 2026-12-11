@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
 class SortApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   static final entries = [
     {
       'kind': 'file',

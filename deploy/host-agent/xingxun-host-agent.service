@@ -1,0 +1,17 @@
+[Unit]
+Description=Star巡 host management service
+After=network.target docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/xingxun-host-agent/agent.py --config /etc/xingxun-host-agent.json
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/xingxun-host-agent
+
+[Install]
+WantedBy=multi-user.target

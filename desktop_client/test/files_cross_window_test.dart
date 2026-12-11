@@ -9,6 +9,8 @@ import 'package:xingxun_desktop/main.dart';
 
 /// 桌面模式：两个文件管理窗口，把窗口 A 里的文件拖到窗口 B 的目录行上。
 class CrossWindowApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   final calls = <Map<String, Object?>>[];
 
   static final listings = <String, List<Map<String, dynamic>>>{

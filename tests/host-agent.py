@@ -1,0 +1,66 @@
+import hashlib
+import importlib.util
+import pathlib
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location(
+    "host_agent", pathlib.Path(__file__).resolve().parents[1] / "deploy/host-agent/agent.py")
+agent = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agent)
+
+
+class ApprovalTests(unittest.TestCase):
+    def setUp(self):
+        agent.APPROVALS.clear()
+        agent.ATTEMPTS.clear()
+        salt = bytes.fromhex("12" * 16)
+        self.config = {
+            "admin_password": {
+                "salt": salt.hex(),
+                "hash": hashlib.scrypt(b"test-password", salt=salt, n=16384, r=8, p=1).hex(),
+            },
+            "managed_containers": ["managed"],
+        }
+        self.operation = {"action": "docker_restart", "id": "managed"}
+
+    def approve(self, password="test-password", operation=None):
+        return agent.operate({
+            "action": "authorize", "password": password,
+            "operation": operation or self.operation,
+        }, self.config)["ticket"]
+
+    def test_password_and_scope_are_checked_on_host(self):
+        with self.assertRaises(ValueError):
+            self.approve(password="incorrect")
+        with self.assertRaises(ValueError):
+            self.approve(operation={"action": "docker_restart", "id": "production"})
+
+    def test_ticket_executes_once(self):
+        ticket = self.approve()
+        request = {"action": "execute", "ticket": ticket, "operation": self.operation}
+        with patch.object(agent, "execute_write", return_value={"message": "done"}) as execute:
+            agent.operate(request, self.config)
+            with self.assertRaises(ValueError):
+                agent.operate(request, self.config)
+            execute.assert_called_once()
+
+    def test_tampered_and_expired_tickets_do_not_execute(self):
+        ticket = self.approve()
+        with patch.object(agent, "execute_write") as execute:
+            with self.assertRaises(ValueError):
+                agent.operate({
+                    "action": "execute", "ticket": ticket,
+                    "operation": {"action": "docker_remove", "id": "managed"},
+                }, self.config)
+            ticket = self.approve()
+            agent.APPROVALS[ticket] = (0, self.operation)
+            with self.assertRaises(ValueError):
+                agent.operate({
+                    "action": "execute", "ticket": ticket, "operation": self.operation,
+                }, self.config)
+            execute.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

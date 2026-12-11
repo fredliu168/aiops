@@ -47,13 +47,48 @@ class _DockerPanelState extends State<DockerPanel> {
     }
   }
 
-  Future<dynamic> docker(String action, {String id = '', String path = ''}) =>
-      widget.api.call({
-        'op': 'docker',
-        'action': action,
-        'id': id,
-        'path': path,
-      });
+  bool hostManaged = false;
+
+  Future<dynamic> docker(
+    String action, {
+    String id = '',
+    String path = '',
+  }) async {
+    if (hostManaged &&
+        ['start', 'stop', 'restart', 'remove'].contains(action)) {
+      final operation = <String, Object?>{'action': 'docker_$action', 'id': id};
+      final approval = await confirmAdministratorOperation(
+        context,
+        widget.api,
+        operation,
+      );
+      if (approval == null) throw StateError('操作已取消');
+      return widget.api.executeAdministratorOperation(
+        operation,
+        approval['approval'] as String,
+      );
+    }
+    if (action == 'containers' || action == 'images') {
+      try {
+        final result = await widget.api.call({
+          'op': 'hostread',
+          'operation': {'action': 'docker_$action'},
+        });
+        if (result is! List) throw const FormatException('宿主机容器列表格式无效');
+        hostManaged = true;
+        return result;
+      } catch (_) {
+        // Existing installations can manage their local Docker directly.
+      }
+    }
+    return widget.api.call({
+      'op': 'docker',
+      'action': action,
+      'id': id,
+      'path': path,
+    });
+  }
+
   Future<void> refresh() async {
     final data = (await docker(images ? 'images' : 'containers') as List)
         .cast<_Json>();

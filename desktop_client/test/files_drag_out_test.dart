@@ -10,6 +10,8 @@ import 'package:xingxun_desktop/main.dart';
 
 class DragOutApi extends Fake implements ServerApi {
   @override
+  String? get adminUsername => null;
+  @override
   Future<bool> checkHealth() async => true;
 
   @override

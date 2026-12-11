@@ -10,6 +10,8 @@ import 'package:xingxun_desktop/main.dart';
 
 /// 传输操作由测试放行，用来观察「传输中」的界面状态。
 class GatedApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   final gate = Completer<void>();
 
   @override

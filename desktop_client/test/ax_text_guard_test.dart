@@ -11,6 +11,8 @@ import 'package:xingxun_desktop/main.dart';
 /// 这些用例守住「会变的文本不再用 SelectableText」这条约定。
 class DockerNoteApi extends Fake implements ServerApi {
   @override
+  String? get adminUsername => null;
+  @override
   Future<dynamic> call(
     Map<String, Object?> operation, {
     String prefix = '',
@@ -96,6 +98,8 @@ void main() {
 }
 
 class FakeServerApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   @override
   Future<bool> checkHealth() async => true;
 

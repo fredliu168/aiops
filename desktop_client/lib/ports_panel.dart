@@ -75,6 +75,8 @@ fi''';
     return (result['stdout'] as String).trim();
   }
 
+  bool hostManaged = false;
+
   Future<void> refresh() async {
     if (!mounted) return;
     setState(() {
@@ -85,6 +87,29 @@ fi''';
       listeners = '';
     });
     final errors = <String>[];
+    try {
+      final status = await widget.api.call({
+        'op': 'hostread',
+        'operation': {'action': 'status'},
+      });
+      if (!mounted) return;
+      hostManaged = true;
+      final hostUnits = status['ssh'] as Map;
+      setState(() {
+        listeners = status['listeners'] as String;
+        for (final unit in sshUnits) {
+          final info = Map<String, String>.from(hostUnits[unit] as Map);
+          if (info['LoadState'] == 'loaded') units[unit] = info;
+        }
+        sshInfo = units.entries
+            .map((entry) => '${entry.key} · ${entry.value["ActiveState"]}')
+            .join('   ');
+        rules = '宿主机防火墙规则尚未接入';
+      });
+      return;
+    } catch (_) {
+      // Preserve direct-host deployments until an agent is installed.
+    }
     try {
       final output = await host('ss -lntup');
       if (mounted) setState(() => listeners = output);
@@ -253,7 +278,25 @@ fi''';
     );
     if (!confirmed || !mounted) return;
     try {
-      await host('systemctl ${start ? 'start' : 'stop'} ${target.join(' ')}');
+      if (!hostManaged) {
+        await host('systemctl ${start ? "start" : "stop"} ${target.join(" ")}');
+      } else
+        for (final unit in target) {
+          final operation = <String, Object?>{
+            'action': start ? 'ssh_start' : 'ssh_stop',
+            'unit': unit,
+          };
+          final approval = await confirmAdministratorOperation(
+            context,
+            widget.api,
+            operation,
+          );
+          if (approval == null) return;
+          await widget.api.executeAdministratorOperation(
+            operation,
+            approval['approval'] as String,
+          );
+        }
     } finally {
       await refresh();
     }

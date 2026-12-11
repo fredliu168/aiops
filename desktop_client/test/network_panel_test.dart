@@ -47,6 +47,8 @@ const _loadProbe = '''
 ''';
 
 class OverviewApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   OverviewApi({this.stdout, this.growing = false});
 
   /// 固定返回的探针输出；为 null 时按 [growing] 递增生成。

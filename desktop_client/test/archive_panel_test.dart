@@ -15,6 +15,8 @@ const _failed =
     '@@XINGXUN-EXTRACT-DONE@@ {"status":"error","message":"目标文件已存在：a/b.txt"}\n';
 
 class ExtractApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   ExtractApi(this.responses);
 
   /// 依次返回的轮询输出，用完后重复最后一条。
@@ -74,6 +76,8 @@ Future<void> openExtract(
 }
 
 class FilesExtractApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   final calls = <Map<String, Object?>>[];
 
   @override

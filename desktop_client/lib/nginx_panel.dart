@@ -64,6 +64,20 @@ class _NginxPanelState extends State<_NginxPanel> {
 
   Future<void> load() async {
     final found = <String, List<String>>{}, errors = <String>[];
+    try {
+      final names = await widget.api.call({
+        'op': 'hostread',
+        'operation': {'action': 'nginx_list'},
+      });
+      if (mounted)
+        setState(() {
+          groups = {'etc/nginx/conf.d': (names as List).cast<String>()};
+          note = '宿主机 Nginx 配置';
+        });
+      return;
+    } catch (_) {
+      // Direct-host installations retain the file API.
+    }
     for (final dir in dirs) {
       final names = found[dir] = [];
       try {
@@ -105,6 +119,29 @@ class _NginxPanelState extends State<_NginxPanel> {
   Future<void> edit([String? path]) async {
     Uint8List? bytes;
     if (path != null) {
+      if (note == '宿主机 Nginx 配置') {
+        final result = await widget.api.call({
+          'op': 'hostread',
+          'operation': {'action': 'nginx_read', 'name': path.split('/').last},
+        });
+        if (!mounted) return;
+        final text = result['text'] as String;
+        _openFloatingEditor(
+          context,
+          (_, _) => _NginxEditor(
+            api: widget.api,
+            path: path,
+            bytes: Uint8List.fromList(utf8.encode(text)),
+            text: text,
+            hostVersion: result['version'] as String,
+          ),
+          title: path.split('/').last,
+          onClosed: (saved) {
+            if (saved && mounted) run(load);
+          },
+        );
+        return;
+      }
       bytes = base64Decode(
         (await widget.api.call({'op': 'read', 'path': path}))['data'],
       );
@@ -250,7 +287,9 @@ class _NginxEditor extends StatefulWidget {
     this.path,
     this.bytes,
     required this.text,
+    this.hostVersion,
   });
+  final String? hostVersion;
   final ServerApi api;
   final String? path;
   final String text;
@@ -265,6 +304,7 @@ class _NginxEditorState extends State<_NginxEditor> {
   final filename = TextEditingController();
   late List<int> savedBytes = widget.bytes ?? [];
   late String? savedPath = widget.path;
+  late String? hostVersion = widget.hostVersion;
 
   @override
   void initState() {
@@ -290,6 +330,28 @@ class _NginxEditorState extends State<_NginxEditor> {
 
   Future<void> save(String text, bool append) async {
     final bytes = utf8.encode(text);
+    if (hostVersion != null) {
+      final content = append ? utf8.decode(savedBytes) + text : text;
+      final operation = <String, Object?>{
+        'action': 'nginx_save_reload',
+        'name': savedPath!.split('/').last,
+        'version': hostVersion,
+        'text': content,
+      };
+      final approval = await confirmAdministratorOperation(
+        context,
+        widget.api,
+        operation,
+      );
+      if (approval == null) throw StateError('操作已取消');
+      await widget.api.executeAdministratorOperation(
+        operation,
+        approval['approval'] as String,
+      );
+      savedBytes = utf8.encode(content);
+      hostVersion = sha256.convert(savedBytes).toString();
+      return;
+    }
     if (savedPath == null) {
       var name = filename.text.trim();
       if (name.isEmpty ||

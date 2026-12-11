@@ -67,6 +67,7 @@ part 'desktop_layout.dart';
 part 'desktop_windows.dart';
 part 'nginx_panel.dart';
 part 'shell_panel.dart';
+part 'admin_approval.dart';
 part 'playground_panel.dart';
 part 'network_panel.dart';
 part 'archive_panel.dart';
@@ -280,6 +281,76 @@ class ServerApi {
   final ServerProfile profile;
   final List<int> _secret;
   late final HttpClient _http;
+  String? adminSession;
+  String? adminUsername;
+
+  Future<void> loginAdministrator(String username, String password) async {
+    final result = await call({
+      'op': 'admin',
+      'request': {
+        'action': 'login',
+        'username': username,
+        'password': password,
+      },
+    });
+    if (result['role'] != 'admin') {
+      await call({
+        'op': 'admin',
+        'request': {'action': 'logout', 'session': result['session']},
+      });
+      throw StateError('需要管理员账号');
+    }
+    adminSession = result['session'] as String;
+    adminUsername = result['username'] as String;
+  }
+
+  Future<void> logoutAdministrator() async {
+    final session = adminSession;
+    adminSession = null;
+    adminUsername = null;
+    if (session != null) {
+      await call({
+        'op': 'admin',
+        'request': {'action': 'logout', 'session': session},
+      });
+    }
+  }
+
+  Future<Map<String, dynamic>> approveAdministratorOperation(
+    Map<String, Object?> operation,
+    String password,
+  ) async {
+    final session = adminSession;
+    if (session == null) throw StateError('请先登录服务器管理员账号');
+    final result = await call({
+      'op': 'admin',
+      'request': {
+        'action': 'approve',
+        'session': session,
+        'password': password,
+        'operation': operation,
+      },
+    });
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  Future<dynamic> executeAdministratorOperation(
+    Map<String, Object?> operation,
+    String approval,
+  ) async {
+    final session = adminSession;
+    if (session == null) throw StateError('请先登录服务器管理员账号');
+    return call({
+      'op': 'admin',
+      'request': {
+        'action': 'consume',
+        'session': session,
+        'approval': approval,
+        'operation': operation,
+      },
+    });
+  }
+
   Uri get _origin => Uri.parse(profile.origin);
 
   static List<int> _decodeHex(String value) {
@@ -867,6 +938,209 @@ class _DesktopHomeState extends State<DesktopHome> {
     await _saveServers();
   }
 
+  Future<void> _administratorLogin() async {
+    final api = _api;
+    if (api == null) return;
+    if (api.adminSession != null) {
+      try {
+        await api.logoutAdministrator();
+      } catch (error) {
+        _message('$error');
+      }
+      if (mounted) setState(() {});
+      return;
+    }
+    final username = TextEditingController();
+    final password = TextEditingController();
+    var busy = false;
+    String? error;
+    await showMacDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => MacDialog(
+          title: const Text('服务器管理员登录'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(api.profile.origin),
+                TextField(
+                  controller: username,
+                  enabled: !busy,
+                  decoration: const InputDecoration(labelText: '星巡管理员账号'),
+                ),
+                TextField(
+                  controller: password,
+                  enabled: !busy,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(labelText: '密码'),
+                ),
+                if (error != null) Text(error!),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      update(() {
+                        busy = true;
+                        error = null;
+                      });
+                      try {
+                        await api.loginAdministrator(
+                          username.text.trim(),
+                          password.text,
+                        );
+                        password.clear();
+                        if (dialogContext.mounted) Navigator.pop(dialogContext);
+                      } catch (failure) {
+                        password.clear();
+                        if (context.mounted)
+                          update(() {
+                            busy = false;
+                            error = failure.toString().replaceFirst(
+                              'Bad state: ',
+                              '',
+                            );
+                          });
+                      }
+                    },
+              child: Text(busy ? '认证中…' : '登录'),
+            ),
+          ],
+        ),
+      ),
+    );
+    // Dialog routes finish their closing animation after the future completes.
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    username.dispose();
+    password.dispose();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _managedHostFile() async {
+    final api = _api;
+    if (api == null) return;
+    final path = TextEditingController();
+    final target = await showMacDialog<String>(
+      context: context,
+      builder: (context) => MacDialog(
+        title: const Text('打开宿主机受管文件'),
+        content: TextField(
+          controller: path,
+          decoration: const InputDecoration(labelText: '宿主机绝对路径'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, path.text.trim()),
+            child: const Text('打开'),
+          ),
+        ],
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    path.dispose();
+    if (target == null || target.isEmpty || !mounted) return;
+    try {
+      final operation = <String, Object?>{
+        'action': 'file_read',
+        'path': target,
+      };
+      final approved = await confirmAdministratorOperation(
+        context,
+        api,
+        operation,
+      );
+      if (approved == null || !mounted) return;
+      final reply = await api.executeAdministratorOperation(
+        operation,
+        approved['approval'] as String,
+      );
+      final content = reply['result'] as Map;
+      var version = content['version'] as String;
+      if (!mounted) return;
+      _openFloatingEditor(
+        context,
+        (_, _) => FileCodeEditorWindow(
+          name: target.split('/').last,
+          path: target,
+          initialText: content['text'] as String,
+          onSave: (text, _) async {
+            final save = <String, Object?>{
+              'action': 'file_save',
+              'path': target,
+              'text': text,
+              'version': version,
+            };
+            final approval = await confirmAdministratorOperation(
+              context,
+              api,
+              save,
+            );
+            if (approval == null) throw StateError('操作已取消');
+            await api.executeAdministratorOperation(
+              save,
+              approval['approval'] as String,
+            );
+            version = sha256.convert(utf8.encode(text)).toString();
+          },
+        ),
+        title: target,
+      );
+    } catch (error) {
+      if (mounted) _message('$error');
+    }
+  }
+
+  Future<void> _administratorAudit() async {
+    final api = _api;
+    if (api == null || api.adminSession == null) return;
+    try {
+      final records = await api.call({
+        'op': 'admin',
+        'request': {'action': 'executions', 'session': api.adminSession},
+      });
+      if (!mounted) return;
+      await showMacDialog<void>(
+        context: context,
+        builder: (context) => MacDialog(
+          title: const Text('管理员操作记录'),
+          content: SizedBox(
+            width: 640,
+            height: 420,
+            child: SingleChildScrollView(
+              child: SelectableText(
+                const JsonEncoder.withIndent('  ').convert(records),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted) _message('$error');
+    }
+  }
+
   Future<void> _connect(ServerProfile server) async {
     if (_connectingId != null) return;
     setState(() => _connectingId = server.id);
@@ -1084,9 +1358,16 @@ class _DesktopHomeState extends State<DesktopHome> {
           ),
         ),
         const SizedBox(width: 18),
+        if (_api?.adminUsername != null)
+          TextButton(onPressed: _managedHostFile, child: const Text('宿主机文件')),
+        if (_api?.adminUsername != null)
+          TextButton(onPressed: _administratorAudit, child: const Text('操作记录')),
         const Icon(Icons.account_circle, color: brandBlue, size: 27),
         const SizedBox(width: 8),
-        const _UiLabel('本机管理员', style: TextStyle(color: muted)),
+        TextButton(
+          onPressed: _api == null ? null : _administratorLogin,
+          child: Text(_api?.adminUsername ?? '管理员登录'),
+        ),
       ],
     ),
   );

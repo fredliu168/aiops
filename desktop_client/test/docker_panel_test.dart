@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xingxun_desktop/main.dart';
 
 class DockerApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   final calls = <Map<String, Object?>>[];
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {

@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xingxun_desktop/main.dart';
 
 class FirewallApi extends Fake implements ServerApi {
+  @override
+  String? get adminUsername => null;
   final writes = <String>[];
   bool active = true, running = true;
   @override

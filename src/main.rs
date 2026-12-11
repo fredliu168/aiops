@@ -34,6 +34,8 @@ mod browser_proxy;
 mod web_access;
 mod playground;
 mod terminal;
+mod authorization;
+mod host_agent;
 
 const MAX_TOTAL: u64 = 10 * 1024 * 1024 * 1024;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
@@ -240,6 +242,16 @@ async fn call(
         journal(&app.db, &plain).await
     } else {
         match serde_json::from_slice::<Operation>(&plain) {
+            Ok(Operation::Admin { request }) => authorization::handle(&app.db, request).await,
+            Ok(Operation::HostRead { operation }) => {
+                let action = operation.get("action").and_then(Value::as_str);
+                if !matches!(action, Some("status" | "docker_containers" | "docker_images" | "nginx_list" | "nginx_read")) {
+                    Err(io::Error::other("不支持的只读操作"))
+                } else {
+                    tokio::task::spawn_blocking(move || host_agent::request(&operation))
+                        .await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                }
+            },
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
             Ok(Operation::Terminal) => open_terminal(&app),
@@ -360,6 +372,8 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
+    Admin { request: authorization::Request },
+    HostRead { operation: Value },
     Browse { url: String },
     BrowserProxyTickets { count: u8 },
     BrowserProxy { host: String, port: u16 },
@@ -699,7 +713,8 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
-        Operation::PlaygroundConfig
+        Operation::HostRead { .. } | Operation::Admin { .. }
+        | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
         | Operation::PlaygroundModels { .. }
         | Operation::PlaygroundSessions
@@ -723,7 +738,7 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     };
     validate_path(path)?;
     match &op {
-        Operation::Browse { .. } | Operation::NginxCheck { .. } | Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
+        Operation::HostRead { .. } | Operation::Admin { .. } | Operation::Browse { .. } | Operation::NginxCheck { .. } | Operation::ServerStatus | Operation::Docker { .. } | Operation::Shell { .. }
         | Operation::Complete { .. }
         | Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal
         | Operation::Transfer { .. }
@@ -1678,6 +1693,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::query("CREATE TABLE IF NOT EXISTS user_sessions(token TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL)").execute(&db).await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS user_hosts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,origin TEXT NOT NULL,secret TEXT,PRIMARY KEY(user_id,origin))").execute(&db).await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS user_host_audit(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,action TEXT NOT NULL,origin TEXT NOT NULL,created INTEGER NOT NULL)").execute(&db).await?;
+    authorization::initialize(&db).await?;
     match (env::var("ADMIN_USERNAME"),env::var("ADMIN_PASSWORD")){
         (Ok(username),Ok(password))=>{
             let username=username.trim().to_lowercase();

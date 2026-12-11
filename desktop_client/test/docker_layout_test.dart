@@ -8,6 +8,8 @@ import 'package:xingxun_desktop/main.dart';
 
 class DockerApi extends Fake implements ServerApi {
   @override
+  String? get adminUsername => null;
+  @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async =>
       switch (op['action']) {
         'containers' => [
