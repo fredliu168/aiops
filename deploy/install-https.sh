@@ -1,14 +1,35 @@
 #!/usr/bin/env bash
-# Usage: sudo bash install-https.sh IP ARCHIVE CERT KEY
+# Usage: sudo bash install-https.sh IP ARCHIVE CERT KEY [RUN_AS_USER]
 set -euo pipefail
-if [[ $EUID != 0 || $# != 4 ]]; then
-  echo '用法：sudo bash install-https.sh 内网IP 镜像文件 证书 私钥' >&2
+if [[ $EUID != 0 || $# -lt 4 || $# -gt 5 ]]; then
+  echo '用法：sudo bash install-https.sh 内网IP 镜像文件 证书 私钥 [运行用户]' >&2
   exit 1
 fi
 server_ip=$1
 archive=$2
 cert=$3
 key=$4
+run_user_args=()
+run_uid=65532
+run_gid=65532
+if [[ $# == 5 ]]; then
+  if [[ -z $5 ]] || ! run_uid=$(id -u -- "$5") ||
+    ! run_gid=$(id -g -- "$5") || ! run_groups=$(id -G -- "$5"); then
+    echo "无法解析运行用户：$5" >&2
+    exit 1
+  fi
+  if [[ $run_uid == 0 ]]; then
+    echo '运行用户必须是非 root 用户。' >&2
+    exit 1
+  fi
+  run_user_args=(--user "$run_uid:$run_gid")
+  read -r -a groups <<< "$run_groups"
+  for gid in "${groups[@]}"; do
+    if [[ $gid != "$run_gid" ]]; then
+      run_user_args+=(--group-add "$gid")
+    fi
+  done
+fi
 port=7906
 security_args=(--security-opt no-new-privileges)
 if [[ ${SECCOMP_COMPAT:-0} == 1 ]]; then
@@ -52,17 +73,17 @@ install -m 0600 "$key" "$root/certs/ops.key"
 if [[ ! -e $root/secrets/api-key ]]; then
   (umask 077; openssl rand -hex 32 > "$root/secrets/api-key")
 fi
-chown 65532:65532 "$root/data" "$root/secrets/api-key"
+chown "$run_uid:$run_gid" "$root/data" "$root/secrets/api-key"
 chmod 0600 "$root/secrets/api-key"
 docker load -i "$archive"
 docker image inspect "$tag" >/dev/null
 # Validate thread creation before creating a restarting service container.
-docker run --rm --entrypoint node --cap-drop ALL "${security_args[@]}" "$tag"   -e 'const {Worker}=require("node:worker_threads"); new Worker("process.exit(0)",{eval:true})' || {
+docker run --rm --entrypoint node --cap-drop ALL "${security_args[@]}" "${run_user_args[@]}" "$tag"   -e 'const {Worker}=require("node:worker_threads"); new Worker("process.exit(0)",{eval:true})' || {
     echo '容器无法创建线程。请检查并更新 Docker、containerd 和 libseccomp，再重试。' >&2
     exit 1
   }
 docker run -d --name "$name" --restart unless-stopped --read-only \
-  --cap-drop ALL "${security_args[@]}" \
+  --cap-drop ALL "${security_args[@]}" "${run_user_args[@]}" \
   --tmpfs /tmp:rw,nosuid,nodev,size=256m \
   -p 127.0.0.1:18010:8010 \
   --mount "type=bind,src=$root/data,dst=/data" \
