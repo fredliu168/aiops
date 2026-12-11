@@ -37,8 +37,9 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyE, character: 'e');
       await tester.sendKeyEvent(LogicalKeyboardKey.space, character: ' ');
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'A');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab, character: '\t');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      expect(output.join(), 'e A\r');
+      expect(output.join(), 'e A\t\r');
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpWidget(const SizedBox());
     },

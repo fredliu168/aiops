@@ -1165,7 +1165,14 @@ async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
     let shell = env::var("SHELL")
         .ok()
         .filter(|path| path.starts_with('/'))
-        .unwrap_or_else(|| "/bin/sh".into());
+        .unwrap_or_else(|| {
+            // The default container shell is sh, which lacks readline completion.
+            if Path::new("/bin/bash").is_file() {
+                "/bin/bash".into()
+            } else {
+                "/bin/sh".into()
+            }
+        });
     let pty = match terminal::spawn(cols, rows, &app.home_path, &app.home_path, &shell) {
         Ok(pty) => pty,
         Err(error) => {
