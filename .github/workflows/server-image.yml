@@ -29,8 +29,11 @@ jobs:
 
       - name: Export compressed image and checksum
         run: |
+          set -o pipefail
           docker save xingxun-aiops:1.1 | gzip -1 > xingxun-aiops-v1.1.tar.gz
+          gzip -t xingxun-aiops-v1.1.tar.gz
           sha256sum xingxun-aiops-v1.1.tar.gz > xingxun-aiops-v1.1.tar.gz.sha256
+          ls -lh xingxun-aiops-v1.1.tar.gz xingxun-aiops-v1.1.tar.gz.sha256
 
       - name: Publish release assets
         env:
