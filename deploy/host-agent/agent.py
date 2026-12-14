@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Host management endpoint restricted to a configured Unix peer UID."""
 import argparse
+import base64
 import hashlib
 import hmac
 import secrets
@@ -19,6 +20,7 @@ import subprocess
 
 APPROVALS = {}
 READ_SESSIONS = {}
+UPLOADS = {}
 ATTEMPTS = []
 LOCK = threading.Lock()
 
@@ -145,6 +147,35 @@ def operate(request, config):
         if expires <= time.monotonic():
             raise ValueError("Administrator browsing session expired; sign in again")
         operation = request["operation"]
+        if operation.get("action") == "upload_chunk":
+            with LOCK:
+                upload = UPLOADS.get(operation.get("upload"))
+                if not upload or upload["expires"] < time.monotonic():
+                    raise ValueError("Upload expired; authorize again")
+                data = base64.b64decode(operation.get("data", ""), validate=True)
+                if len(data) > 512 * 1024 or operation.get("offset") != upload["offset"]:
+                    raise ValueError("Invalid upload chunk or offset")
+                if upload["offset"] + len(data) > upload["total"]:
+                    raise ValueError("Upload exceeds approved size")
+                with upload["temporary"].open("ab") as stream:
+                    stream.write(data)
+                upload["hash"].update(data)
+                upload["offset"] += len(data)
+                upload["expires"] = time.monotonic() + 3600
+                if upload["offset"] == upload["total"]:
+                    if upload["hash"].hexdigest() != upload["sha256"]:
+                        upload["temporary"].unlink(missing_ok=True)
+                        del UPLOADS[operation["upload"]]
+                        raise ValueError("Upload checksum mismatch")
+                    validate_write({"action":"file_read","path":str(upload["path"])}, config)
+                    if upload["path"].exists():
+                        raise ValueError("Destination already exists")
+                    with upload["temporary"].open("r+b") as stream:
+                        os.fsync(stream.fileno())
+                    os.link(upload["temporary"], upload["path"])
+                    upload["temporary"].unlink()
+                    del UPLOADS[operation["upload"]]
+                return {"offset": upload["offset"]}
         if operation.get("action") in ("nginx_inventory", "nginx_read_path", "nginx_targets"):
             return operate(operation, config)
         if operation.get("action") == "file_page":
@@ -168,7 +199,6 @@ def operate(request, config):
             return {"entries":entries,"next":page[-1].name if len(children)>1000 else None,
                     "home_label":"/","workspace":""}
         if operation.get("action") == "file_range":
-            import base64
             path=pathlib.Path(operation["path"])
             validate_write({"action":"file_read","path":str(path)}, config)
             offset=operation.get("offset",0)
@@ -191,7 +221,6 @@ def operate(request, config):
                     raise ValueError("File changed during download; reopen the file")
             return {"data":base64.b64encode(content).decode(),"total":metadata.st_size,"version":version}
         if operation.get("action") == "file_bytes":
-            import base64
             path = pathlib.Path(operation["path"])
             validate_write({"action":"file_read","path":str(path)}, config)
             if path.stat().st_size>1024*1024:
@@ -301,6 +330,11 @@ def validate_write(operation, config):
         if not config.get("full_host_management", False) and (path.parent.stat().st_uid != 0 or path.parent.stat().st_mode & 0o022):
             raise ValueError("Managed parent must be controlled by root")
         if action == "file_save":
+            if operation.get("upload") is True:
+                total = operation.get("total")
+                if not isinstance(total, int) or total < 0 or total > 1024**4 or not re.fullmatch(r"[0-9a-f]{64}", operation.get("sha256", "")):
+                    raise ValueError("Invalid upload metadata")
+                return
             content = base64.b64decode(operation["data"], validate=True) if "data" in operation else operation["text"].encode()
             if len(content) > 1024 * 1024:
                 raise ValueError("File too large")
@@ -322,6 +356,22 @@ def validate_write(operation, config):
 def execute_write(operation, config):
     validate_write(operation, config)
     action = operation["action"]
+    if action == "file_save" and operation.get("upload") is True:
+        path = pathlib.Path(operation["path"])
+        if path.exists():
+            raise ValueError("Destination already exists")
+        token = secrets.token_hex(32)
+        temporary = path.parent / (".xingxun-upload-" + secrets.token_hex(16))
+        descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(descriptor)
+        with LOCK:
+            for key, old in list(UPLOADS.items()):
+                if old["expires"] < time.monotonic():
+                    old["temporary"].unlink(missing_ok=True)
+                    del UPLOADS[key]
+            UPLOADS[token] = {"path":path, "temporary":temporary, "total":operation["total"],
+                "offset":0, "hash":hashlib.sha256(), "sha256":operation["sha256"], "expires":time.monotonic()+3600}
+        return {"upload":token}
     if action == "nginx_check":
         return check_nginx(operation)
     if action == "host_read_session":

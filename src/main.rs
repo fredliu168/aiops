@@ -37,7 +37,7 @@ mod terminal;
 mod authorization;
 mod host_agent;
 
-const MAX_TOTAL: u64 = 10 * 1024 * 1024 * 1024;
+const MAX_TOTAL: u64 = 1024 * 1024 * 1024 * 1024;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
 /// A single command session is killed after this long.
 const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -364,7 +364,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
         Request::Save { record } => {
             if record.rid.is_empty()
                 || record.offset > record.total
-                || record.total > 10 * 1024_u64.pow(3)
+                || record.total > MAX_TOTAL
                 || !matches!(record.direction.as_str(), "上传" | "下载")
                 || !matches!(record.state.as_str(), "传输中" | "已完成" | "待续传")
             {

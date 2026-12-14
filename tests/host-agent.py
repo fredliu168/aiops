@@ -1,4 +1,5 @@
 import hashlib
+import base64
 import importlib.util
 import pathlib
 import unittest
@@ -12,6 +13,28 @@ spec.loader.exec_module(agent)
 
 
 class ApprovalTests(unittest.TestCase):
+    def test_stream_upload_and_large_metadata(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = {"full_host_management":True}
+            path = pathlib.Path(folder, "large.bin")
+            content = b"binary\x00payload"
+            operation = {"action":"file_save", "path":str(path), "upload":True,
+                         "total":11*1024**3, "sha256":hashlib.sha256(content).hexdigest()}
+            agent.validate_write(operation, config)
+            operation["total"] = len(content)
+            token = agent.execute_write(operation, config)["upload"]
+            agent.READ_SESSIONS["test"] = agent.time.monotonic()+60
+            request = {"action":"session_read", "token":"test", "operation":{
+                "action":"upload_chunk", "upload":token, "offset":1, "data":base64.b64encode(content).decode()}}
+            with self.assertRaises(ValueError):
+                agent.operate(request, config)
+            self.assertFalse(path.exists())
+            request["operation"]["offset"] = 0
+            self.assertEqual(agent.operate(request, config)["offset"], len(content))
+            self.assertEqual(path.read_bytes(), content)
+            with self.assertRaises(ValueError):
+                agent.operate(request, config)
+
     def setUp(self):
         agent.APPROVALS.clear()
         agent.READ_SESSIONS.clear()

@@ -862,20 +862,57 @@ class _FilesPanelState extends State<_FilesPanel> {
     if (type != FileSystemEntityType.file) throw StateError('不支持上传 $name');
     if (widget.api.adminUsername != null) {
       final source = File(local);
-      if (await source.length() > 1024 * 1024) {
-        throw StateError('管理员安全上传当前支持 1 MiB 以内文件');
-      }
-      await widget.api.call({
-        'op': 'upload',
-        'path': target,
-        'data': base64Encode(await source.readAsBytes()),
+      final total = await source.length();
+      if (total > 1024 * 1024 * 1024 * 1024) throw StateError('文件超过 1 TiB');
+      status('校验 $name');
+      final digest = await sha256.bind(source.openRead()).first;
+      check();
+      final approve = widget.api.privilegedSave;
+      if (approve == null) throw StateError('请重新登录管理员');
+      final result = await approve({
+        'action': 'file_save',
+        'path': '/${target.replaceAll(RegExp(r"^/+"), "")}',
+        'upload': true,
+        'total': total,
+        'sha256': digest.toString(),
       });
+      final token = result['result']['upload'] as String;
+      final handle = await source.open();
+      var offset = 0;
+      final timer = Stopwatch()..start();
+      try {
+        do {
+          check();
+          final bytes = await handle.read(min(512 * 1024, total - offset));
+          if (bytes.isEmpty && offset < total) throw StateError('源文件已更改');
+          final reply = await widget.api.call({
+            'op': 'hostread',
+            'operation': {
+              'action': 'session_read',
+              'session': widget.api.adminSession,
+              'token': widget.api.adminReadToken,
+              'operation': {
+                'action': 'upload_chunk',
+                'upload': token,
+                'offset': offset,
+                'data': base64Encode(bytes),
+              },
+            },
+          });
+          if (reply['offset'] != offset + bytes.length)
+            throw StateError('上传偏移不匹配');
+          offset += bytes.length;
+          transferStatus('上传 $name', offset, total, 0, timer);
+        } while (offset < total);
+      } finally {
+        await handle.close();
+      }
       return;
     }
     final handle = await File(local).open();
     try {
       final total = await handle.length();
-      if (total > 10 * 1024 * 1024 * 1024) throw StateError('文件超过 10 GiB');
+      if (total > 1024 * 1024 * 1024 * 1024) throw StateError('文件超过 1 TiB');
       final hashes = StringBuffer();
       status('校验 $name');
       for (var n = 0; n < total; n += chunk) {

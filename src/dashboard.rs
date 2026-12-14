@@ -90,7 +90,7 @@ pub fn docker(root: &Dir, action: &Action, id: &str, path: &str) -> io::Result<V
         if matches!(action, Load) {
             let meta = root.symlink_metadata(file)?;
             if !meta.is_file() || meta.len() > MAX_TOTAL {
-                return Err(io::Error::other("请选择 10 GiB 以内的普通文件"));
+                return Err(io::Error::other("请选择 1 TiB 以内的普通文件"));
             }
             command
                 .args(["image", "load"])
