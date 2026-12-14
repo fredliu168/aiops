@@ -300,8 +300,10 @@ def validate_write(operation, config):
             raise ValueError("Runtime and device files are not editable")
         if not config.get("full_host_management", False) and (path.parent.stat().st_uid != 0 or path.parent.stat().st_mode & 0o022):
             raise ValueError("Managed parent must be controlled by root")
-        if action == "file_save" and (not isinstance(operation.get("text"), str) or len(operation["text"].encode()) > 1024 * 1024):
-            raise ValueError("File too large")
+        if action == "file_save":
+            content = base64.b64decode(operation["data"], validate=True) if "data" in operation else operation["text"].encode()
+            if len(content) > 1024 * 1024:
+                raise ValueError("File too large")
         return
     if action == "nginx_save_reload":
         directory = pathlib.Path(config["nginx_directory"])
@@ -377,7 +379,7 @@ def execute_write(operation, config):
         finally:
             os.close(directory)
     try:
-        replace(operation["text"].encode())
+        replace(base64.b64decode(operation["data"], validate=True) if "data" in operation else operation["text"].encode())
         if action == "nginx_save_reload":
             run(config.get("nginx_check", ["nginx", "-t"]))
             run(config.get("nginx_reload", ["systemctl", "reload", "nginx"]))

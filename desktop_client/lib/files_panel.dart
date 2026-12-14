@@ -860,6 +860,18 @@ class _FilesPanelState extends State<_FilesPanel> {
       return;
     }
     if (type != FileSystemEntityType.file) throw StateError('不支持上传 $name');
+    if (widget.api.adminUsername != null) {
+      final source = File(local);
+      if (await source.length() > 1024 * 1024) {
+        throw StateError('管理员安全上传当前支持 1 MiB 以内文件');
+      }
+      await widget.api.call({
+        'op': 'upload',
+        'path': target,
+        'data': base64Encode(await source.readAsBytes()),
+      });
+      return;
+    }
     final handle = await File(local).open();
     try {
       final total = await handle.length();

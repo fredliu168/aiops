@@ -470,7 +470,15 @@ class ServerApi {
       if (op == 'edit' || op == 'upload') {
         String text;
         if (op == 'upload') {
-          text = utf8.decode(base64Decode(operation['data'] as String));
+          final save = <String, Object?>{
+            'action': 'file_save',
+            'path': path,
+            'data': operation['data'],
+            'version': sha256.convert(<int>[]).toString(),
+          };
+          if (privilegedSave == null) throw StateError('请重新登录管理员');
+          await privilegedSave!(save);
+          return true;
         } else {
           text = operation['text'] as String;
           if (operation['append'] == true) {
