@@ -1190,7 +1190,13 @@ async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
         (80, 24)
     };
 
-    let shell = env::var("SHELL")
+    // An explicitly installed user-owned launcher may bridge a container to its
+    // host account without elevating the API service or mounting host devices.
+    let host_launcher = app.home_path.join(".config/xingxun/terminal-shell");
+    let shell = env::var("TERMINAL_SHELL")
+        .or_else(|_| if host_launcher.is_file() {
+            Ok(host_launcher.to_string_lossy().into_owned())
+        } else { env::var("SHELL") })
         .ok()
         .filter(|path| path.starts_with('/'))
         .unwrap_or_else(|| {

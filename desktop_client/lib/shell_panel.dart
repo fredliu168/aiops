@@ -546,6 +546,42 @@ class _TerminalSessionViewState extends State<TerminalSessionView> {
   final terminalFocus = FocusNode(debugLabel: 'terminal-input');
   final viewKey = GlobalKey<xt.TerminalViewState>();
   final scrollController = ScrollController();
+  final selectionController = xt.TerminalController();
+
+  Future<void> copySelection() async {
+    final selection = selectionController.selection;
+    if (selection == null) return;
+    final text = widget.terminal.buffer.getText(selection);
+    await Clipboard.setData(ClipboardData(text: text));
+  }
+
+  Future<void> pasteClipboard() async {
+    final terminal = widget.terminal;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (mounted && widget.terminal == terminal && data?.text != null) {
+      terminal.paste(data!.text!);
+      requestKeyboard();
+    }
+  }
+
+  KeyEventResult handleTerminalKey(FocusNode node, KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    if (event is KeyDownEvent &&
+        ((keyboard.isControlPressed && keyboard.isShiftPressed) ||
+            keyboard.isMetaPressed)) {
+      if (event.logicalKey == LogicalKeyboardKey.keyC) {
+        unawaited(copySelection());
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.keyV) {
+        unawaited(pasteClipboard());
+        return KeyEventResult.handled;
+      }
+    }
+    return defaultTargetPlatform == TargetPlatform.windows
+        ? handleWindowsKey(node, event)
+        : KeyEventResult.ignored;
+  }
 
   @override
   void initState() {
@@ -596,6 +632,7 @@ class _TerminalSessionViewState extends State<TerminalSessionView> {
   void dispose() {
     terminalFocus.dispose();
     scrollController.dispose();
+    selectionController.dispose();
     super.dispose();
   }
 
@@ -609,23 +646,37 @@ class _TerminalSessionViewState extends State<TerminalSessionView> {
         key: viewKey,
         focusNode: terminalFocus,
         scrollController: scrollController,
+        controller: selectionController,
         autofocus: true,
         keyboardType: TextInputType.text,
-        onKeyEvent: defaultTargetPlatform == TargetPlatform.windows
-            ? handleWindowsKey
-            : null,
+        onKeyEvent: handleTerminalKey,
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         textStyle: xt.TerminalStyle(
           fontFamily: 'Menlo',
           fontSize: widget.fontSize,
           height: 1.4,
         ),
-        onSecondaryTapUp: (_, _) async {
-          final terminal = widget.terminal;
-          final data = await Clipboard.getData(Clipboard.kTextPlain);
-          if (mounted && widget.terminal == terminal && data?.text != null) {
-            terminal.paste(data!.text!);
-          }
+        onSecondaryTapUp: (details, _) async {
+          final action = await showMenu<String>(
+            context: context,
+            position: RelativeRect.fromLTRB(
+              details.globalPosition.dx,
+              details.globalPosition.dy,
+              0,
+              0,
+            ),
+            items: [
+              PopupMenuItem(
+                value: 'copy',
+                enabled: selectionController.selection != null,
+                child: const Text('复制'),
+              ),
+              const PopupMenuItem(value: 'paste', child: Text('粘贴')),
+            ],
+          );
+          if (!mounted) return;
+          if (action == 'copy') await copySelection();
+          if (action == 'paste') await pasteClipboard();
         },
       ),
     );
