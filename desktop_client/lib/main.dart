@@ -1075,80 +1075,79 @@ class _DesktopHomeState extends State<DesktopHome> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, update) => MacDialog(
-          title: const Text('服务器管理员登录'),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(api.profile.origin),
-                TextField(
-                  controller: username,
-                  enabled: !busy,
-                  decoration: const InputDecoration(labelText: '星巡管理员账号'),
-                ),
-                TextField(
-                  controller: password,
-                  enabled: !busy,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(labelText: '密码'),
-                ),
-                if (error != null) Text(error!),
-              ],
+        builder: (context, update) {
+          Future<void> login() async {
+            if (busy) return;
+
+            update(() {
+              busy = true;
+              error = null;
+            });
+            try {
+              await api.loginAdministrator(username.text.trim(), password.text);
+              api.privilegedSave = (operation) async {
+                if (!mounted) throw StateError('窗口已关闭');
+                final approval = await confirmAdministratorOperation(
+                  this.context,
+                  api,
+                  operation,
+                );
+                if (approval == null) throw StateError('操作已取消');
+                return api.executeAdministratorOperation(
+                  operation,
+                  approval['approval'] as String,
+                );
+              };
+              password.clear();
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+            } catch (failure) {
+              password.clear();
+              if (context.mounted)
+                update(() {
+                  busy = false;
+                  error = failure.toString().replaceFirst('Bad state: ', '');
+                });
+            }
+          }
+
+          return MacDialog(
+            title: const Text('服务器管理员登录'),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(api.profile.origin),
+                  TextField(
+                    controller: username,
+                    enabled: !busy,
+                    decoration: const InputDecoration(labelText: '星巡管理员账号'),
+                  ),
+                  TextField(
+                    controller: password,
+                    onSubmitted: (_) => login(),
+                    enabled: !busy,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: const InputDecoration(labelText: '密码'),
+                  ),
+                  if (error != null) Text(error!),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(dialogContext),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      update(() {
-                        busy = true;
-                        error = null;
-                      });
-                      try {
-                        await api.loginAdministrator(
-                          username.text.trim(),
-                          password.text,
-                        );
-                        api.privilegedSave = (operation) async {
-                          if (!mounted) throw StateError('窗口已关闭');
-                          final approval = await confirmAdministratorOperation(
-                            this.context,
-                            api,
-                            operation,
-                          );
-                          if (approval == null) throw StateError('操作已取消');
-                          return api.executeAdministratorOperation(
-                            operation,
-                            approval['approval'] as String,
-                          );
-                        };
-                        password.clear();
-                        if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      } catch (failure) {
-                        password.clear();
-                        if (context.mounted)
-                          update(() {
-                            busy = false;
-                            error = failure.toString().replaceFirst(
-                              'Bad state: ',
-                              '',
-                            );
-                          });
-                      }
-                    },
-              child: Text(busy ? '认证中…' : '登录'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.pop(dialogContext),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: busy ? null : login,
+                child: Text(busy ? '认证中…' : '登录'),
+              ),
+            ],
+          );
+        },
       ),
     );
     // Dialog routes finish their closing animation after the future completes.

@@ -108,7 +108,7 @@ void main() {
       );
       await tester.enterText(fields.at(0), 'admin');
       await tester.enterText(fields.at(1), 'test-password');
-      await tester.tap(find.text('登录'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
