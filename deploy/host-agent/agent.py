@@ -14,7 +14,7 @@ import socketserver
 import struct
 import re
 import itertools
-from stat import filemode
+from stat import filemode, S_ISREG
 import subprocess
 
 APPROVALS = {}
@@ -42,6 +42,26 @@ def nginx_file(root, name):
     return path
 
 
+
+def nginx_targets():
+    targets = [{"id":"host","label":"宿主机 Nginx"}]
+    for line in run(["docker","container","ls","--no-trunc","--format","{{json .}}"]).splitlines():
+        item=json.loads(line)
+        if "nginx" in (item.get("Image","")+" "+item.get("Names","")).lower():
+            targets.append({"id":item["ID"],"label":"容器 "+item["Names"]})
+    return targets
+
+
+def check_nginx(operation):
+    target=operation["target"]
+    prefix=["nginx"] if target=="host" else ["docker","exec",target,"nginx"]
+    message=run(prefix+["-t"])
+    if operation.get("reload"):
+        if target=="host":
+            message+=run(["systemctl","reload","nginx"])
+        else:
+            message+=run(prefix+["-s","reload"])
+    return {"message":message or "nginx configuration test successful"}
 
 def nginx_inventory(config):
     found = {}
@@ -125,7 +145,7 @@ def operate(request, config):
         if expires <= time.monotonic():
             raise ValueError("Administrator browsing session expired; sign in again")
         operation = request["operation"]
-        if operation.get("action") in ("nginx_inventory", "nginx_read_path"):
+        if operation.get("action") in ("nginx_inventory", "nginx_read_path", "nginx_targets"):
             return operate(operation, config)
         if operation.get("action") == "file_page":
             path = pathlib.Path(operation["path"])
@@ -147,6 +167,29 @@ def operate(request, config):
                     continue
             return {"entries":entries,"next":page[-1].name if len(children)>1000 else None,
                     "home_label":"/","workspace":""}
+        if operation.get("action") == "file_range":
+            import base64
+            path=pathlib.Path(operation["path"])
+            validate_write({"action":"file_read","path":str(path)}, config)
+            offset=operation.get("offset",0)
+            if not isinstance(offset,int) or offset<0:
+                raise ValueError("Invalid file offset")
+            descriptor=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(descriptor,"rb") as stream:
+                metadata=os.fstat(stream.fileno())
+                if not S_ISREG(metadata.st_mode):
+                    raise ValueError("Not a regular file")
+                version=f"{metadata.st_ino}:{metadata.st_mtime_ns}:{metadata.st_size}"
+                if operation.get("version") not in (None,version):
+                    raise ValueError("File changed during download; reopen the file")
+                if offset>metadata.st_size:
+                    raise ValueError("Invalid file offset")
+                stream.seek(offset)
+                content=b"" if operation.get("probe") else stream.read(512*1024)
+                after=os.fstat(stream.fileno())
+                if (after.st_size,after.st_mtime_ns)!=(metadata.st_size,metadata.st_mtime_ns):
+                    raise ValueError("File changed during download; reopen the file")
+            return {"data":base64.b64encode(content).decode(),"total":metadata.st_size,"version":version}
         if operation.get("action") == "file_bytes":
             import base64
             path = pathlib.Path(operation["path"])
@@ -168,6 +211,8 @@ def operate(request, config):
         print(json.dumps({"event":"execution","action":approval[1].get("action"),"status":"completed"}), flush=True)
         return result
     root = pathlib.Path(config["nginx_directory"])
+    if action == "nginx_targets":
+        return nginx_targets()
     if action == "nginx_inventory":
         return nginx_inventory(config)
     if action == "nginx_read_path":
@@ -210,6 +255,14 @@ def operate(request, config):
 
 def validate_write(operation, config):
     action = operation.get("action")
+    if action == "nginx_check":
+        if not config.get("full_host_management", False):
+            raise ValueError("Nginx target administration is disabled")
+        if operation.get("target") not in {item["id"] for item in nginx_targets()}:
+            raise ValueError("Nginx target is no longer available")
+        if not isinstance(operation.get("reload"), bool):
+            raise ValueError("Invalid reload option")
+        return
     if action in ("docker_start", "docker_stop", "docker_restart", "docker_remove", "docker_remove_image"):
         target = operation.get("id")
         if not isinstance(target, str) or (config.get("full_host_management", False) and not re.fullmatch(r"(?:sha256:)?[a-fA-F0-9]{64}", target)):
@@ -267,6 +320,8 @@ def validate_write(operation, config):
 def execute_write(operation, config):
     validate_write(operation, config)
     action = operation["action"]
+    if action == "nginx_check":
+        return check_nginx(operation)
     if action == "host_read_session":
         now = time.monotonic()
         for key in [key for key, expiry in READ_SESSIONS.items() if expiry<=now]:

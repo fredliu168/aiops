@@ -39,6 +39,8 @@ class _NginxPanelState extends State<_NginxPanel> {
     'etc/nginx/sites-available',
   ];
   Map<String, List<String>> groups = {};
+  List<Map<String, dynamic>> nginxTargets = [];
+  String? nginxTarget;
   String note = '';
   Map<String, String> hostConfigurationPaths = {};
   bool busy = false;
@@ -70,6 +72,10 @@ class _NginxPanelState extends State<_NginxPanel> {
         'op': 'hostread',
         'operation': {'action': 'nginx_inventory'},
       });
+      final targets = await widget.api.call({
+        'op': 'hostread',
+        'operation': {'action': 'nginx_targets'},
+      });
       final discovered = <String, List<String>>{};
       final paths = <String, String>{};
       for (final entry in names as List) {
@@ -81,6 +87,14 @@ class _NginxPanelState extends State<_NginxPanel> {
       if (mounted)
         setState(() {
           groups = discovered;
+          nginxTargets = (targets as List)
+              .map((item) => Map<String, dynamic>.from(item as Map))
+              .toList();
+          if (!nginxTargets.any((item) => item['id'] == nginxTarget)) {
+            nginxTarget = nginxTargets.length > 1
+                ? nginxTargets[1]['id'] as String
+                : 'host';
+          }
           hostConfigurationPaths = paths;
           note = '宿主机及容器 Nginx 配置';
         });
@@ -204,6 +218,29 @@ class _NginxPanelState extends State<_NginxPanel> {
   }
 
   Future<void> validate(bool reload) async {
+    if (nginxTarget != null) {
+      final operation = <String, Object?>{
+        'action': 'nginx_check',
+        'target': nginxTarget,
+        'reload': reload,
+      };
+      final approval = await confirmAdministratorOperation(
+        context,
+        widget.api,
+        operation,
+      );
+      if (approval == null) return;
+      final result = await widget.api.executeAdministratorOperation(
+        operation,
+        approval['approval'] as String,
+      );
+      if (mounted)
+        setState(() {
+          note =
+              '${reload ? "已检查并重载" : "配置检查通过"}\n${result["result"]["message"]}';
+        });
+      return;
+    }
     if (reload &&
         !await _confirmNginx(
           context,
@@ -233,6 +270,20 @@ class _NginxPanelState extends State<_NginxPanel> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      if (nginxTargets.isNotEmpty)
+        DropdownButton<String>(
+          value: nginxTarget,
+          items: [
+            for (final item in nginxTargets)
+              DropdownMenuItem<String>(
+                value: item['id'] as String,
+                child: Text(item['label'] as String),
+              ),
+          ],
+          onChanged: busy
+              ? null
+              : (value) => setState(() => nginxTarget = value),
+        ),
       Wrap(
         children: [
           action('刷新', Icons.refresh, load),

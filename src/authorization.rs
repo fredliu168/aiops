@@ -193,6 +193,7 @@ pub async fn handle(db: &SqlitePool, request: Request) -> io::Result<Value> {
                 .unwrap_or("");
             if ![
                 "nginx_save_reload",
+                "nginx_check",
                 "docker_start",
                 "docker_stop",
                 "docker_restart",

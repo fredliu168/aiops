@@ -103,6 +103,7 @@ class _FileTransfer {
   final ServerApi api;
   final Map<String, Object?> file;
   String? token;
+  String? administratorVersion;
   Future<({Uint8List bytes, HttpHeaders headers})> request(
     int offset, {
     Uint8List? body,
@@ -152,6 +153,21 @@ class _FileTransfer {
     int offset, {
     bool probe = false,
   }) async {
+    if (api.adminUsername != null) {
+      final result = await api.call({
+        'op': 'range',
+        'path': file['path'],
+        'offset': offset,
+        'probe': probe,
+        'version': administratorVersion,
+      });
+      administratorVersion = result['version'] as String;
+      return (
+        bytes: base64Decode(result['data'] as String),
+        total: (result['total'] as num).toInt(),
+        version: administratorVersion!,
+      );
+    }
     final reply = await request(offset, probe: probe);
     final total = int.tryParse(reply.headers.value('x-total') ?? '');
     final version = reply.headers.value('x-version');

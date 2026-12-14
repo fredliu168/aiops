@@ -49,6 +49,21 @@ class ApprovalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.validate_write({"action": "file_read", "path": "/proc/1/mem"}, self.config)
 
+    def test_nginx_container_check_precedes_reload(self):
+        operation = {"action":"nginx_check","target":"a"*64,"reload":True}
+        with patch.object(agent, "run", return_value="OK") as command:
+            agent.check_nginx(operation)
+            self.assertEqual(command.call_args_list[0].args[0],
+                             ["docker","exec","a"*64,"nginx","-t"])
+            self.assertEqual(command.call_args_list[1].args[0],
+                             ["docker","exec","a"*64,"nginx","-s","reload"])
+        with patch.object(agent, "run", side_effect=ValueError("syntax error")) as command:
+            with self.assertRaises(ValueError):
+                agent.check_nginx(operation)
+            command.assert_called_once()
+
+    @patch.object(agent.os, "O_NOFOLLOW", getattr(agent.os, "O_NOFOLLOW", 0), create=True)
+    @patch.object(agent.os, "O_NONBLOCK", getattr(agent.os, "O_NONBLOCK", 0), create=True)
     def test_browsing_session_pages_and_revokes_without_allowing_writes(self):
         self.config["full_host_management"] = True
         token = agent.execute_write({"action":"host_read_session"}, self.config)["token"]
@@ -61,6 +76,19 @@ class ApprovalTests(unittest.TestCase):
             self.assertEqual(result["entries"][0]["name"], "example.txt")
             self.assertEqual(result["entries"][0]["bytes"], 7)
             self.assertEqual(len(result["entries"][0]["permissions"]), 9)
+            import base64
+            path=str(pathlib.Path(directory,"example.txt"))
+            chunk=agent.operate({
+                "action":"session_read","token":token,
+                "operation":{"action":"file_range","path":path,"offset":0},
+            },self.config)
+            self.assertEqual(base64.b64decode(chunk["data"]),b"example")
+            pathlib.Path(path).write_text("changed content")
+            with self.assertRaises(ValueError):
+                agent.operate({
+                    "action":"session_read","token":token,
+                    "operation":{"action":"file_range","path":path,"offset":0,"version":chunk["version"]},
+                },self.config)
             with self.assertRaises(ValueError):
                 agent.operate({
                     "action":"session_read","token":token,

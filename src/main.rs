@@ -701,6 +701,9 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
             return Ok(serde_json::from_slice(&output.stdout)?);
         }
         Operation::NginxCheck { reload } => {
+            if env::var_os("HOST_AGENT_SOCKET").is_some() {
+                return Err(io::Error::other("请切换管理员账号，选择宿主机或 Nginx 容器后执行配置检查"));
+            }
             let checked = Command::new("nginx").arg("-t").output()?;
             let message = String::from_utf8_lossy(&checked.stderr).trim().to_owned();
             if !checked.status.success() { return Err(io::Error::other(message)); }

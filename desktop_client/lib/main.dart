@@ -428,6 +428,7 @@ class ServerApi {
           [
             'nginx_inventory',
             'nginx_read_path',
+            'nginx_targets',
           ].contains((operation['operation'] as Map?)?['action'])) {
         return call({
           'op': 'hostread',
@@ -441,7 +442,7 @@ class ServerApi {
       }
       final path =
           '/${(operation['path'] as String? ?? '.').replaceAll(RegExp(r'^/+'), '')}';
-      if (op == 'home' || op == 'page' || op == 'read') {
+      if (op == 'home' || op == 'page' || op == 'read' || op == 'range') {
         return call({
           'op': 'hostread',
           'operation': {
@@ -449,7 +450,14 @@ class ServerApi {
             'session': adminSession,
             'token': adminReadToken,
             'operation': {
-              'action': op == 'read' ? 'file_bytes' : 'file_page',
+              'action': op == 'range'
+                  ? 'file_range'
+                  : op == 'read'
+                  ? 'file_bytes'
+                  : 'file_page',
+              'offset': operation['offset'] ?? 0,
+              'probe': operation['probe'] ?? false,
+              'version': operation['version'],
               'path': path,
               'after': operation['after'],
               'hide_hidden': operation['hide_hidden'] ?? false,
