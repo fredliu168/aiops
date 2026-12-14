@@ -1678,7 +1678,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let db = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(4)
+        // SQLite has one writer. Queue application requests in the pool instead
+        // of letting independent connections compete for the write lock.
+        .max_connections(1)
         .connect_with(
             sqlx::sqlite::SqliteConnectOptions::new()
                 .filename(&db_path)

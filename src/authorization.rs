@@ -356,8 +356,7 @@ mod tests {
                 Request::Consume {
                     session: session.clone(),
                     approval: token.clone(),
-                    operation: json!({"action":"docker_remove",
-                    "docker_remove_image","id":"test-container"})
+                    operation: json!({"action":"docker_remove","id":"test-container"})
                 }
             )
             .await

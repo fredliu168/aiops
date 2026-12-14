@@ -41,6 +41,8 @@ Docker、SSH 写操作使用本次授权。Nginx 编辑保存时确认全文和�
 
 ## 测试与维护
 
+SQLite 使用 WAL 和 FULL 同步，应用连接池串行访问数据库。持久数据目录应放在同步写入延迟较低的存储上。192.168.50.108 的运行数据库已迁移到 /var/lib/xingxun-aiops-fred/data，容器仍通过 /data/playground.sqlite3 访问；原 /home/fred 下的数据和旧容器保留作为回滚备份。
+
 192.168.50.108 的隔离验收覆盖 fred UID/GID、SSH 状态、Docker 列表、专用容器审批重启、Nginx 保存重载和错误配置恢复、root 文件保存、版本冲突和审批重放拒绝。SSH 启动授权已验证，测试配置拒绝停止 SSH。
 
 ~~~bash
