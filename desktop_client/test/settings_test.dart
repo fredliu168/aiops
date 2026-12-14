@@ -89,7 +89,7 @@ void main() {
     await tester.pumpWidget(const XingxunDesktopApp());
     await tester.pumpAndSettle();
     expect(find.byTooltip('My servers'), findsWidgets);
-    await tester.tap(find.text('Xingxun AI').first);
+    await tester.tap(find.byTooltip('应用菜单'));
     await tester.pumpAndSettle();
     expect(find.text('Settings'),findsOneWidget);
     expect(

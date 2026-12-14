@@ -37,6 +37,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart'
     show MarkdownBody, MarkdownElementBuilder;
 import 'package:markdown/markdown.dart' as md;
 import 'package:pasteboard/pasteboard.dart';
+import 'package:pdfrx/pdfrx.dart' as pdf;
 import 'package:archive/archive_io.dart' show TarFileEncoder;
 import 'package:flutter/services.dart'
     show
@@ -59,6 +60,7 @@ import 'load_monitor.dart';
 import 'network_monitor.dart';
 
 part 'file_editor.dart';
+part 'pdf_reader.dart';
 part 'files_panel.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';

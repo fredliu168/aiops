@@ -2529,6 +2529,37 @@ class _FilesPanelState extends State<_FilesPanel> {
   Future<void> preview(String name) async {
     valid(name);
     final target = join(relative!, name);
+    if (extensionOf(name) == 'pdf') {
+      final raw = await readWhole(target, 128 * 1024 * 1024);
+      if (!mounted) return;
+      if (raw == null) {
+        await showFileWindow(
+          '查看 $name',
+          (_) => FileUnsupportedWindow(
+            name: name,
+            path: join(home, target),
+            reason: 'PDF 超过 128 MiB，请下载后在本地查看。',
+          ),
+        );
+        return;
+      }
+      setState(() {
+        busy = false;
+        activity = '';
+      });
+      _openFloatingEditor(
+        context,
+        (_, close) => PdfReaderWindow(
+          name: name,
+          path: join(home, target),
+          bytes: raw,
+          onClose: close,
+        ),
+        title: name,
+        iconAsset: 'assets/macos-icons/pdf.png',
+      );
+      return;
+    }
     // 图片：用同一套 mac 窗体查看，不再依赖系统预览。
     if (imageFileExtensions.contains(extensionOf(name))) {
       final raw = await readWhole(target, 128 * 1024 * 1024);
