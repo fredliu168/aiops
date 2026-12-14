@@ -40,6 +40,7 @@ class _NginxPanelState extends State<_NginxPanel> {
   ];
   Map<String, List<String>> groups = {};
   String note = '';
+  Map<String, String> hostConfigurationPaths = {};
   bool busy = false;
   @override
   void initState() {
@@ -67,12 +68,21 @@ class _NginxPanelState extends State<_NginxPanel> {
     try {
       final names = await widget.api.call({
         'op': 'hostread',
-        'operation': {'action': 'nginx_list'},
+        'operation': {'action': 'nginx_inventory'},
       });
+      final discovered = <String, List<String>>{};
+      final paths = <String, String>{};
+      for (final entry in names as List) {
+        final directory = entry['directory'] as String;
+        final name = entry['name'] as String;
+        (discovered[directory] ??= []).add(name);
+        paths['$directory/$name'] = entry['path'] as String;
+      }
       if (mounted)
         setState(() {
-          groups = {'etc/nginx/conf.d': (names as List).cast<String>()};
-          note = '宿主机 Nginx 配置';
+          groups = discovered;
+          hostConfigurationPaths = paths;
+          note = '宿主机及容器 Nginx 配置';
         });
       return;
     } catch (_) {
@@ -119,13 +129,37 @@ class _NginxPanelState extends State<_NginxPanel> {
   Future<void> edit([String? path]) async {
     Uint8List? bytes;
     if (path != null) {
-      if (note == '宿主机 Nginx 配置') {
+      if (hostConfigurationPaths.containsKey(path)) {
         final result = await widget.api.call({
           'op': 'hostread',
-          'operation': {'action': 'nginx_read', 'name': path.split('/').last},
+          'operation': {
+            'action': 'nginx_read_path',
+            'path': hostConfigurationPaths[path],
+          },
         });
         if (!mounted) return;
         final text = result['text'] as String;
+        final sourcePath = hostConfigurationPaths[path]!;
+        if (sourcePath.startsWith('docker:')) {
+          await showMacDialog<void>(
+            context: context,
+            builder: (context) => MacDialog(
+              title: Text(path),
+              content: SizedBox(
+                width: 720,
+                height: 480,
+                child: SingleChildScrollView(child: SelectableText(text)),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          );
+          return;
+        }
         _openFloatingEditor(
           context,
           (_, _) => _NginxEditor(
@@ -134,6 +168,7 @@ class _NginxPanelState extends State<_NginxPanel> {
             bytes: Uint8List.fromList(utf8.encode(text)),
             text: text,
             hostVersion: result['version'] as String,
+            hostPath: result['write_path'] as String? ?? sourcePath,
           ),
           title: path.split('/').last,
           onClosed: (saved) {
@@ -288,8 +323,10 @@ class _NginxEditor extends StatefulWidget {
     this.bytes,
     required this.text,
     this.hostVersion,
+    this.hostPath,
   });
   final String? hostVersion;
+  final String? hostPath;
   final ServerApi api;
   final String? path;
   final String text;
@@ -333,7 +370,8 @@ class _NginxEditorState extends State<_NginxEditor> {
     if (hostVersion != null) {
       final content = append ? utf8.decode(savedBytes) + text : text;
       final operation = <String, Object?>{
-        'action': 'nginx_save_reload',
+        'action': widget.hostPath == null ? 'nginx_save_reload' : 'file_save',
+        if (widget.hostPath != null) 'path': widget.hostPath,
         'name': savedPath!.split('/').last,
         'version': hostVersion,
         'text': content,

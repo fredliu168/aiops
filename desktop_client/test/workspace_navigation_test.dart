@@ -34,7 +34,90 @@ class NavigationApi extends Fake implements ServerApi {
   };
 }
 
+class AdministratorNavigationApi extends NavigationApi {
+  @override
+  ServerProfile get profile => const ServerProfile(id:'test',name:'test',origin:'https://localhost');
+  String? username;
+  final loadedModes = <bool>[];
+  @override
+  String? get adminUsername => username;
+  @override
+  String? get adminSession => username == null ? null : 'session';
+  @override
+  Future<dynamic> Function(Map<String, Object?>)? privilegedSave;
+  @override
+  Future<void> loginAdministrator(String username, String password) async {
+    this.username = username;
+  }
+
+  @override
+  Future<void> logoutAdministrator() async {
+    username = null;
+  }
+
+  @override
+  Future<dynamic> call(
+    Map<String, Object?> operation, {
+    String prefix = '',
+  }) async {
+    if (operation['op'] == 'home') {
+      loadedModes.add(username != null);
+      return {
+        'entries': [],
+        'workspace': '',
+        'home_label': username == null ? '/home/fred' : '/',
+      };
+    }
+    return super.call(operation, prefix: prefix);
+  }
+}
+
 void main() {
+  testWidgets(
+    'administrator login automatically reloads the root file manager',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const profile = ServerProfile(
+        id: 'test',
+        name: 'test',
+        origin: 'https://localhost',
+        rememberSecret: true,
+      );
+      SharedPreferences.setMockInitialValues({
+        'xingxun.desktop.servers.v1': jsonEncode([profile.toJson()]),
+      });
+      FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
+      final api = AdministratorNavigationApi();
+      await tester.pumpWidget(
+        MaterialApp(home: DesktopHome(createApi: (_, _) => api)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('点击连接管理'));
+      await tester.pumpAndSettle();
+      expect(api.loadedModes.last, isFalse);
+      await tester.tap(find.byTooltip('应用菜单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('切换管理员账号'));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(
+        of: find.byType(MacDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.at(0), 'admin');
+      await tester.enterText(fields.at(1), 'test-password');
+      await tester.tap(find.text('登录'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(api.loadedModes.last, isTrue);
+      expect(api.username, 'admin');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('saving a TLS exception reconnects the active server', (
     tester,
   ) async {

@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import pathlib
 import unittest
+import tempfile
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
@@ -13,6 +14,7 @@ spec.loader.exec_module(agent)
 class ApprovalTests(unittest.TestCase):
     def setUp(self):
         agent.APPROVALS.clear()
+        agent.READ_SESSIONS.clear()
         agent.ATTEMPTS.clear()
         salt = bytes.fromhex("12" * 16)
         self.config = {
@@ -46,6 +48,30 @@ class ApprovalTests(unittest.TestCase):
             agent.validate_write({"action": "docker_restart", "id": "--privileged"}, self.config)
         with self.assertRaises(ValueError):
             agent.validate_write({"action": "file_read", "path": "/proc/1/mem"}, self.config)
+
+    def test_browsing_session_pages_and_revokes_without_allowing_writes(self):
+        self.config["full_host_management"] = True
+        token = agent.execute_write({"action":"host_read_session"}, self.config)["token"]
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, "example.txt").write_text("example")
+            result = agent.operate({
+                "action":"session_read","token":token,
+                "operation":{"action":"file_page","path":directory},
+            }, self.config)
+            self.assertEqual(result["entries"][0]["name"], "example.txt")
+            self.assertEqual(result["entries"][0]["bytes"], 7)
+            self.assertEqual(len(result["entries"][0]["permissions"]), 9)
+            with self.assertRaises(ValueError):
+                agent.operate({
+                    "action":"session_read","token":token,
+                    "operation":{"action":"file_save","path":str(pathlib.Path(directory,"example.txt"))},
+                }, self.config)
+            agent.operate({"action":"session_close","token":token}, self.config)
+            with self.assertRaises(ValueError):
+                agent.operate({
+                    "action":"session_read","token":token,
+                    "operation":{"action":"file_page","path":directory},
+                }, self.config)
 
     def test_ticket_executes_once(self):
         ticket = self.approve()

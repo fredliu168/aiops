@@ -14,9 +14,11 @@ import socketserver
 import struct
 import re
 import itertools
+from stat import filemode
 import subprocess
 
 APPROVALS = {}
+READ_SESSIONS = {}
 ATTEMPTS = []
 LOCK = threading.Lock()
 
@@ -39,6 +41,53 @@ def nginx_file(root, name):
         raise ValueError("Symbolic links are not managed")
     return path
 
+
+
+def nginx_inventory(config):
+    found = {}
+    roots = [pathlib.Path("/etc/nginx"), pathlib.Path(config["nginx_directory"])]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            if path.is_file() and (".conf" in path.name or path.suffix == ".template" or path.name == "mime.types"
+                                   or "sites-enabled" in path.parts or "sites-available" in path.parts):
+                found[str(path)] = {"path":str(path),"name":path.name,"directory":str(path.parent),"source":"host"}
+    containers = [
+        json.loads(line) for line in run(["docker","container","ls","--no-trunc","--format","{{json .}}"]).splitlines()
+    ]
+    for container in containers:
+        if "nginx" not in (container.get("Image","")+" "+container.get("Names","")).lower():
+            continue
+        identifier = container["ID"]
+        try:
+            details = json.loads(run(["docker", "inspect", identifier]))[0]
+            for mount in details.get("Mounts", []):
+                if not mount["Destination"].startswith("/etc/nginx"):
+                    continue
+                source = pathlib.Path(mount["Source"])
+                candidates = source.rglob("*") if source.is_dir() else [source]
+                for path in candidates:
+                    if path.is_file() and (".conf" in path.name or path.suffix == ".template"):
+                        found[str(path)] = {
+                            "path":str(path), "name":path.name,
+                            "directory":container["Names"]+" [host]:"+str(path.parent),
+                            "source":"host",
+                        }
+        except Exception:
+            pass
+        try:
+            output = run(["docker","exec",identifier,"nginx","-T"])
+        except Exception:
+            continue
+        for location in re.findall(r"^# configuration file (.+):$", output, re.M):
+            if not location.startswith("/"):
+                continue
+            key = "docker:"+identifier+":"+location
+            found[key]={"path":key,"name":pathlib.PurePosixPath(location).name,
+                        "directory":container["Names"]+":"+str(pathlib.PurePosixPath(location).parent),
+                        "source":"docker"}
+    return list(found.values())
 
 def operate(request, config):
     action = request.get("action")
@@ -68,6 +117,44 @@ def operate(request, config):
                 raise ValueError("Too many pending approvals")
             APPROVALS[ticket] = (now + 60, operation)
         return {"ticket": ticket}
+    if action == "session_close":
+        READ_SESSIONS.pop(request.get("token", ""), None)
+        return True
+    if action == "session_read":
+        expires = READ_SESSIONS.get(request.get("token", ""), 0)
+        if expires <= time.monotonic():
+            raise ValueError("Administrator browsing session expired; sign in again")
+        operation = request["operation"]
+        if operation.get("action") in ("nginx_inventory", "nginx_read_path"):
+            return operate(operation, config)
+        if operation.get("action") == "file_page":
+            path = pathlib.Path(operation["path"])
+            validate_write({"action":"file_list","path":str(path)}, config)
+            children = sorted(path.iterdir(), key=lambda item:item.name)
+            after = operation.get("after")
+            children = [child for child in children if (not after or child.name > after) and
+                        (not operation.get("hide_hidden") or not child.name.startswith("."))]
+            page = children[:1000]
+            entries = []
+            for child in page:
+                try:
+                    stat = child.stat()
+                    entries.append({"name":child.name, "kind":"dir" if child.is_dir() else "file",
+                                    "bytes":stat.st_size if child.is_file() else None,
+                                    "modified":int(stat.st_mtime),
+                                    "permissions":filemode(stat.st_mode)[1:]})
+                except OSError:
+                    continue
+            return {"entries":entries,"next":page[-1].name if len(children)>1000 else None,
+                    "home_label":"/","workspace":""}
+        if operation.get("action") == "file_bytes":
+            import base64
+            path = pathlib.Path(operation["path"])
+            validate_write({"action":"file_read","path":str(path)}, config)
+            if path.stat().st_size>1024*1024:
+                raise ValueError("Use the privileged file editor for large files")
+            return {"data":base64.b64encode(path.read_bytes()).decode()}
+        raise ValueError("Read-only session does not allow this operation")
     if action == "execute":
         with LOCK:
             approval = APPROVALS.pop(request.get("ticket", ""), None)
@@ -81,6 +168,23 @@ def operate(request, config):
         print(json.dumps({"event":"execution","action":approval[1].get("action"),"status":"completed"}), flush=True)
         return result
     root = pathlib.Path(config["nginx_directory"])
+    if action == "nginx_inventory":
+        return nginx_inventory(config)
+    if action == "nginx_read_path":
+        path = request.get("path")
+        entries = {entry["path"]:entry for entry in nginx_inventory(config)}
+        if path not in entries:
+            raise ValueError("Configuration is outside discovered Nginx sources")
+        if path.startswith("docker:"):
+            _, identifier, location = path.split(":",2)
+            content = run(["docker","exec",identifier,"cat",location])
+        else:
+            target=pathlib.Path(path)
+            if target.stat().st_size>1024*1024:
+                raise ValueError("Configuration too large")
+            content=target.read_bytes().decode()
+        return {"text":content,"version":hashlib.sha256(content.encode()).hexdigest(),
+                "write_path":None if path.startswith("docker:") else str(pathlib.Path(path).resolve())}
     if action == "status":
         units = {}
         for unit in UNITS:
@@ -99,7 +203,7 @@ def operate(request, config):
         path = nginx_file(root, request.get("name"))
         if path.stat().st_size > 1024 * 1024:
             raise ValueError("Configuration too large")
-        content = path.read_text()
+        content = path.read_bytes().decode()
         return {"text": content, "version": hashlib.sha256(content.encode()).hexdigest()}
     raise ValueError("Operation is not enabled")
 
@@ -118,6 +222,10 @@ def validate_write(operation, config):
             raise ValueError("Invalid SSH unit")
         if action == "ssh_stop" and not config.get("allow_ssh_stop", False):
             raise ValueError("Stopping SSH requires host configuration")
+        return
+    if action == "host_read_session":
+        if not config.get("full_host_management", False):
+            raise ValueError("Full host management is disabled")
         return
     if action == "file_list":
         if not config.get("full_host_management", False):
@@ -159,6 +267,15 @@ def validate_write(operation, config):
 def execute_write(operation, config):
     validate_write(operation, config)
     action = operation["action"]
+    if action == "host_read_session":
+        now = time.monotonic()
+        for key in [key for key, expiry in READ_SESSIONS.items() if expiry<=now]:
+            del READ_SESSIONS[key]
+        if len(READ_SESSIONS)>=256:
+            raise ValueError("Too many browsing sessions")
+        token=secrets.token_hex(32)
+        READ_SESSIONS[token]=now+3600
+        return {"token":token}
     if action == "file_list":
         path = pathlib.Path(operation["path"])
         children = list(itertools.islice(path.iterdir(), 1001))

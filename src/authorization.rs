@@ -42,6 +42,14 @@ fn denied() -> io::Error {
     io::Error::other("认证或授权无效，请重新登录并确认操作")
 }
 
+pub async fn require_administrator(db: &SqlitePool, session: &str) -> io::Result<()> {
+    let (_, _, role, _) = identity(db, session).await?;
+    if role != "admin" {
+        return Err(denied());
+    }
+    Ok(())
+}
+
 pub async fn initialize(db: &SqlitePool) -> io::Result<()> {
     for statement in [
         "CREATE TABLE IF NOT EXISTS desktop_host_tickets(approval_hash TEXT PRIMARY KEY,ticket TEXT NOT NULL)",
@@ -195,6 +203,7 @@ pub async fn handle(db: &SqlitePool, request: Request) -> io::Result<Value> {
                 "file_save",
                 "file_read",
                 "file_list",
+                "host_read_session",
             ]
             .contains(&action)
                 || operation.to_string().len() > 1024 * 1024

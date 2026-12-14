@@ -283,6 +283,8 @@ class ServerApi {
   late final HttpClient _http;
   String? adminSession;
   String? adminUsername;
+  String? adminReadToken;
+  Future<dynamic> Function(Map<String, Object?>)? privilegedSave;
 
   Future<void> loginAdministrator(String username, String password) async {
     final result = await call({
@@ -302,10 +304,34 @@ class ServerApi {
     }
     adminSession = result['session'] as String;
     adminUsername = result['username'] as String;
+    try {
+      final operation = <String, Object?>{'action': 'host_read_session'};
+      final approval = await approveAdministratorOperation(operation, password);
+      final executed = await executeAdministratorOperation(
+        operation,
+        approval['approval'] as String,
+      );
+      adminReadToken = executed['result']['token'] as String;
+    } catch (_) {
+      await logoutAdministrator();
+      rethrow;
+    }
   }
 
   Future<void> logoutAdministrator() async {
     final session = adminSession;
+    final readToken = adminReadToken;
+    adminReadToken = null;
+    if (readToken != null) {
+      try {
+        await call({
+          'op': 'hostread',
+          'operation': {'action': 'session_close', 'token': readToken},
+        });
+      } catch (_) {
+        /* The local capability is discarded even if the server is unreachable. */
+      }
+    }
     adminSession = null;
     adminUsername = null;
     if (session != null) {
@@ -396,6 +422,78 @@ class ServerApi {
     Map<String, Object?> operation, {
     String prefix = '',
   }) async {
+    if (adminReadToken != null && prefix.isEmpty) {
+      final op = operation['op'];
+      if (op == 'hostread' &&
+          [
+            'nginx_inventory',
+            'nginx_read_path',
+          ].contains((operation['operation'] as Map?)?['action'])) {
+        return call({
+          'op': 'hostread',
+          'operation': {
+            'action': 'session_read',
+            'session': adminSession,
+            'token': adminReadToken,
+            'operation': operation['operation'],
+          },
+        });
+      }
+      final path =
+          '/${(operation['path'] as String? ?? '.').replaceAll(RegExp(r'^/+'), '')}';
+      if (op == 'home' || op == 'page' || op == 'read') {
+        return call({
+          'op': 'hostread',
+          'operation': {
+            'action': 'session_read',
+            'session': adminSession,
+            'token': adminReadToken,
+            'operation': {
+              'action': op == 'read' ? 'file_bytes' : 'file_page',
+              'path': path,
+              'after': operation['after'],
+              'hide_hidden': operation['hide_hidden'] ?? false,
+            },
+          },
+        });
+      }
+      if (op == 'edit' || op == 'upload') {
+        String text;
+        if (op == 'upload') {
+          text = utf8.decode(base64Decode(operation['data'] as String));
+        } else {
+          text = operation['text'] as String;
+          if (operation['append'] == true) {
+            final original = await call({
+              'op': 'read',
+              'path': operation['path'],
+            });
+            text = utf8.decode(base64Decode(original['data'] as String)) + text;
+          }
+        }
+        final save = <String, Object?>{
+          'action': 'file_save',
+          'path': path,
+          'text': text,
+          'version':
+              operation['original'] ?? sha256.convert(<int>[]).toString(),
+        };
+        if (privilegedSave == null) throw StateError('请重新登录管理员');
+        await privilegedSave!(save);
+        return true;
+      }
+      if ([
+        'mkdir',
+        'delete',
+        'rename',
+        'move',
+        'part',
+        'range',
+        'save',
+      ].contains(op)) {
+        throw StateError('管理员模式请使用宿主机文件编辑入口执行此操作');
+      }
+    }
     var stage = 'TLS 握手 / 请求挑战';
     try {
       final offer = await _request('$prefix/v1/challenge');
@@ -532,6 +630,7 @@ class _DesktopHomeState extends State<DesktopHome> {
   final _online = <String, bool?>{};
   List<ServerProfile> _servers = [];
   ServerProfile? _activeServer;
+  int _fileIdentityGeneration = 0;
   ServerApi? _api;
   Map<String, dynamic>? _status;
   String _section = 'servers';
@@ -1001,6 +1100,19 @@ class _DesktopHomeState extends State<DesktopHome> {
                           username.text.trim(),
                           password.text,
                         );
+                        api.privilegedSave = (operation) async {
+                          if (!mounted) throw StateError('窗口已关闭');
+                          final approval = await confirmAdministratorOperation(
+                            context,
+                            api,
+                            operation,
+                          );
+                          if (approval == null) throw StateError('操作已取消');
+                          return api.executeAdministratorOperation(
+                            operation,
+                            approval['approval'] as String,
+                          );
+                        };
                         password.clear();
                         if (dialogContext.mounted) Navigator.pop(dialogContext);
                       } catch (failure) {
@@ -1025,7 +1137,18 @@ class _DesktopHomeState extends State<DesktopHome> {
     await Future<void>.delayed(const Duration(milliseconds: 400));
     username.dispose();
     password.dispose();
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {
+        if (api.adminUsername != null) _fileIdentityGeneration++;
+      });
+      if (api.adminUsername != null) {
+        if (context.findAncestorStateOfType<_AppState>()?.desktop == true) {
+          _openSection('files');
+        } else {
+          setState(() => _section = 'files');
+        }
+      }
+    }
   }
 
   Future<void> _managedHostFile([String initialPath = '/']) async {
@@ -1318,9 +1441,16 @@ class _DesktopHomeState extends State<DesktopHome> {
     return Padding(
       padding: section == 'shell' ? EdgeInsets.zero : const EdgeInsets.all(8),
       child: switch (section) {
-        'files' => _FilesPanel(api: api, notify: _message),
+        'files' => _FilesPanel(
+          key: ValueKey('${api.adminUsername}:$_fileIdentityGeneration'),
+          api: api,
+          notify: _message,
+        ),
         'docker' => DockerPanel(api: api, notify: _message),
-        'nginx' => _NginxPanel(api: api),
+        'nginx' => _NginxPanel(
+          key: ValueKey('${api.adminUsername}:$_fileIdentityGeneration'),
+          api: api,
+        ),
         'playground' => PlaygroundPanel(api: api, notify: _message),
         'shell' => _ShellPanel(
           api: api,
@@ -1878,8 +2008,19 @@ class _DesktopHomeState extends State<DesktopHome> {
                   ),
                 if (_section != 'shell' && _section != 'playground')
                   switch (_section) {
-                    'files' => _FilesPanel(api: _api!, notify: _message),
-                    'nginx' => _NginxPanel(key: ObjectKey(_api), api: _api!),
+                    'files' => _FilesPanel(
+                      key: ValueKey(
+                        '${_api!.adminUsername}:$_fileIdentityGeneration',
+                      ),
+                      api: _api!,
+                      notify: _message,
+                    ),
+                    'nginx' => _NginxPanel(
+                      key: ValueKey(
+                        '${_api!.adminUsername}:$_fileIdentityGeneration',
+                      ),
+                      api: _api!,
+                    ),
                     'system' => PortsPanel(api: _api!),
                     'browser' => BrowserPanel(api: _api!),
                     'docker' => DockerPanel(api: _api!, notify: _message),

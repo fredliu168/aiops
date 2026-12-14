@@ -245,7 +245,17 @@ async fn call(
             Ok(Operation::Admin { request }) => authorization::handle(&app.db, request).await,
             Ok(Operation::HostRead { operation }) => {
                 let action = operation.get("action").and_then(Value::as_str);
-                if !matches!(action, Some("status" | "docker_containers" | "docker_images" | "nginx_list" | "nginx_read")) {
+                let authorization = if action == Some("session_read") {
+                    authorization::require_administrator(
+                        &app.db,
+                        operation.get("session").and_then(Value::as_str).unwrap_or(""),
+                    ).await
+                } else {
+                    Ok(())
+                };
+                if let Err(error) = authorization {
+                    Err(error)
+                } else if !matches!(action, Some("status" | "docker_containers" | "docker_images" | "nginx_list" | "nginx_read" | "session_read" | "session_close")) {
                     Err(io::Error::other("不支持的只读操作"))
                 } else {
                     tokio::task::spawn_blocking(move || host_agent::request(&operation))
