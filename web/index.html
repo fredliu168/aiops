@@ -202,12 +202,92 @@ main:has(#home:not([hidden])){max-width:none;margin:0;padding:0}
 #host-home-grid{position:relative;z-index:1;max-width:1240px;margin:0 auto;padding:0 30px 36px}.host-home-heading{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:18px}.host-home-heading h2{margin:0;color:#edf1ff;font-size:20px}.host-home-heading p{margin:4px 0 0;color:#8491ab;font-size:12px}.host-add{border:1px solid #778bd0;border-radius:7px;background:#aebdff;color:#111a32;padding:9px 13px;font-weight:650}.host-home-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.host-home-card{position:relative;min-height:154px;padding:17px;border:1px solid #7888b52e;border-radius:10px;background:linear-gradient(145deg,#121c31,#0c1322);color:#e9efff;text-align:left;transition:transform .16s,border-color .16s,background .16s}.host-home-card:hover{transform:translateY(-2px);border-color:#8298e880;background:linear-gradient(145deg,#192644,#10192b)}.host-home-icon{display:grid;place-items:center;width:39px;height:39px;margin-bottom:15px;border:1px solid #8195e352;border-radius:9px;background:#778de21a;color:#afbefc;font-size:20px}.host-home-card strong{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}.host-home-card small{display:block;margin-top:4px;color:#8794af;font:11px ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.host-home-card em{position:absolute;top:18px;right:17px;color:#65728d;font-size:11px;font-style:normal}.host-home-empty{grid-column:1/-1;padding:25px;border:1px dashed #6e7fa644;border-radius:10px;color:#929fba;text-align:center;background:#10182780}.host-home-empty button{margin-left:8px;border:0;background:none;color:#b8c5ff;text-decoration:underline;cursor:pointer}@media(max-width:760px){.host-home-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){#host-home-grid{padding-inline:18px}.host-home-cards{gap:9px}.host-home-card{min-height:137px;padding:13px}.host-home-card em{top:14px;right:13px}.host-home-heading{align-items:start;flex-direction:column}}
 @media(max-width:850px){.home-hero{grid-template-columns:1fr;padding-top:60px;gap:4px}.home-copy h1{max-width:680px}.home-visual{min-height:350px}.home-proof-inner{gap:12px}.home-proof-item{align-items:flex-start}.home-lower{align-items:flex-start;flex-direction:column}.home-capabilities{justify-content:flex-start}}
 @media(max-width:600px){.home-nav{height:68px;padding:0 18px}.home-brand{font-size:15px}.home-brand img{width:32px;height:32px}.home-nav-label{display:none}.home-enter{padding:8px 10px;font-size:12px}.home-hero{padding:51px 20px 25px;gap:2px}.home-copy h1{font-size:44px;margin:20px 0 16px}.home-lead{font-size:14px}.home-actions{margin-top:25px;gap:12px;flex-wrap:wrap}.home-primary{padding:11px 13px;gap:16px;font-size:13px}.home-caption{font-size:10px}.home-visual{min-height:300px}.home-grid-glow{width:300px;height:300px}.home-orbit{width:320px;height:210px}.home-orbit-two{width:285px;height:190px}.home-core{width:150px;height:150px}.home-core img{width:56px;height:56px}.home-core-label{bottom:20px;font-size:8px}.home-float{right:0;top:25px;padding:8px 9px;font-size:9px}.home-node{left:0;bottom:24px;padding:9px 10px}.home-proof-inner{grid-template-columns:1fr;padding:18px 20px;gap:14px}.home-proof-item{align-items:center}.home-proof-icon{width:30px;height:30px}.home-lower{padding:31px 20px 20px}.home-capabilities{gap:6px}.home-capability{font-size:10px}.home-footer{padding:14px 20px 20px;gap:10px;flex-wrap:wrap;font-size:10px}}
+
+/* Product home: restrained, bright, editorial layout. */
+body:has(#home:not([hidden])){background:#fff;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+#home{--home-muted:#6e6e73;min-height:100vh;background:#fff;color:#1d1d1f}
+#home:before{display:none}
+.home-nav{height:58px;max-width:1080px;padding:0 24px}
+.home-brand{gap:9px;color:#1d1d1f;font-size:15px;font-weight:650;letter-spacing:-.01em}
+.home-brand img{width:29px;height:29px;filter:none}
+.home-nav-label{margin-left:18px;color:#6e6e73;font-size:11px;letter-spacing:.13em}
+.home-enter{padding:8px 13px;border:0;border-radius:20px;background:#0071e3;color:#fff;font-size:12px;font-weight:500}
+.home-enter:hover{border-color:transparent;background:#0077ed}
+.home-enter span{color:#fff}
+.home-hero{max-width:1080px;min-height:0;padding:86px 24px 58px;grid-template-columns:1.04fr .96fr;gap:42px}
+.home-eyebrow{color:#6e6e73;font-size:11px;letter-spacing:.14em}
+.home-eyebrow:before{background:#0071e3}
+.home-copy h1{margin:17px 0 18px;color:#1d1d1f;font-size:clamp(48px,6.2vw,78px);font-weight:650;line-height:1.04;letter-spacing:-.065em}
+.home-copy h1 em{color:#0071e3}
+.home-lead{max-width:460px;color:#6e6e73;font-size:17px;line-height:1.7}
+.home-visual{min-height:350px;border-radius:28px;background:linear-gradient(145deg,#f5f5f7,#eceef2);overflow:hidden}
+.home-grid-glow{width:350px;height:350px;background:radial-gradient(circle,#c9d9ffb8,transparent 68%)}
+.home-orbit{width:365px;height:225px;border-color:#8da5d447}
+.home-orbit:after{background:#0071e3;box-shadow:0 0 0 5px #0071e31a,0 0 18px #0071e355}
+.home-orbit-two{width:310px;height:195px;border-color:#8da5d42e}
+.home-core{width:170px;height:170px;border:1px solid #ffffff;background:radial-gradient(circle at 35% 28%,#fff,#e4eaff 76%);box-shadow:0 16px 55px #526da52c}
+.home-core:before,.home-core:after{border-color:#8da5d42b}
+.home-core img{width:66px;height:66px;filter:none}
+.home-core-label{bottom:25px;color:#6e6e73;font-size:8px;letter-spacing:.18em}
+.home-float,.home-node{border:1px solid #e2e2e7;border-radius:12px;background:#ffffffed;color:#6e6e73;box-shadow:0 8px 24px #1d1d1f0d}
+.home-float strong{color:#1d1d1f}
+.home-node small{color:#6e6e73}
+.home-node strong{color:#1d1d1f}
+.home-node span{color:#16834a}
+#host-home-grid{max-width:1080px;padding:20px 24px 54px}
+.host-home-heading{align-items:center;margin-bottom:20px}
+.host-home-heading h2{color:#1d1d1f;font-size:27px;font-weight:650;letter-spacing:-.035em}
+.host-home-heading p{color:#6e6e73;font-size:13px}
+.host-add{border:0;border-radius:20px;background:#0071e3;color:white;padding:10px 16px;font-weight:550}
+.host-add:hover{background:#0077ed}
+.host-home-cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.host-home-card{min-height:158px;padding:20px;border:1px solid #e5e5ea;border-radius:16px;background:#fff;color:#1d1d1f;box-shadow:0 3px 12px #1d1d1f08}
+.host-home-card:hover{transform:translateY(-3px);border-color:#c9d8f5;background:#fbfcff;box-shadow:0 12px 30px #1d1d1f10}
+.host-home-icon{width:40px;height:40px;border:0;border-radius:12px;background:#f2f6ff;color:#0071e3}
+.host-home-card small{color:#6e6e73}
+.host-home-card em{color:#86868b}
+.host-home-empty{border:1px dashed #d2d2d7;border-radius:16px;background:#fafafa;color:#6e6e73}
+.host-home-empty button{color:#0071e3}
+.home-lower{max-width:1080px;padding:26px 24px 36px;border-top:1px solid #e5e5ea}
+.home-lower-title{color:#6e6e73;font-size:10px;letter-spacing:.14em}
+.home-capabilities{gap:8px}
+.home-capability{padding:7px 11px;border:1px solid #e5e5ea;border-radius:18px;color:#424245;font-size:11px;background:#fafafa}
+.home-footer{max-width:1080px;padding:17px 24px 24px;border-top:1px solid #e5e5ea;color:#86868b}
+.home-visual{min-height:390px;padding:22px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 100%,#dce8ff 0,transparent 66%),linear-gradient(145deg,#f7f8fa,#edf0f5);overflow:visible}
+.mac-window{width:min(100%,510px);overflow:hidden;border:1px solid #3d4845;border-radius:15px;background:#111816;color:#f2f7f4;box-shadow:0 30px 75px #26352f35,0 4px 14px #26352f1a;transform:perspective(1100px) rotateY(-5deg) rotateX(2deg)}
+.mac-titlebar{height:38px;display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;padding:0 14px;border-bottom:1px solid #28332f;background:#161e1b}
+.mac-lights{display:flex;gap:6px}.mac-lights i{width:7px;height:7px;border-radius:50%;background:#ff6259}.mac-lights i:nth-child(2){background:#ffbd44}.mac-lights i:nth-child(3){background:#30c76d}
+.mac-title{justify-self:center;color:#93a69c;font:600 9px ui-monospace,SFMono-Regular,monospace;letter-spacing:.05em;white-space:nowrap}
+.mac-window-body{display:grid;grid-template-columns:42px minmax(0,1fr);min-height:280px}
+.mac-sidebar{display:flex;flex-direction:column;align-items:center;gap:15px;padding-top:18px;border-right:1px solid #26312d;background:#141c19}
+.mac-sidebar span{width:12px;height:9px;border-radius:3px;background:#43534c}.mac-sidebar span:first-child{width:15px;height:15px;margin-bottom:3px;background:#5dd19b;clip-path:polygon(50% 0,62% 36%,100% 20%,72% 50%,100% 80%,62% 64%,50% 100%,38% 64%,0 80%,28% 50%,0 20%,38% 36%)}
+.mac-dashboard{min-width:0;padding:17px 19px 13px}
+.mac-dash-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px}.mac-dash-head strong{font-size:12px;font-weight:650;letter-spacing:-.02em}.mac-live{display:flex;align-items:center;gap:5px;color:#91a198;font-size:8px;white-space:nowrap}.mac-live i{width:5px;height:5px;border-radius:50%;background:#55d698;box-shadow:0 0 8px #55d698}
+.mac-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.mac-metric{min-width:0;padding:10px 9px 8px;border:1px solid #2b3933;border-radius:7px;background:linear-gradient(145deg,#1a2722,#17211e)}.mac-metric small{display:block;color:#8b9d93;font-size:8px}.mac-metric strong{display:block;margin:3px 0 7px;color:#e5f0e9;font-size:17px;line-height:1}.mac-meter{height:3px;border-radius:4px;background:#34443c;overflow:hidden}.mac-meter i{display:block;width:var(--meter,42%);height:100%;border-radius:4px;background:linear-gradient(90deg,#278b60,#59d496)}
+.mac-chart{height:97px;margin-top:13px;padding:12px 2px 0;border-bottom:1px solid #314038;display:flex;align-items:end;gap:4px;background:repeating-linear-gradient(to bottom,transparent 0 23px,#27342e 24px,#27342e 25px,transparent 26px 26px)}.mac-chart i{flex:1;min-width:2px;height:var(--bar);border-radius:3px 3px 0 0;background:linear-gradient(180deg,#53c98d,#236b4e);opacity:.9}
+.mac-services{padding-top:8px}.mac-service{display:flex;align-items:center;gap:7px;min-height:22px;border-bottom:1px solid #25312b;color:#c3d0c8;font-size:8px}.mac-service:last-child{border:0}.mac-service i{width:5px;height:5px;border-radius:50%;background:#52ca90}.mac-service small{margin-left:auto;color:#84958b;font-size:7px}
+.mac-window{border-color:#d8dce3;background:#fff;color:#1d1d1f;box-shadow:0 30px 75px #26354f24,0 4px 14px #26354f12}
+.mac-titlebar{border-bottom-color:#e7e8eb;background:#f7f7f8}
+.mac-title{color:#777b82}
+.mac-window-body{background:#fff}
+.mac-sidebar{border-right-color:#e9eaed;background:#fafafa}
+.mac-sidebar span{background:#d6d9de}.mac-sidebar span:first-child{background:#16834a}
+.mac-dashboard{background:#fff}
+.mac-dash-head strong{color:#1d1d1f}.mac-live{color:#6e6e73}
+.mac-metric{border-color:#e7e9ed;background:linear-gradient(145deg,#fff,#f8f9fb)}
+.mac-metric small{color:#777b82}.mac-metric strong{color:#1d1d1f}
+.mac-meter{background:#e6e8eb}.mac-meter i{background:linear-gradient(90deg,#16834a,#35b879)}
+.mac-chart{border-bottom-color:#e2e5e8;background:repeating-linear-gradient(to bottom,transparent 0 23px,#f0f1f3 24px,#f0f1f3 25px,transparent 26px 26px)}
+.mac-chart i{background:linear-gradient(180deg,#69c995,#27935e)}
+.mac-service{border-bottom-color:#eceef0;color:#36383b}.mac-service i{background:#2eaa68}.mac-service small{color:#86888d}
+@media(max-width:850px){.home-hero{padding-top:65px;grid-template-columns:1fr;gap:24px}.home-visual{min-height:330px}}
+@media(max-width:600px){.home-nav{height:58px;padding:0 18px}.home-brand{font-size:14px}.home-brand img{width:27px;height:27px}.home-enter{padding:8px 12px}.home-hero{padding:55px 20px 30px}.home-copy h1{font-size:52px;margin:18px 0 14px}.home-lead{font-size:15px}.home-visual{min-height:285px;border-radius:22px}.home-core{width:145px;height:145px}.home-core img{width:56px;height:56px}.home-orbit{width:300px;height:190px}.home-orbit-two{width:265px;height:175px}.home-float{top:18px}.home-node{bottom:18px}#host-home-grid{padding:12px 20px 38px}.host-home-heading h2{font-size:23px}.host-home-cards{grid-template-columns:1fr}.host-home-card{min-height:135px}.home-lower{padding:25px 20px 28px}.home-footer{padding:15px 20px 22px}}
 </style>
 <main>
 <section id="home" aria-label="星巡AI智能运维介绍">
 <header class="home-nav"><a class="home-brand" href="/" aria-label="星巡AI智能运维首页"><img src="/xingxun.svg" alt="">星巡 AI 智能运维</a><span class="home-nav-label">SERVER OPERATIONS</span><a class="home-enter" href="/account">账号登录 <span aria-hidden="true">↗</span></a></header>
 <div class="home-hero"><div class="home-copy"><span class="home-eyebrow">A CLEARER VIEW OF YOUR SERVERS</span><h1>服务器管理<br><em>一处连接</em></h1><p class="home-lead">选择服务器图标即可进入管理界面。你可以添加多个管理地址，并为每台服务器配置独立连接密钥。</p></div>
-<div class="home-visual" aria-hidden="true"><div class="home-grid-glow"></div><div class="home-orbit"></div><div class="home-orbit-two"></div><div class="home-core"><img src="/xingxun.svg" alt=""><span class="home-core-label">XINGXUN · AIOPS</span></div><div class="home-float"><i></i><span><strong>安全连接</strong> · 等待管理员登录</span></div><div class="home-node"><small>YOUR SERVER</small><strong>主机状态　<span>● 可连接</span></strong></div></div></div>
+<div class="home-visual" aria-hidden="true"><div class="mac-window"><div class="mac-titlebar"><span class="mac-lights"><i></i><i></i><i></i></span><span class="mac-title">xingxun · overview</span><span></span></div><div class="mac-window-body"><aside class="mac-sidebar"><span></span><span></span><span></span><span></span><span></span></aside><div class="mac-dashboard"><div class="mac-dash-head"><strong>系统概览</strong><span class="mac-live"><i></i>全部系统运行正常</span></div><div class="mac-metrics"><div class="mac-metric"><small>CPU</small><strong>18%</strong><div class="mac-meter"><i style="--meter:18%"></i></div></div><div class="mac-metric"><small>内存</small><strong>62%</strong><div class="mac-meter"><i style="--meter:62%"></i></div></div><div class="mac-metric"><small>磁盘</small><strong>41%</strong><div class="mac-meter"><i style="--meter:41%"></i></div></div></div><div class="mac-chart" aria-label="资源使用趋势"><i style="--bar:38%"></i><i style="--bar:57%"></i><i style="--bar:43%"></i><i style="--bar:76%"></i><i style="--bar:51%"></i><i style="--bar:39%"></i><i style="--bar:61%"></i><i style="--bar:47%"></i><i style="--bar:75%"></i><i style="--bar:54%"></i><i style="--bar:40%"></i><i style="--bar:58%"></i><i style="--bar:45%"></i><i style="--bar:74%"></i><i style="--bar:53%"></i><i style="--bar:39%"></i><i style="--bar:61%"></i><i style="--bar:46%"></i><i style="--bar:77%"></i><i style="--bar:55%"></i><i style="--bar:40%"></i><i style="--bar:60%"></i></div><div class="mac-services"><div class="mac-service"><i></i>api-server<small>运行中</small></div><div class="mac-service"><i></i>nginx<small>运行中</small></div><div class="mac-service"><i></i>终端 · 文件 · AI 助手<small>已就绪</small></div></div></div></div></div></div>
 <section id="host-home-grid" aria-labelledby="host-home-title"><div class="host-home-heading"><div><h2 id="host-home-title">我的服务器</h2><p>选择服务器进入管理后台</p></div><button id="home-add-host" class="host-add" type="button">＋ 添加服务器</button></div><div id="host-home-cards" class="host-home-cards"></div></section>
 <section class="home-lower" aria-label="产品能力"><span class="home-lower-title">BUILT FOR YOUR WORKFLOW</span><div class="home-capabilities"><span class="home-capability">加密连接</span><span class="home-capability">文件传输</span><span class="home-capability">交互终端</span><span class="home-capability">多主机管理</span><span class="home-capability">Playground</span></div></section>
 <footer class="home-footer"><span>星巡 AI 智能运维</span><span>让每台服务器，都清晰可见。</span></footer>
