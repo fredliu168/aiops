@@ -79,6 +79,13 @@ void main() {
     await openDesktop(tester);
     expect(find.text('星巡 AI 智能运维'), findsNothing);
     expect(find.byTooltip('应用菜单'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byTooltip('应用菜单'),
+        matching: find.byIcon(Icons.arrow_drop_down),
+      ),
+      findsNothing,
+    );
     await tester.tap(find.byTooltip('应用菜单'));
     await tester.pumpAndSettle();
     expect(find.text('切换管理员账号'), findsOneWidget);

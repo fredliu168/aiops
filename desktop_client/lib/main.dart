@@ -1433,7 +1433,6 @@ class _DesktopHomeState extends State<DesktopHome> {
             height: iconSize,
             semanticLabel: '应用菜单',
           ),
-          const Icon(Icons.arrow_drop_down, size: 16),
         ],
       ),
     ),
