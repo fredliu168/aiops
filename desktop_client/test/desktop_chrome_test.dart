@@ -75,6 +75,19 @@ Finder windowContent() => find.byWidgetPredicate(_isWindow);
 Finder allWindows() => find.byWidgetPredicate(_isWindow, skipOffstage: false);
 
 void main() {
+  testWidgets('桌面应用图标展开账号菜单并隐藏应用名称文字', (tester) async {
+    await openDesktop(tester);
+    expect(find.text('星巡 AI 智能运维'), findsNothing);
+    expect(find.byTooltip('应用菜单'), findsOneWidget);
+    await tester.tap(find.byTooltip('应用菜单'));
+    await tester.pumpAndSettle();
+    expect(find.text('切换管理员账号'), findsOneWidget);
+    expect(find.text('切换普通用户'), findsOneWidget);
+    expect(find.text('宿主机文件'), findsOneWidget);
+    await tester.tapAt(const Offset(900, 500));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('鼠标移到交通灯上才显示 × − +', (tester) async {
     await openDesktop(tester);
     expect(windowContent(), findsWidgets);

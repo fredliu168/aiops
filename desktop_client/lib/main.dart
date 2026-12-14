@@ -1364,6 +1364,81 @@ class _DesktopHomeState extends State<DesktopHome> {
     ),
   );
 
+  Future<void> _switchAdministrator() async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      if (api.adminSession != null) await api.logoutAdministrator();
+      if (mounted) await _administratorLogin();
+    } catch (error) {
+      if (mounted) _message('$error');
+    }
+  }
+
+  Widget _applicationMenu({
+    double iconSize = 30,
+    VoidCallback? openServers,
+  }) => MacMenuButton<VoidCallback>(
+    tooltip: '应用菜单',
+    onSelected: (action) => action(),
+    entries: () => [
+      MacMenuEntry.item(
+        '我的服务器',
+        onSelected: openServers ?? () => setState(() => _section = 'servers'),
+      ),
+      MacMenuEntry.item('系统设置', onSelected: _openSettings),
+      const MacMenuEntry.divider(),
+      MacMenuEntry.item(
+        '切换管理员账号',
+        enabled: _api != null,
+        onSelected: _switchAdministrator,
+      ),
+      MacMenuEntry.item(
+        '切换普通用户',
+        enabled: _api?.adminUsername != null,
+        onSelected: () async {
+          try {
+            await _api?.logoutAdministrator();
+            if (mounted) setState(() {});
+          } catch (error) {
+            if (mounted) _message('$error');
+          }
+        },
+      ),
+      MacMenuEntry.item(
+        '宿主机文件',
+        enabled: _api?.adminUsername != null,
+        onSelected: _managedHostFile,
+      ),
+      MacMenuEntry.item(
+        '操作记录',
+        enabled: _api?.adminUsername != null,
+        onSelected: _administratorAudit,
+      ),
+      const MacMenuEntry.divider(),
+      MacMenuEntry.item(
+        '关于',
+        onSelected: () =>
+            showAboutDialog(context: context, applicationName: '星巡 AI 智能运维'),
+      ),
+    ],
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset(
+            'assets/app_icon.png',
+            width: iconSize,
+            height: iconSize,
+            semanticLabel: '应用菜单',
+          ),
+          const Icon(Icons.arrow_drop_down, size: 16),
+        ],
+      ),
+    ),
+  );
+
   Widget _topBar() => Container(
     height: 76,
     padding: const EdgeInsets.symmetric(horizontal: 28),
@@ -1373,19 +1448,7 @@ class _DesktopHomeState extends State<DesktopHome> {
     ),
     child: Row(
       children: [
-        // 与 web 版一致的品牌标识（web/xingxun.svg 的光栅化版本）。
-        Image.asset(
-          'assets/xingxun.png',
-          width: 32,
-          height: 32,
-          filterQuality: FilterQuality.medium,
-          semanticLabel: '星巡 AI 智能运维',
-        ),
-        const SizedBox(width: 10),
-        const _UiLabel(
-          '星巡 AI 智能运维',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
-        ),
+        _applicationMenu(),
         const SizedBox(width: 24),
         Expanded(
           child: SingleChildScrollView(
@@ -1395,44 +1458,6 @@ class _DesktopHomeState extends State<DesktopHome> {
                 _topNav('服务器管理', Icons.dns_outlined, true),
                 _topNav('系统设置', Icons.settings_outlined, false),
               ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 18),
-        if (_api?.adminUsername != null)
-          TextButton(onPressed: _managedHostFile, child: const Text('宿主机文件')),
-        if (_api?.adminUsername != null)
-          TextButton(onPressed: _administratorAudit, child: const Text('操作记录')),
-        const Icon(Icons.account_circle, color: brandBlue, size: 27),
-        const SizedBox(width: 8),
-        PopupMenuButton<int>(
-          enabled: _api != null,
-          tooltip: '切换管理身份',
-          onSelected: (identity) async {
-            final api = _api;
-            if (api == null) return;
-            try {
-              if (identity == 0) {
-                await api.logoutAdministrator();
-                if (mounted) setState(() {});
-              } else {
-                if (api.adminSession != null) await api.logoutAdministrator();
-                if (mounted) await _administratorLogin();
-              }
-            } catch (error) {
-              if (mounted) _message('$error');
-            }
-          },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 0, child: Text('普通用户')),
-            PopupMenuItem(value: 1, child: Text('切换管理员账号')),
-          ],
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Text(
-              _api?.adminUsername == null
-                  ? '普通用户'
-                  : '管理员 · ${_api!.adminUsername}',
             ),
           ),
         ),

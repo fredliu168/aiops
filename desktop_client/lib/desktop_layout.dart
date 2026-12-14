@@ -111,25 +111,9 @@ extension _DesktopLayout on _DesktopHomeState {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Row(
             children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 7),
-                child: Icon(Icons.auto_awesome, size: 15),
-              ),
-              menu(
-                _ui(context, '星巡 AI 智能运维'),
-                () => [
-                  item('我的服务器', () => _openSection('servers')),
-                  MacMenuEntry.divider(),
-                  item('系统设置', _openSettings),
-                  item(
-                    '关于',
-                    () => showAboutDialog(
-                      context: context,
-                      applicationName: _ui(context, '星巡 AI 智能运维'),
-                    ),
-                  ),
-                ],
-                bold: true,
+              _applicationMenu(
+                iconSize: 23,
+                openServers: () => _openSection('servers'),
               ),
               menu('Edit', () {
                 final focused = FocusManager.instance.primaryFocus?.context;

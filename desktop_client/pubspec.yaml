@@ -36,6 +36,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/xingxun.png
+    - assets/app_icon.png
     - assets/macos-icons/
     - assets/golden-gate-photo.png
     - assets/golden-gate-light.png

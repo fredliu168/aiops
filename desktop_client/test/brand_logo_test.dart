@@ -46,7 +46,7 @@ void main() {
       (w) =>
           w is Image &&
           w.image is AssetImage &&
-          (w.image as AssetImage).assetName == 'assets/xingxun.png',
+          (w.image as AssetImage).assetName == 'assets/app_icon.png',
     );
     expect(logo, findsOneWidget);
     // 之前的通用图标不应再出现在顶部栏。
