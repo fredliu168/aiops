@@ -2579,6 +2579,25 @@ class _FilesPanelState extends State<_FilesPanel> {
   Future<void> preview(String name) async {
     valid(name);
     final target = join(relative!, name);
+    if (videoFileExtensions.contains(extensionOf(name))) {
+      setState(() {
+        busy = false;
+        activity = '';
+      });
+      _openFloatingEditor(
+        context,
+        (_, close) => VideoReaderWindow(
+          name: name,
+          path: join(home, target),
+          api: widget.api,
+          target: target,
+          onClose: close,
+        ),
+        title: name,
+        iconAsset: 'assets/macos-icons/video.png',
+      );
+      return;
+    }
     if (extensionOf(name) == 'pdf') {
       final raw = await readWhole(target, 128 * 1024 * 1024);
       if (!mounted) return;

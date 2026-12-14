@@ -38,6 +38,8 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart'
 import 'package:markdown/markdown.dart' as md;
 import 'package:pasteboard/pasteboard.dart';
 import 'package:pdfrx/pdfrx.dart' as pdf;
+import 'package:media_kit/media_kit.dart' as media;
+import 'package:media_kit_video/media_kit_video.dart' as media_video;
 import 'package:archive/archive_io.dart' show TarFileEncoder;
 import 'package:flutter/services.dart'
     show
@@ -58,9 +60,11 @@ import 'archive_tool.dart';
 import 'excel_file.dart';
 import 'load_monitor.dart';
 import 'network_monitor.dart';
+import 'video_stream.dart';
 
 part 'file_editor.dart';
 part 'pdf_reader.dart';
+part 'video_reader.dart';
 part 'files_panel.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
