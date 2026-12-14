@@ -1989,9 +1989,9 @@ class _FilesPanelState extends State<_FilesPanel> {
         jsonEncode([widget.api.profile.origin, target, total, version]),
       ),
     );
-    final cache = File(
-      '${(await getApplicationCacheDirectory()).path}/download-$tag.part',
-    );
+    final cacheDirectory = await getApplicationCacheDirectory();
+    await cacheDirectory.create(recursive: true);
+    final cache = File('${cacheDirectory.path}/download-$tag.part');
     final file = await cache.open(mode: FileMode.append);
     final task = record('下载', target, total);
     var received = await file.length();
@@ -2142,7 +2142,7 @@ class _FilesPanelState extends State<_FilesPanel> {
         await fetchItem(item, base, data);
       }
       final staged = single
-          ? File('${data.path}/$name')
+          ? File('${data.path}/${items.first['name']}')
           : File('${temp.path}/archive.tar');
       if (!single) {
         status('正在创建归档');

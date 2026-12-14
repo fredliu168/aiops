@@ -106,6 +106,25 @@ void main() {
       final paths = await published.future.timeout(const Duration(seconds: 5));
       expect(paths.single, endsWith('/readme.txt'));
       expect(await File(paths.single).readAsString(), 'hello');
+      final destination = await Directory('${cache.path}/downloads').create();
+      await File('${destination.path}/readme.txt')
+          .writeAsString('keep original');
+      final dynamic panel = tester.state(
+        find.byWidgetPredicate(
+          (widget) => widget.runtimeType.toString() == '_FilesPanel',
+        ),
+      );
+      await panel.downloadInto(destination.path, <Map<String, dynamic>>[
+        {'kind': 'file', 'name': 'readme.txt', 'bytes': 5},
+      ]);
+      expect(
+        await File('${destination.path}/readme.txt').readAsString(),
+        'keep original',
+      );
+      expect(
+        await File('${destination.path}/readme (1).txt').readAsString(),
+        'hello',
+      );
     });
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
