@@ -12,6 +12,8 @@ import pathlib
 import socket
 import socketserver
 import struct
+import re
+import itertools
 import subprocess
 
 APPROVALS = {}
@@ -104,9 +106,11 @@ def operate(request, config):
 
 def validate_write(operation, config):
     action = operation.get("action")
-    if action in ("docker_start", "docker_stop", "docker_restart", "docker_remove"):
+    if action in ("docker_start", "docker_stop", "docker_restart", "docker_remove", "docker_remove_image"):
         target = operation.get("id")
-        if target not in config.get("managed_containers", []):
+        if not isinstance(target, str) or (config.get("full_host_management", False) and not re.fullmatch(r"(?:sha256:)?[a-fA-F0-9]{64}", target)):
+            raise ValueError("Invalid container ID")
+        if not config.get("full_host_management", False) and target not in config.get("managed_containers", []):
             raise ValueError("Container is outside the managed scope")
         return
     if action in ("ssh_start", "ssh_stop"):
@@ -115,23 +119,34 @@ def validate_write(operation, config):
         if action == "ssh_stop" and not config.get("allow_ssh_stop", False):
             raise ValueError("Stopping SSH requires host configuration")
         return
+    if action == "file_list":
+        if not config.get("full_host_management", False):
+            raise ValueError("Full host management is disabled")
+        path = pathlib.Path(operation.get("path", ""))
+        if not path.is_absolute() or any(parent.is_symlink() for parent in [path, *path.parents]):
+            raise ValueError("Invalid directory")
+        if any(path == pathlib.Path(prefix) or pathlib.Path(prefix) in path.parents for prefix in ("/proc", "/sys", "/dev", "/run")):
+            raise ValueError("Runtime directories are excluded")
+        return
     if action in ("file_save", "file_read"):
         target = operation.get("path")
-        if target not in config.get("managed_files", []):
+        if not config.get("full_host_management", False) and target not in config.get("managed_files", []):
             raise ValueError("File is outside the managed scope")
         path = pathlib.Path(target)
         if not path.is_absolute() or any(parent.is_symlink() for parent in [path, *path.parents]):
             raise ValueError("Symbolic links are not managed")
-        if path.parent.stat().st_uid != 0 or path.parent.stat().st_mode & 0o022:
+        if any(path == pathlib.Path(prefix) or pathlib.Path(prefix) in path.parents for prefix in ("/proc", "/sys", "/dev", "/run")):
+            raise ValueError("Runtime and device files are not editable")
+        if not config.get("full_host_management", False) and (path.parent.stat().st_uid != 0 or path.parent.stat().st_mode & 0o022):
             raise ValueError("Managed parent must be controlled by root")
         if action == "file_save" and (not isinstance(operation.get("text"), str) or len(operation["text"].encode()) > 1024 * 1024):
             raise ValueError("File too large")
         return
     if action == "nginx_save_reload":
         directory = pathlib.Path(config["nginx_directory"])
-        if directory.stat().st_uid != 0 or directory.stat().st_mode & 0o022:
+        if not config.get("full_host_management", False) and (directory.stat().st_uid != 0 or directory.stat().st_mode & 0o022):
             raise ValueError("Managed configuration directory must be controlled by root")
-        if operation.get("name") not in config.get("managed_nginx_files", []):
+        if not config.get("full_host_management", False) and operation.get("name") not in config.get("managed_nginx_files", []):
             raise ValueError("Configuration is outside the managed scope")
         nginx_file(pathlib.Path(config["nginx_directory"]), operation["name"])
         content = operation.get("text", "")
@@ -144,11 +159,20 @@ def validate_write(operation, config):
 def execute_write(operation, config):
     validate_write(operation, config)
     action = operation["action"]
+    if action == "file_list":
+        path = pathlib.Path(operation["path"])
+        children = list(itertools.islice(path.iterdir(), 1001))
+        return {"entries": [
+            {"name":child.name, "path":str(child), "directory":child.is_dir() and not child.is_symlink()}
+            for child in sorted(children[:1000], key=lambda item:item.name)
+        ], "truncated":len(children)>1000}
     if action == "file_read":
         content = pathlib.Path(operation["path"]).read_bytes()
         if len(content) > 1024 * 1024:
             raise ValueError("File too large")
         return {"text":content.decode(), "version":hashlib.sha256(content).hexdigest()}
+    if action == "docker_remove_image":
+        return {"message": run(["docker", "image", "rm", operation["id"]])}
     if action.startswith("docker_"):
         return {"message": run(["docker", action.removeprefix("docker_").replace("remove", "rm"),
                                 operation["id"]])}

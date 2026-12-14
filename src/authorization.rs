@@ -189,10 +189,12 @@ pub async fn handle(db: &SqlitePool, request: Request) -> io::Result<Value> {
                 "docker_stop",
                 "docker_restart",
                 "docker_remove",
+                "docker_remove_image",
                 "ssh_start",
                 "ssh_stop",
                 "file_save",
                 "file_read",
+                "file_list",
             ]
             .contains(&action)
                 || operation.to_string().len() > 1024 * 1024
@@ -354,7 +356,8 @@ mod tests {
                 Request::Consume {
                     session: session.clone(),
                     approval: token.clone(),
-                    operation: json!({"action":"docker_remove","id":"test-container"})
+                    operation: json!({"action":"docker_remove",
+                    "docker_remove_image","id":"test-container"})
                 }
             )
             .await

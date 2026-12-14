@@ -1028,10 +1028,10 @@ class _DesktopHomeState extends State<DesktopHome> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _managedHostFile() async {
+  Future<void> _managedHostFile([String initialPath = '/']) async {
     final api = _api;
     if (api == null) return;
-    final path = TextEditingController();
+    final path = TextEditingController(text: initialPath);
     final target = await showMacDialog<String>(
       context: context,
       builder: (context) => MacDialog(
@@ -1056,8 +1056,9 @@ class _DesktopHomeState extends State<DesktopHome> {
     path.dispose();
     if (target == null || target.isEmpty || !mounted) return;
     try {
+      final directory = target.endsWith('/');
       final operation = <String, Object?>{
-        'action': 'file_read',
+        'action': directory ? 'file_list' : 'file_read',
         'path': target,
       };
       final approved = await confirmAdministratorOperation(
@@ -1071,6 +1072,46 @@ class _DesktopHomeState extends State<DesktopHome> {
         approved['approval'] as String,
       );
       final content = reply['result'] as Map;
+      if (directory) {
+        if (!mounted) return;
+        final next = await showMacDialog<String>(
+          context: context,
+          builder: (context) => MacDialog(
+            title: Text('宿主机 $target'),
+            content: SizedBox(
+              width: 600,
+              height: 480,
+              child: ListView(
+                children: [
+                  if (content['truncated'] == true)
+                    const Text('已显示前 1000 项，请输入更具体的目录'),
+                  for (final entry in content['entries'] as List)
+                    ListTile(
+                      leading: Icon(
+                        entry['directory'] == true
+                            ? Icons.folder
+                            : Icons.description,
+                      ),
+                      title: Text(entry['name'] as String),
+                      onTap: () => Navigator.pop(
+                        context,
+                        '${entry["path"]}${entry["directory"] == true ? "/" : ""}',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('关闭'),
+              ),
+            ],
+          ),
+        );
+        if (next != null && mounted) await _managedHostFile(next);
+        return;
+      }
       var version = content['version'] as String;
       if (!mounted) return;
       _openFloatingEditor(
@@ -1364,9 +1405,36 @@ class _DesktopHomeState extends State<DesktopHome> {
           TextButton(onPressed: _administratorAudit, child: const Text('操作记录')),
         const Icon(Icons.account_circle, color: brandBlue, size: 27),
         const SizedBox(width: 8),
-        TextButton(
-          onPressed: _api == null ? null : _administratorLogin,
-          child: Text(_api?.adminUsername ?? '管理员登录'),
+        PopupMenuButton<int>(
+          enabled: _api != null,
+          tooltip: '切换管理身份',
+          onSelected: (identity) async {
+            final api = _api;
+            if (api == null) return;
+            try {
+              if (identity == 0) {
+                await api.logoutAdministrator();
+                if (mounted) setState(() {});
+              } else {
+                if (api.adminSession != null) await api.logoutAdministrator();
+                if (mounted) await _administratorLogin();
+              }
+            } catch (error) {
+              if (mounted) _message('$error');
+            }
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 0, child: Text('普通用户')),
+            PopupMenuItem(value: 1, child: Text('切换管理员账号')),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Text(
+              _api?.adminUsername == null
+                  ? '普通用户'
+                  : '管理员 · ${_api!.adminUsername}',
+            ),
+          ),
         ),
       ],
     ),

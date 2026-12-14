@@ -13,6 +13,7 @@ parser.add_argument("--config", default="/etc/xingxun-host-agent.json")
 parser.add_argument("--container", action="append", default=[])
 parser.add_argument("--nginx-file", action="append", default=[])
 parser.add_argument("--file", action="append", default=[])
+parser.add_argument("--full-host", action="store_true", help="Enable host-wide file and container administration")
 args = parser.parse_args()
 if os.geteuid() != 0:
     raise SystemExit("Run as root")
@@ -26,6 +27,7 @@ config["admin_password"] = {
     "salt": salt.hex(),
     "hash": hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1).hex(),
 }
+config["full_host_management"] = args.full_host
 config["managed_containers"] = args.container
 config["managed_nginx_files"] = args.nginx_file
 config["managed_files"] = args.file
@@ -36,4 +38,10 @@ with os.fdopen(fd, "w") as stream:
     stream.flush()
     os.fsync(stream.fileno())
 os.replace(temporary, path)
-print("Configuration saved. Restart xingxun-host-agent to apply.")
+override = pathlib.Path("/etc/systemd/system/xingxun-host-agent.service.d/full-host.conf")
+if args.full_host:
+    override.parent.mkdir(parents=True, exist_ok=True)
+    override.write_text("[Service]\nProtectSystem=false\nProtectHome=false\n")
+else:
+    override.unlink(missing_ok=True)
+print("Configuration saved. Run systemctl daemon-reload and restart xingxun-host-agent to apply.")

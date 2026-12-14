@@ -36,6 +36,17 @@ class ApprovalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.approve(operation={"action": "docker_restart", "id": "production"})
 
+    def test_full_host_mode_allows_valid_container_ids(self):
+        operation = {"action": "docker_restart", "id": "a" * 64}
+        with self.assertRaises(ValueError):
+            agent.validate_write(operation, self.config)
+        self.config["full_host_management"] = True
+        agent.validate_write(operation, self.config)
+        with self.assertRaises(ValueError):
+            agent.validate_write({"action": "docker_restart", "id": "--privileged"}, self.config)
+        with self.assertRaises(ValueError):
+            agent.validate_write({"action": "file_read", "path": "/proc/1/mem"}, self.config)
+
     def test_ticket_executes_once(self):
         ticket = self.approve()
         request = {"action": "execute", "ticket": ticket, "operation": self.operation}

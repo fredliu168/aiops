@@ -55,7 +55,13 @@ class _DockerPanelState extends State<DockerPanel> {
     String path = '',
   }) async {
     if (hostManaged &&
-        ['start', 'stop', 'restart', 'remove'].contains(action)) {
+        [
+          'start',
+          'stop',
+          'restart',
+          'remove',
+          'remove_image',
+        ].contains(action)) {
       final operation = <String, Object?>{'action': 'docker_$action', 'id': id};
       final approval = await confirmAdministratorOperation(
         context,

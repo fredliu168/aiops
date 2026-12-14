@@ -19,6 +19,10 @@ sudo systemctl restart xingxun-host-agent
 
 ## 授权范围
 
+客户端账号菜单支持在普通用户与管理员账号之间切换。管理员通过“宿主机文件”从 / 浏览目录，读取和保存通过宿主机密码复核。退出后回到普通用户权限。
+
+部署者可在配置向导增加 --full-host，开放普通宿主机文件和完整容器 ID 的管理。该模式会生成 systemd override，允许宿主机服务写入整机文件，仍需每次审批。/proc、/sys、/dev、/run 和符号链接路径不进入文件编辑流程。修改后执行 systemctl daemon-reload 并重启宿主机服务。
+
 - managed_containers 保存完整容器 ID，允许启动、停止、重启和删除。
 - nginx_directory 指定配置目录，managed_nginx_files 指定可修改文件。
 - managed_files 指定可提权读取、保存的绝对路径。
