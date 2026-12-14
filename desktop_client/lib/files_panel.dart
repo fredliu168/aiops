@@ -347,8 +347,9 @@ class _FilesPanelState extends State<_FilesPanel> {
       await runZoned(work, zoneValues: {_transferZoneKey: created});
       created.finished = true;
       created.fraction = 1;
-    } catch (error) {
+    } catch (error, stack) {
       created.finished = true;
+      debugPrint('文件传输失败：$error\n$stack');
       final message = error.toString().replaceFirst('Bad state: ', '');
       created.error = message;
       if (mounted) widget.notify(message);

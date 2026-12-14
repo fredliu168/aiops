@@ -114,6 +114,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.loadedModes.last, isTrue);
       expect(api.username, 'admin');
+      // The login route has been disposed; approvals must use the desktop context.
+      final pending = api.privilegedSave!({
+        'action': 'file_save', 'path': '/tmp/upload.bin', 'upload': true,
+        'total': 12, 'sha256': 'a' * 64,
+      });
+      final cancelled = expectLater(pending, throwsStateError);
+      await tester.pumpAndSettle();
+      expect(find.text('确认管理员操作'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await cancelled;
       await tester.pumpWidget(const SizedBox());
     },
   );

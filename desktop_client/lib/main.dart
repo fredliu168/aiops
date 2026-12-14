@@ -1121,7 +1121,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                         api.privilegedSave = (operation) async {
                           if (!mounted) throw StateError('窗口已关闭');
                           final approval = await confirmAdministratorOperation(
-                            context,
+                            this.context,
                             api,
                             operation,
                           );
