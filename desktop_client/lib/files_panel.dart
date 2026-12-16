@@ -1412,7 +1412,12 @@ class _FilesPanelState extends State<_FilesPanel> {
         if (panel.mounted &&
             (includeSelf || panel != this) &&
             identical(panel.widget.api, widget.api))
-          panel.refreshChangedDirectories(directories),
+          // 拖入折叠目录时，发起窗口可能还没有该目录的缓存。
+          panel.refreshChangedDirectories(
+            panel == this
+                ? directories
+                : directories.where(panel.tree.containsKey).toSet(),
+          ),
     ]);
   }
 
@@ -1420,16 +1425,14 @@ class _FilesPanelState extends State<_FilesPanel> {
   final _pendingDirectories = <String>{};
   final _refreshes = <String, Object>{};
 
-  /// 后台只更新已加载的目录，不改变当前路径、输入框或展开状态。
+  /// 后台只更新目标目录缓存，不改变当前路径、输入框或展开状态。
   Future<void> refreshChangedDirectories(Set<String> directories) async {
     if (!mounted) return;
     if (busy) {
       _pendingDirectories.addAll(directories);
       return;
     }
-    await Future.wait(
-      directories.where(tree.containsKey).map(_refreshDirectory),
-    );
+    await Future.wait(directories.map(_refreshDirectory));
   }
 
   Future<void> _refreshDirectory(String dir) async {
