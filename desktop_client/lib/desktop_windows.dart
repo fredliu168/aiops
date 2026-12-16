@@ -214,6 +214,9 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       key: ValueKey('desktop-window-${window.id}'),
       titleKey: ValueKey('window-title-${window.id}'),
       title: Text(_ui(context, title)),
+      // The macOS compositor excludes foreground paint bounds from native
+      // hit testing. A rounded border spans the entire embedded WebKit view.
+      borderOnForeground: window.section != 'browser',
       active: windows.last == window,
       zoomed: window.maximized,
       onClose: () => setState(() => windows.remove(window)),

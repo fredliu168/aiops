@@ -19,6 +19,7 @@ class _MacWindowFrame extends StatelessWidget {
     this.leadingAccessory,
     this.titleInset = 80,
     this.background,
+    this.borderOnForeground = true,
     this.dark,
     this.active = true,
   });
@@ -33,6 +34,7 @@ class _MacWindowFrame extends StatelessWidget {
   final Widget? trailing, leadingAccessory;
   final double titleInset;
   final Color? background;
+  final bool borderOnForeground;
   final bool? dark;
 
   static const _radius = BorderRadius.all(Radius.circular(12));
@@ -53,6 +55,7 @@ class _MacWindowFrame extends StatelessWidget {
       ),
       child: Material(
         color: background ?? (night ? const Color(0xff242427) : Colors.white),
+        borderOnForeground: borderOnForeground,
         shape: RoundedRectangleBorder(
           borderRadius: _radius,
           side: BorderSide(color: night ? Colors.white24 : Colors.white),

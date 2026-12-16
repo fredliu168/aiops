@@ -9,12 +9,11 @@ import 'package:xingxun_desktop/main.dart';
 
 import 'support/desktop.dart';
 
-class DesktopApi extends Fake implements ServerApi {
-  @override
-  Future<bool> checkHealth() async => true;
+class DesktopApi extends ServerApi {
+  DesktopApi(ServerProfile profile) : super(profile, '00' * 32);
 
   @override
-  void close() {}
+  Future<bool> checkHealth() async => true;
 
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async =>
@@ -55,7 +54,9 @@ Future<void> openDesktop(WidgetTester tester) async {
     'ui.desktop': true,
   });
   FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
-  await tester.pumpWidget(XingxunDesktopApp(createApi: (_, _) => DesktopApi()));
+  await tester.pumpWidget(
+    XingxunDesktopApp(createApi: (p, _) => DesktopApi(p)),
+  );
   await tester.pumpAndSettle();
   await openServersFromDesktop(tester);
   await tester.tap(find.text('点击连接管理'));
@@ -76,6 +77,20 @@ Finder windowContent() => find.byWidgetPredicate(_isWindow);
 Finder allWindows() => find.byWidgetPredicate(_isWindow, skipOffstage: false);
 
 void main() {
+  testWidgets('浏览器窗口的描边位于 WebKit 后方，避免挡住点击和滚动', (tester) async {
+    await openDesktop(tester);
+    await tester.tap(find.byKey(const ValueKey('dock-browser')));
+    await tester.pump();
+    await tester.pump();
+    final browser = find.byType(BrowserPanel);
+    expect(browser, findsOneWidget);
+    final frame = find
+        .ancestor(of: browser, matching: find.byType(Material))
+        .first;
+    expect(tester.widget<Material>(frame).borderOnForeground, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('桌面菜单栏仅显示应用图标，点击图标可进入设置', (tester) async {
     await openDesktop(tester);
     final menu = find.byTooltip('应用菜单');
