@@ -1,0 +1,32 @@
+{
+  "fill-specializations" : [
+    {
+      "value" : { "solid" : "extended-srgb:1.00000,1.00000,1.00000,1.00000" }
+    },
+    {
+      "appearance" : "dark",
+      "value" : { "solid" : "extended-srgb:1.00000,1.00000,1.00000,1.00000" }
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "app_icon.svg",
+          "name" : "星巡",
+          "position" : {
+            "scale" : 13.8,
+            "translation-in-points" : [0, 10]
+          }
+        }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0 },
+      "specular" : false,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : ["macOS"]
+  }
+}
