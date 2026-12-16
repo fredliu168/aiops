@@ -90,7 +90,7 @@ Future<void> openFilesPanel(
 
   await tester.pumpAndSettle();
   if (desktop) await openServersFromDesktop(tester);
-  await tester.tap(find.text('点击连接管理'));
+  await tester.tap(find.byTooltip('点击连接管理'));
   await advance();
   if (desktop) {
     await tester.tap(find.byTooltip('文件管理'));

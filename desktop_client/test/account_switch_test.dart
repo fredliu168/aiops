@@ -102,7 +102,7 @@ Future<void> _connect(
   await tester.pumpWidget(XingxunDesktopApp(createApi: (_, _) => api));
   await tester.pumpAndSettle();
   if (desktop) await openServersFromDesktop(tester);
-  await tester.tap(find.text('点击连接管理'));
+  await tester.tap(find.byTooltip('点击连接管理'));
   await tester.pumpAndSettle();
   expect(find.text('普通用户'), findsOneWidget);
   expect(api.requests, isEmpty);

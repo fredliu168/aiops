@@ -9,6 +9,8 @@ class _DesktopWindow {
   String? pageTitle;
   Rect rect;
   bool minimized = false, maximized = false;
+  bool hiddenByDock = false;
+  bool get visible => !minimized && !hiddenByDock;
 
   bool get isCalendar => section == 'calendar';
   String get title => isCalendar
@@ -82,8 +84,37 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     }
   }
 
+  void hideSection(String section) {
+    setState(() {
+      for (final window in windows) {
+        if (window.section == section && window.visible) {
+          window.hiddenByDock = true;
+        }
+      }
+    });
+  }
+
+  void quitSection(String section) {
+    setState(() => windows.removeWhere((w) => w.section == section));
+  }
+
+  // Hide is an app-wide action. Leave separately minimized windows alone.
+  List<_DesktopWindow> _unhide(String section) {
+    final group = windows
+        .where((w) => w.section == section && w.hiddenByDock)
+        .toList();
+    if (group.isEmpty) return group;
+    windows.removeWhere((w) => w.section == section && w.hiddenByDock);
+    for (final window in group) {
+      window.hiddenByDock = false;
+    }
+    windows.addAll(group);
+    return group;
+  }
+
   void open(String section, {bool duplicate = false}) {
     _activeEditor.value = null;
+    final restored = _unhide(section);
     setState(() {
       final existing = windows.where((w) => w.section == section).lastOrNull;
       if (existing != null && (!duplicate || existing.isCalendar)) {
@@ -116,25 +147,29 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && windows.isNotEmpty) raise(windows.last);
+      if (!mounted || windows.isEmpty) return;
+      for (final window in restored) {
+        if (window != windows.last && windows.contains(window)) raise(window);
+      }
+      raise(windows.last);
     });
   }
 
   /// 点桌面空白处：所有窗口收到最小化，浮层编辑器也一起收起。
   void minimizeAll() {
-    final idle = windows.every((w) => w.minimized);
+    final idle = windows.every((w) => !w.visible);
     hideFloatingEditors();
     if (windows.isEmpty || idle) return;
     setState(() {
       for (final window in windows) {
-        window.minimized = true;
+        if (window.visible) window.minimized = true;
       }
     });
   }
 
   // 键盘焦点跟随最前面的可见窗口。
   _DesktopWindow? get front =>
-      windows.reversed.where((w) => !w.minimized).firstOrNull;
+      windows.reversed.where((w) => w.visible).firstOrNull;
 
   // Dock 显示所有已打开的应用，包括后台和最小化的窗口。
   void _publishWindows() {
@@ -150,12 +185,16 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
   }
 
   void focus(_DesktopWindow window) {
-    if (!window.minimized &&
+    if (!windows.contains(window)) return;
+    if (window.visible &&
         windows.last == window &&
         _activeEditor.value == null) {
       return;
     }
     _activeEditor.value = null;
+    for (final restored in _unhide(window.section)) {
+      if (restored != window) raise(restored);
+    }
     raise(window);
     setState(() {
       window.minimized = false;
@@ -313,7 +352,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       width: rect.width,
       height: rect.height,
       child: _WindowMinimize(
-        minimized: window.minimized,
+        minimized: !window.visible,
         target: _dockTargets[window.section]!,
         child: ExcludeFocus(
           excluding: !active,

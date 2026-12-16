@@ -60,7 +60,7 @@ void main() {
       await tester.pump();
     }
 
-    await tester.tap(find.text('点击连接管理'));
+    await tester.tap(find.byTooltip('点击连接管理'));
     await advancePage();
     await tester.tap(find.text('Playground'));
     await advancePage();
@@ -105,7 +105,7 @@ void main() {
       await tester.pump();
     }
 
-    await tester.tap(find.text('点击连接管理'));
+    await tester.tap(find.byTooltip('点击连接管理'));
     await advancePage();
     await tester.tap(find.text('文件管理'));
     await advancePage();
@@ -156,7 +156,7 @@ void main() {
       await tester.pump();
     }
 
-    await tester.tap(find.text('点击连接管理'));
+    await tester.tap(find.byTooltip('点击连接管理'));
     await advancePage();
     await tester.tap(find.text('Monitor'));
     await advancePage();

@@ -1,0 +1,360 @@
+//! Short, independently decodable video segments, scoped to a download token.
+//! FFmpeg only sees a seekable file descriptor and never a client-provided URL.
+use crate::{MAX_TOTAL, Shared, validate_path};
+use axum::{
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use cap_std::fs::{Dir, File};
+use nix::{
+    fcntl::{OFlag, openat},
+    sys::stat::Mode,
+};
+use std::os::fd::{AsFd, OwnedFd};
+use std::{env, io, path::Path, process::Stdio, time::Duration};
+use tokio::{
+    io::AsyncReadExt,
+    process::Command,
+    sync::{OnceCell, Semaphore},
+    time::timeout,
+};
+
+const SEGMENT_SECS: u32 = 4;
+const MAX_SEGMENTS: u32 = 7 * 24 * 3600 / SEGMENT_SECS;
+const MAX_BYTES: usize = 12 * 1024 * 1024;
+static SLOTS: Semaphore = Semaphore::const_new(2);
+
+fn ffmpeg() -> Command {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.env_clear()
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error"]);
+    cmd
+}
+
+pub(super) async fn available(path: &str) -> bool {
+    let Some(ext) = Path::new(path).extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if !matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "mov" | "m4v") {
+        return false;
+    }
+    static ENABLED: OnceCell<bool> = OnceCell::const_new();
+    *ENABLED
+        .get_or_init(|| async {
+            let Ok(Ok(out)) =
+                timeout(Duration::from_secs(2), ffmpeg().arg("-encoders").output()).await
+            else {
+                return false;
+            };
+            let encoders = String::from_utf8_lossy(&out.stdout);
+            out.status.success()
+                && ["libx264", "aac"].iter().all(|name| {
+                    encoders
+                        .lines()
+                        .any(|line| line.split_whitespace().nth(1) == Some(name))
+                })
+        })
+        .await
+}
+
+struct Segment {
+    start: u32,
+    height: u32,
+    max_kbps: u32,
+}
+
+impl Segment {
+    fn parse(headers: &HeaderMap) -> Option<Self> {
+        let number = |name: &str| {
+            let mut values = headers.get_all(name).iter();
+            let text = values.next()?.to_str().ok()?;
+            if values.next().is_some() || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            text.parse::<u32>().ok()
+        };
+        let index = number("x-video-segment")?;
+        if index >= MAX_SEGMENTS {
+            return None;
+        }
+        let height = number("x-video-height")?;
+        let max_kbps = match height {
+            240 => 400,
+            360 => 750,
+            480 => 1200,
+            720 => 2400,
+            1080 => 4500,
+            1440 => 8000,
+            _ => return None,
+        };
+        Some(Self {
+            start: index * SEGMENT_SECS,
+            height,
+            max_kbps,
+        })
+    }
+}
+
+fn open(root: &Dir, path: &Path) -> io::Result<File> {
+    validate_path(path)?;
+    // As for thumbnails, walk component by component and never follow links.
+    let mut opened: Option<OwnedFd> = None;
+    let mut parts = path.components().peekable();
+    while let Some(part) = parts.next() {
+        let parent = opened.as_ref().map_or(root.as_fd(), AsFd::as_fd);
+        let mut flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK;
+        if parts.peek().is_some() {
+            flags |= OFlag::O_DIRECTORY;
+        }
+        opened = Some(openat(parent, part.as_os_str(), flags, Mode::empty())?);
+    }
+    let fd = opened.ok_or_else(|| io::Error::other("需要普通文件"))?;
+    let file = File::from_std(fd.into());
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > MAX_TOTAL {
+        return Err(io::Error::other("视频文件无效或过大"));
+    }
+    Ok(file)
+}
+
+async fn encode(file: &File, spec: Segment) -> io::Result<Vec<u8>> {
+    let start = spec.start.to_string();
+    let short = spec.height;
+    let scale = format!(
+        "scale=w='min(iw,if(gte(iw,ih),4096,{short}))':h='min(ih,if(gte(iw,ih),{short},4096))':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p"
+    );
+    // Restrict the demuxer and disable external QuickTime track references.
+    // 32000 Hz gives exactly 125 AAC frames per segment. Drop the encoder's
+    // negative-time priming packet to align adjacent segments at 4s boundaries.
+    let mut child = ffmpeg()
+        .stdin(file.try_clone()?.into_std())
+        .stdout(Stdio::piped())
+        .args(["-max_alloc", "134217728", "-max_pixels", "33554432"])
+        .args(["-filter_threads", "2", "-protocol_whitelist", "file"])
+        .args(["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"])
+        .args(["-ss", &start, "-threads", "2", "-i", "/dev/stdin"])
+        .args(["-t", &SEGMENT_SECS.to_string()])
+        .args(["-map", "0:V:0", "-map", "0:a:0?"])
+        .args(["-map_metadata", "-1", "-map_chapters", "-1"])
+        .args(["-vf", &scale, "-r", "30", "-c:v", "libx264"])
+        .args(["-preset", "veryfast", "-tune", "zerolatency"])
+        .args(["-threads:v", "2", "-crf", "24", "-g", "60"])
+        .args(["-maxrate", &format!("{}k", spec.max_kbps)])
+        .args(["-bufsize", &format!("{}k", 2 * spec.max_kbps)])
+        .args(["-c:a", "aac", "-ac", "2", "-ar", "32000", "-b:a", "96k"])
+        .args(["-af", "aresample=32000:async=1:first_pts=0"])
+        .args(["-bsf:a", "noise=drop='lt(pts,0)'"])
+        .args([
+            "-muxdelay",
+            "0",
+            "-muxpreload",
+            "0",
+            "-output_ts_offset",
+            &start,
+        ])
+        .args(["-mpegts_flags", "+initial_discontinuity"])
+        .args(["-f", "mpegts", "pipe:1"])
+        .spawn()?;
+    let mut data = Vec::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .take((MAX_BYTES + 1) as u64)
+        .read_to_end(&mut data)
+        .await?;
+    if data.len() > MAX_BYTES || data.is_empty() || !child.wait().await?.success() {
+        return Err(io::Error::other("视频转码失败"));
+    }
+    Ok(data)
+}
+
+pub(super) async fn segment(app: Shared, path: String, headers: &HeaderMap) -> Response {
+    let Some(spec) = Segment::parse(headers) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if !available(&path).await {
+        return StatusCode::NOT_IMPLEMENTED.into_response();
+    }
+    let Ok(Ok(_slot)) = timeout(Duration::from_secs(5), SLOTS.acquire()).await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let Ok(Ok(file)) = tokio::task::spawn_blocking(move || open(&app.root, Path::new(&path))).await
+    else {
+        return StatusCode::CONFLICT.into_response();
+    };
+    let metadata = || -> io::Result<_> {
+        let meta = file.metadata()?;
+        Ok((meta.len(), meta.modified()?))
+    };
+    let Ok((total, version)) = metadata() else {
+        return StatusCode::CONFLICT.into_response();
+    };
+    let data = match timeout(Duration::from_secs(20), encode(&file, spec)).await {
+        Ok(Ok(data)) => data,
+        Ok(Err(_)) => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        Err(_) => return StatusCode::GATEWAY_TIMEOUT.into_response(),
+    };
+    if metadata().ok() != Some((total, version)) {
+        return StatusCode::CONFLICT.into_response();
+    }
+    (
+        [
+            ("x-total", total.to_string()),
+            ("x-version", format!("{version:?}")),
+            ("cache-control", "no-store".into()),
+            ("content-type", "video/mp2t".into()),
+        ],
+        data,
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Transfer, binary, directory_test_app};
+    use axum::{
+        body::{Bytes, to_bytes},
+        extract::State,
+    };
+    use std::{sync::Arc, time::Instant};
+
+    fn request() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer sample".parse().unwrap());
+        headers.insert("x-offset", "0".parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn rejects_partial_duplicate_and_unbounded_parameters() {
+        let mut headers = request();
+        headers.insert("x-video-height", "720".parse().unwrap());
+        assert!(Segment::parse(&headers).is_none());
+        headers.insert("x-video-segment", "151199".parse().unwrap());
+        assert_eq!(Segment::parse(&headers).unwrap().start, 604796);
+        for value in ["151200", "-1", "+2", "3.5", "4294967296"] {
+            headers.insert("x-video-segment", value.parse().unwrap());
+            assert!(Segment::parse(&headers).is_none());
+        }
+        headers.insert("x-video-segment", "1".parse().unwrap());
+        headers.insert("x-video-height", "9999".parse().unwrap());
+        assert!(Segment::parse(&headers).is_none());
+        headers.insert("x-video-height", "720".parse().unwrap());
+        headers.append("x-video-height", "480".parse().unwrap());
+        assert!(Segment::parse(&headers).is_none());
+    }
+
+    #[tokio::test]
+    async fn segment_needs_a_download_token_and_regular_file() {
+        let app = Arc::new(directory_test_app());
+        let mut headers = request();
+        headers.insert("x-video-height", "240".parse().unwrap());
+        headers.insert("x-video-segment", "1".parse().unwrap());
+        let response = binary(State(app.clone()), headers.clone(), Bytes::new()).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        app.transfers.lock().unwrap().insert(
+            "sample".into(),
+            (
+                Instant::now(),
+                Transfer::Upload {
+                    path: "file.mp4".into(),
+                    id: "abc".into(),
+                    total: 1,
+                },
+            ),
+        );
+        let response = binary(State(app.clone()), headers, Bytes::new()).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        app.root.write("file.mp4", b"sample").unwrap();
+        app.root.symlink("file.mp4", "link.mp4").unwrap();
+        assert!(open(&app.root, Path::new("link.mp4")).is_err());
+        assert!(open(&app.root, Path::new("../file.mp4")).is_err());
+        assert!(open(&app.root, Path::new(".")).is_err());
+        std::fs::remove_dir_all(&app.home_path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn hls_download_preserves_metadata_and_serves_decodable_segments() {
+        if !available("sample.mp4").await {
+            return;
+        }
+        let app = Arc::new(directory_test_app());
+        let source = app.home_path.join("sample.mp4");
+        let status = ffmpeg()
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "color=s=640x480:r=24",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=220",
+            ])
+            .args(["-t", "5", "-c:v", "libx264", "-c:a", "aac"])
+            .arg(&source)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        app.transfers.lock().unwrap().insert(
+            "sample".into(),
+            (
+                Instant::now(),
+                Transfer::Download {
+                    path: "sample.mp4".into(),
+                },
+            ),
+        );
+        let reply = binary(State(app.clone()), request(), Bytes::new()).await;
+        assert_eq!(reply.headers()["x-video-hls"], "1");
+        for n in 0..2 {
+            let mut headers = request();
+            headers.insert("x-video-height", "240".parse().unwrap());
+            headers.insert("x-video-segment", n.to_string().parse().unwrap());
+            let segment = binary(State(app.clone()), headers, Bytes::new()).await;
+            assert_eq!(segment.status(), StatusCode::OK);
+            for key in ["x-version", "x-total"] {
+                assert_eq!(segment.headers()[key], reply.headers()[key]);
+            }
+            assert_eq!(segment.headers()["content-type"], "video/mp2t");
+            let bytes = to_bytes(segment.into_body(), MAX_BYTES).await.unwrap();
+            assert_eq!(bytes.len() % 188, 0);
+            assert!(bytes.chunks(188).all(|packet| packet[0] == 0x47));
+            let ts = app.home_path.join(format!("{n}.ts"));
+            std::fs::write(&ts, bytes).unwrap();
+            let output = Command::new("ffprobe")
+                .args([
+                    "-v",
+                    "error",
+                    "-of",
+                    "json",
+                    "-show_entries",
+                    "stream=codec_name,width,height,start_time,duration",
+                ])
+                .arg(&ts)
+                .output()
+                .await
+                .unwrap();
+            assert!(output.status.success());
+            let info: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let streams = &info["streams"];
+            assert_eq!(streams[0]["codec_name"], "h264");
+            assert_eq!(streams[0]["width"], 320);
+            assert_eq!(streams[0]["height"], 240);
+            assert_eq!(streams[1]["codec_name"], "aac");
+            for stream in streams.as_array().unwrap() {
+                let time = |key: &str| stream[key].as_str().unwrap().parse::<f64>().unwrap();
+                assert!((time("start_time") - f64::from(n * 4)).abs() < 0.04);
+                assert!((time("duration") - if n == 0 { 4.0 } else { 1.0 }).abs() < 0.08);
+            }
+        }
+        std::fs::remove_dir_all(&app.home_path).unwrap();
+    }
+}

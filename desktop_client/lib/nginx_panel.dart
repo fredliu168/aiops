@@ -103,18 +103,18 @@ class _NginxPanelState extends State<_NginxPanel> {
   }
 
   Future<void> edit([String? path]) async {
+    final api = widget.api;
     Uint8List? bytes;
     if (path != null) {
       bytes = base64Decode(
-        (await widget.api.call({'op': 'read', 'path': path}))['data'],
+        (await api.call({'op': 'read', 'path': path}))['data'],
       );
     }
     if (!mounted) return;
     final text = bytes == null ? '' : utf8.decode(bytes);
     _openFloatingEditor(
       context,
-      (_, _) =>
-          _NginxEditor(api: widget.api, path: path, bytes: bytes, text: text),
+      (_, _) => _NginxEditor(api: api, path: path, bytes: bytes, text: text),
       title: path?.split('/').last ?? 'Nginx',
       onClosed: (saved) {
         if (saved && mounted) run(load);

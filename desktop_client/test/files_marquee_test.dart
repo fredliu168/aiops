@@ -55,7 +55,7 @@ Future<void> openFiles(WidgetTester tester) async {
     MaterialApp(home: DesktopHome(createApi: (_, _) => MarqueeApi())),
   );
   await tester.pumpAndSettle();
-  await tester.tap(find.text('点击连接管理'));
+  await tester.tap(find.byTooltip('点击连接管理'));
   for (var i = 0; i < 4; i++) {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

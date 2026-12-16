@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoSlidingSegmentedControl;
+    show CupertinoCheckbox, CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart'
     show
         Factory,
@@ -69,6 +69,7 @@ import 'package:xterm/xterm.dart' as xt;
 import 'archive_tool.dart';
 import 'excel_file.dart';
 import 'load_monitor.dart';
+import 'media_stream.dart';
 import 'network_monitor.dart';
 import 'windows_browser.dart';
 
@@ -76,6 +77,8 @@ part 'file_editor.dart';
 part 'gallery_image.dart';
 part 'image_browser.dart';
 part 'server_gallery.dart';
+part 'server_list.dart';
+part 'server_dialog.dart';
 part 'image_slideshow.dart';
 part 'files_panel.dart';
 part 'file_list.dart';
@@ -581,6 +584,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
 
   // The old connection is only retained long enough to revoke its own session.
   void _releaseConnection() {
+    _closeMediaPlayers();
     final previous = _api;
     final admin = _administrator;
     _adminExpiry?.cancel();
@@ -675,208 +679,26 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
       }
     }
     if (!mounted || (existing != null && !_servers.contains(existing))) return;
-    final name = TextEditingController(text: existing?.name ?? '');
-    final address = TextEditingController(text: existing?.origin);
-    final secret = TextEditingController(text: initialKey);
-    var remember = existing?.rememberSecret ?? false;
-    var caData = existing?.caData ?? '';
-    var caPath = existing?.caCertPath ?? '';
-    var allowInvalidCertificate = existing?.allowInvalidCertificate ?? false;
-
     final result = await showMacDialog<ServerProfile>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => _DialogTextControllers(
-        controllers: [name, address, secret],
-        child: StatefulBuilder(
-          builder: (context, setModalState) {
-            return MacDialog(
-              title: _UiLabel(existing == null ? '添加服务器' : '编辑服务器'),
-              content: SizedBox(
-                width: 480,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ClipboardTextField(
-                        controller: name,
-                        decoration: InputDecoration(
-                          labelText: _ui(context, '服务器名称'),
-                          hintText: _ui(context, '例如：华东生产集群'),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      ClipboardTextField(
-                        controller: address,
-                        keyboardType: TextInputType.url,
-                        decoration: InputDecoration(
-                          labelText: _ui(context, '服务器 URL'),
-                          hintText: 'https://example.com:9100/path',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      ClipboardTextField(
-                        controller: secret,
-                        obscureText: true,
-                        decoration: InputDecoration(
-                          labelText: _ui(context, '连接密钥'),
-                          hintText: _ui(context, '64 位十六进制密钥'),
-                        ),
-                      ),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: remember,
-                        title: const _UiLabel('在本机安全存储中保存密钥'),
-                        onChanged: (value) =>
-                            setModalState(() => remember = value ?? false),
-                      ),
-                      ExpansionTile(
-                        tilePadding: EdgeInsets.zero,
-                        title: const _UiLabel('高级 TLS 设置（可选）'),
-                        subtitle: Text(
-                          caPath.isEmpty
-                              ? '私有 CA 服务器可添加 PEM 根证书'
-                              : '已配置：${caPath.split(Platform.pathSeparator).last}',
-                        ),
-                        children: [
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                final file = await FilePicker.pickFile(
-                                  type: FileType.custom,
-                                  allowedExtensions: const [
-                                    'pem',
-                                    'crt',
-                                    'cer',
-                                  ],
-                                );
-                                if (file != null && file.path != null) {
-                                  try {
-                                    final bytes = await file.readAsBytes();
-                                    SecurityContext()
-                                        .setTrustedCertificatesBytes(bytes);
-                                    if (!context.mounted) return;
-                                    setModalState(() {
-                                      caPath = file.name;
-                                      caData = base64Encode(bytes);
-                                    });
-                                  } catch (error) {
-                                    _message('证书导入失败：$error');
-                                  }
-                                }
-                              },
-                              icon: const Icon(Icons.upload_file),
-                              label: Text(
-                                caPath.isEmpty ? '选择 CA 根证书' : '更换 CA 根证书',
-                              ),
-                            ),
-                          ),
-                          const Align(
-                            alignment: Alignment.centerLeft,
-                            child: _UiLabel('证书仅用于本机验证服务器身份，客户端仍会严格校验 TLS。'),
-                          ),
-                          CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            value: allowInvalidCertificate,
-                            title: const _UiLabel('忽略 HTTPS 证书验证'),
-                            subtitle: const _UiLabel(
-                              '仅用于可信网络中的临时排障；连接可能遭到中间人攻击。',
-                            ),
-                            onChanged: (value) => setModalState(
-                              () => allowInvalidCertificate = value ?? false,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const _UiLabel('取消'),
-                ),
-                FilledButton(
-                  onPressed: () async {
-                    final uri = Uri.tryParse(address.text.trim());
-                    final key = secret.text.trim();
-                    if (uri == null ||
-                        !{'https', 'http'}.contains(uri.scheme) ||
-                        uri.host.isEmpty ||
-                        uri.userInfo.isNotEmpty ||
-                        uri.hasQuery ||
-                        uri.hasFragment ||
-                        uri.port < 1 ||
-                        uri.port > 65535) {
-                      _message(
-                        '请填写完整的服务器 URL，例如 https://example.com:9100/path',
-                      );
-                      return;
-                    }
-                    if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(key)) {
-                      _message('连接密钥必须是 64 位十六进制字符');
-                      return;
-                    }
-                    if (uri.scheme == 'http' &&
-                        uri.host != 'localhost' &&
-                        InternetAddress.tryParse(uri.host)?.isLoopback !=
-                            true) {
-                      _message('HTTP 仅允许用于本机 SSH 隧道，远程服务器请使用 HTTPS');
-                      return;
-                    }
-                    final origin = uri.toString().replaceFirst(
-                      RegExp(r'/+$'),
-                      '',
-                    );
-                    final id =
-                        existing?.id ??
-                        DateTime.now().microsecondsSinceEpoch.toString();
-                    final duplicate = _servers.any(
-                      (item) => item.origin == origin && item.id != id,
-                    );
-                    if (duplicate) {
-                      _message('这台服务器已经添加');
-                      return;
-                    }
-                    try {
-                      if (remember) {
-                        if (existing?.rememberSecret != true ||
-                            initialKey != key) {
-                          await _secureStorage.write(
-                            key: 'server-key-$id',
-                            value: key,
-                          );
-                        }
-                      } else if (existing?.rememberSecret == true) {
-                        await _secureStorage.delete(key: 'server-key-$id');
-                      }
-                    } catch (error) {
-                      _message('更新本机安全存储失败：$error');
-                      return;
-                    }
-                    if (!dialogContext.mounted) return;
-                    _ephemeralKeys[id] = key;
-                    Navigator.pop(
-                      dialogContext,
-                      ServerProfile(
-                        id: id,
-                        name: name.text.trim(),
-                        origin: origin,
-                        caCertPath: caPath,
-                        caData: caData,
-                        allowInvalidCertificate: allowInvalidCertificate,
-                        rememberSecret: remember,
-                      ),
-                    );
-                  },
-                  child: const _UiLabel('保存服务器'),
-                ),
-              ],
-            );
-          },
+      builder: (dialogContext) => _ServerDialog(
+        existing: existing,
+        initialKey: initialKey,
+        isDuplicate: (origin) => _servers.any(
+          (item) => item.origin == origin && item.id != existing?.id,
         ),
+        saveKey: (profile, key) async {
+          final id = profile.id;
+          if (profile.rememberSecret) {
+            if (existing?.rememberSecret != true || initialKey != key) {
+              await _secureStorage.write(key: 'server-key-$id', value: key);
+            }
+          } else if (existing?.rememberSecret == true) {
+            await _secureStorage.delete(key: 'server-key-$id');
+          }
+          if (dialogContext.mounted) _ephemeralKeys[id] = key;
+        },
       ),
     );
     if (result != null && mounted) {
@@ -1067,9 +889,13 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                   onOpenServers: () => _openSection('servers'),
                 ),
               ),
-              ValueListenableBuilder<int>(
-                valueListenable: _editorDock,
-                builder: (_, _, _) => _desktopDock(),
+              ListenableBuilder(
+                listenable: Listenable.merge([
+                  _openSections,
+                  _editorDock,
+                  _mediaPlayers,
+                ]),
+                builder: (_, _) => _desktopDock(),
               ),
             ],
           ),
@@ -1437,173 +1263,21 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     );
   }
 
-  Widget _serverPage() => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 34, 32, 28),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _UiLabel(
-                    '我的服务器',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 32,
-                      color: ink,
-                    ),
-                  ),
-                  SizedBox(height: 5),
-                  _UiLabel(
-                    '管理并连接你的服务器',
-                    style: TextStyle(color: muted, fontSize: 17),
-                  ),
-                ],
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: () => _editServer(),
-              icon: const Icon(Icons.add),
-              label: const _UiLabel('添加服务器'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 28),
-        if (_loading)
-          const Expanded(child: Center(child: CircularProgressIndicator()))
-        else if (_servers.isEmpty)
-          const Expanded(child: Center(child: _EmptyServers()))
-        else
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = constraints.maxWidth >= 1120
-                    ? 3
-                    : constraints.maxWidth >= 700
-                    ? 2
-                    : 1;
-                return GridView.builder(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisExtent: 205,
-                    crossAxisSpacing: 20,
-                    mainAxisSpacing: 20,
-                  ),
-                  itemCount: _servers.length,
-                  itemBuilder: (context, index) => _serverCard(_servers[index]),
-                );
-              },
-            ),
-          ),
-        const _UiLabel(
-          '服务器清单保存在本机。连接密钥默认仅保留在应用运行期间。',
-          style: TextStyle(color: Color(0xFF8993A7), fontSize: 11),
-        ),
-      ],
-    ),
+  Widget _serverPage() => _ServerList(
+    servers: _servers,
+    loading: _loading,
+    online: _online,
+    connecting: _connectingId,
+    add: () => _editServer(),
+    edit: (server) => _editServer(existing: server),
+    remove: _removeServer,
+    connect: _connect,
+    refresh: () {
+      for (final server in _servers) {
+        unawaited(_probe(server));
+      }
+    },
   );
-
-  Widget _serverCard(ServerProfile server) {
-    final online = _online[server.id];
-    return InkWell(
-      borderRadius: BorderRadius.circular(15),
-      onTap: () => _connect(server),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 28, 20, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.dns_outlined,
-                    size: 39,
-                    color: Color(0xFF25477F),
-                  ),
-                  const SizedBox(width: 18),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          server.name.isEmpty ? server.origin : server.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 18,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          server.origin.replaceFirst(RegExp(r'^https?://'), ''),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xFF566178),
-                            fontFamily: 'monospace',
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  PopupMenuButton<String>(
-                    onSelected: (value) => value == 'edit'
-                        ? _editServer(existing: server)
-                        : _removeServer(server),
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'edit', child: _UiLabel('编辑服务器')),
-                      PopupMenuItem(value: 'delete', child: _UiLabel('删除服务器')),
-                    ],
-                  ),
-                ],
-              ),
-              const Spacer(),
-              Row(
-                children: [
-                  Icon(
-                    Icons.circle,
-                    size: 11,
-                    color: online == null
-                        ? Colors.amber
-                        : online
-                        ? green
-                        : const Color(0xFFADB6C4),
-                  ),
-                  const SizedBox(width: 9),
-                  _UiLabel(
-                    online == null
-                        ? '检测中'
-                        : online
-                        ? '在线'
-                        : '离线',
-                    style: TextStyle(
-                      color: online == true ? green : muted,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const Spacer(),
-                  _UiLabel(
-                    _connectingId == server.id ? '正在连接…' : '点击连接管理',
-                    style: const TextStyle(
-                      color: brandBlue,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 
   Widget _workspace() {
     // 只有服务器概览保留页面横幅，其余工作区页面把纵向空间留给内容。
@@ -1699,27 +1373,6 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
       ),
     );
   }
-}
-
-class _EmptyServers extends StatelessWidget {
-  const _EmptyServers();
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      const Icon(Icons.dns_outlined, size: 45, color: Color(0xFF7C8BAD)),
-      const SizedBox(height: 12),
-      const _UiLabel(
-        '还没有添加服务器',
-        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-      ),
-      const SizedBox(height: 4),
-      const _UiLabel(
-        '点击右上角「添加服务器」，填写服务器 URL 和连接密钥。',
-        style: TextStyle(color: muted),
-      ),
-    ],
-  );
 }
 
 class _OverviewPanel extends StatelessWidget {

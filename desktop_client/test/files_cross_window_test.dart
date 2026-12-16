@@ -190,7 +190,7 @@ Future<void> boot(WidgetTester tester, [ServerApi? api]) async {
   );
   await tester.pumpAndSettle();
   await openServersFromDesktop(tester);
-  await tester.tap(find.text('点击连接管理'));
+  await tester.tap(find.byTooltip('点击连接管理'));
   await settle(tester);
   await tester.tap(find.byTooltip('文件管理'));
   await tester.pumpAndSettle();

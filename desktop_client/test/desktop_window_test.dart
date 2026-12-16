@@ -88,7 +88,7 @@ Future<void> openDesktopWindow(WidgetTester tester) async {
   await tester.pumpWidget(XingxunDesktopApp(createApi: (_, _) => WindowApi()));
   await tester.pumpAndSettle();
   await openServersFromDesktop(tester);
-  await tester.tap(find.text('点击连接管理'));
+  await tester.tap(find.byTooltip('点击连接管理'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
 }

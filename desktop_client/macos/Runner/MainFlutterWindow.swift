@@ -63,6 +63,7 @@ final class PreviewSizeController: NSObject {
 }
 
 class MainFlutterWindow: NSWindow {
+  private var mediaWindows: [URL: MediaWindow] = [:]
   private var previewSizeController: PreviewSizeController?
   private var clockTimer: Timer?
 
@@ -137,6 +138,33 @@ class MainFlutterWindow: NSWindow {
 
     let previewChannel = FlutterMethodChannel(name: "xingxun/preview", binaryMessenger: flutterViewController.engine.binaryMessenger)
     previewChannel.setMethodCallHandler { [weak self] call, result in
+      if ["restoreMedia", "hideMedia", "closeMedia"].contains(call.method),
+         let raw = call.arguments as? String, let url = URL(string: raw) {
+        if let window = self?.mediaWindows[url] {
+          switch call.method {
+          case "restoreMedia": window.restorePlayer()
+          case "hideMedia": window.orderOut(nil)
+          case "closeMedia": window.close()
+          default: break
+          }
+        }
+        result(nil)
+        return
+      }
+      if call.method == "play", let parent = self,
+         let args = call.arguments as? [String: String], let name = args["name"],
+         let raw = args["url"], let url = URL(string: raw),
+         url.scheme == "http", url.host == "127.0.0.1" {
+        let window = MediaWindow(contentRect: NSRect(x: 0, y: 0, width: 864, height: 486),
+          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        parent.mediaWindows[url] = window
+        window.play(url, name: name, canTranscode: args["hls"] == "1", english: args["language"] == "en") {
+          [weak parent] in
+          parent?.mediaWindows.removeValue(forKey: url)
+          result(nil)
+        }
+        return
+      }
       guard call.method == "open", let path = call.arguments as? String, let parent = self else {
         result(FlutterMethodNotImplemented)
         return

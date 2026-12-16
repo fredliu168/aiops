@@ -9,11 +9,19 @@ class ClipboardTextField extends StatefulWidget {
     required this.decoration,
     this.keyboardType,
     this.obscureText = false,
+    this.autofocus = false,
+    this.style,
+    this.maxLines = 1,
+    this.onChanged,
   });
   final TextEditingController controller;
   final InputDecoration decoration;
   final TextInputType? keyboardType;
   final bool obscureText;
+  final bool autofocus;
+  final TextStyle? style;
+  final int maxLines;
+  final ValueChanged<String>? onChanged;
   @override
   State<ClipboardTextField> createState() => _ClipboardTextFieldState();
 }
@@ -52,6 +60,7 @@ class _ClipboardTextFieldState extends State<ClipboardTextField> {
       selection: TextSelection.collapsed(offset: start + text.length),
       composing: TextRange.empty,
     );
+    widget.onChanged?.call(controller.text);
   }
 
   @override
@@ -63,6 +72,11 @@ class _ClipboardTextFieldState extends State<ClipboardTextField> {
     child: TextField(
       controller: widget.controller,
       focusNode: focus,
+      autofocus: widget.autofocus,
+      style: widget.style,
+      minLines: 1,
+      maxLines: widget.maxLines,
+      onChanged: widget.onChanged,
       decoration: widget.decoration,
       keyboardType: widget.keyboardType,
       obscureText: widget.obscureText,
@@ -70,30 +84,4 @@ class _ClipboardTextFieldState extends State<ClipboardTextField> {
       enableSuggestions: !widget.obscureText,
     ),
   );
-}
-
-/// Dialog pop resolves before the route's exit animation. Retain controllers
-/// until the text fields have actually been removed from the widget tree.
-class _DialogTextControllers extends StatefulWidget {
-  const _DialogTextControllers({
-    required this.controllers,
-    required this.child,
-  });
-  final List<TextEditingController> controllers;
-  final Widget child;
-  @override
-  State<_DialogTextControllers> createState() => _DialogTextControllersState();
-}
-
-class _DialogTextControllersState extends State<_DialogTextControllers> {
-  @override
-  void dispose() {
-    for (final controller in widget.controllers) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }

@@ -118,7 +118,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({'server-key-local': 'test'});
     await _launch(tester, api: api);
     await openServersFromDesktop(tester);
-    await _select(tester, find.text('点击连接管理'));
+    await _select(tester, find.byTooltip('点击连接管理'));
     await _select(tester, find.byTooltip('桌面与外观'));
     await _select(tester, find.byKey(const ValueKey('settings-general')));
     expect(api.queries, isEmpty);

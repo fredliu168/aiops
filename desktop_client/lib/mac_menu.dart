@@ -35,11 +35,12 @@ class MacMenuEntry<T> {
   final bool divider;
 }
 
-/// 在 [position]（全局坐标）弹出菜单，返回用户选中的值。
+/// 将菜单的 [anchor] 对齐到全局坐标 [position]，返回用户选中的值。
 Future<T?> showMacMenu<T>({
   required BuildContext context,
   required Offset position,
   required List<MacMenuEntry<T>> entries,
+  Alignment anchor = Alignment.topLeft,
   double minWidth = 0,
 }) async {
   if (entries.isEmpty) return null;
@@ -61,10 +62,11 @@ Future<T?> showMacMenu<T>({
   width = width.clamp(150.0, 300.0);
   final height =
       entries.fold<double>(0, (sum, e) => sum + (e.divider ? 9 : 28)) + 10;
-  final left = position.dx
+  final origin = position - anchor.alongSize(Size(width, height));
+  final left = origin.dx
       .clamp(4.0, max(4.0, screen.width - width - 4))
       .toDouble();
-  final top = position.dy
+  final top = origin.dy
       .clamp(4.0, max(4.0, screen.height - height - 4))
       .toDouble();
   return showDialog<T>(

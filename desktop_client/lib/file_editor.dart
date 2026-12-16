@@ -280,6 +280,14 @@ class MacFileWindow extends StatelessWidget {
   Widget build(BuildContext context) {
     final floating = context
         .dependOnInheritedWidgetOfExactType<_FloatingEditorScope>();
+    // The Dock uses the red button's close path, including dirty-file
+    // confirmation. Escape can have different semantics in an image gallery.
+    if (floating != null) {
+      floating.dock.requestClose = () {
+        if (modified) floating.dock.restore();
+        onClose();
+      };
+    }
     return _WindowKeys(
       onClose: onEscape ?? onClose,
       onSave: onSave,
@@ -1082,7 +1090,14 @@ final _activeEditor = ValueNotifier<OverlayEntry?>(null);
 final _editorDock = ValueNotifier<int>(0);
 final _editorTitles = <OverlayEntry, String>{};
 final _editorIcons = <OverlayEntry, String>{};
-final _editorRaise = <OverlayEntry, VoidCallback>{};
+
+class _EditorDockActions {
+  _EditorDockActions({required this.restore, required this.hide});
+  final VoidCallback restore, hide;
+  VoidCallback? requestClose;
+}
+
+final _editorActions = <OverlayEntry, _EditorDockActions>{};
 // 单独最小化的文件只在用户从 Dock 或「窗口」菜单选中它时才恢复。
 final _minimizedEditors = <OverlayEntry>{};
 
@@ -1109,12 +1124,14 @@ void _closeFloatingEditors() {
 
 class _FloatingEditorScope extends InheritedWidget {
   const _FloatingEditorScope({
+    required this.dock,
     required this.close,
     required this.minimize,
     required this.offset,
     required this.active,
     required super.child,
   });
+  final _EditorDockActions dock;
   final ValueChanged<bool> close;
   final VoidCallback? minimize;
   final Offset offset;
@@ -1164,13 +1181,24 @@ void _openFloatingEditor(
     _minimizedEditors.remove(entry);
     _editorTitles.remove(entry);
     _editorIcons.remove(entry);
-    _editorRaise.remove(entry);
+    _editorActions.remove(entry);
     _editorDock.value++;
     focusPrevious();
     entry.remove();
     entry.dispose();
     onClosed?.call(saved);
   }
+
+  final dock = _EditorDockActions(
+    hide: minimize,
+    restore: () {
+      if (closed) return;
+      _showFloatingEditors();
+      if (_minimizedEditors.remove(entry)) entry.markNeedsBuild();
+      overlay.rearrange([entry], below: entry);
+      _activeEditor.value = entry;
+    },
+  );
 
   entry = OverlayEntry(
     builder: (_) => inherited.wrap(
@@ -1191,6 +1219,7 @@ void _openFloatingEditor(
         child: ValueListenableBuilder<OverlayEntry?>(
           valueListenable: _activeEditor,
           builder: (_, active, child) => _FloatingEditorScope(
+            dock: dock,
             close: close,
             minimize: overlay == _desktopOverlayKey.currentState
                 ? minimize
@@ -1220,12 +1249,7 @@ void _openFloatingEditor(
   _floatingEditors[entry] = close;
   _editorTitles[entry] = title;
   _editorIcons[entry] = iconAsset;
-  _editorRaise[entry] = () {
-    _showFloatingEditors();
-    if (_minimizedEditors.remove(entry)) entry.markNeedsBuild();
-    overlay.rearrange([entry], below: entry);
-    _activeEditor.value = entry;
-  };
+  _editorActions[entry] = dock;
   _editorDock.value++;
   overlay.insert(entry);
   _showFloatingEditors();

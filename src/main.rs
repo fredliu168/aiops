@@ -34,6 +34,7 @@ mod mcp;
 mod playground;
 mod terminal;
 mod thumbnail;
+mod video;
 
 const MAX_TOTAL: u64 = 10 * 1024 * 1024 * 1024;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
@@ -536,6 +537,19 @@ async fn binary(
         return StatusCode::BAD_REQUEST.into_response();
     };
     let probe = headers.get("x-probe").is_some();
+    if headers.contains_key("x-video-height") || headers.contains_key("x-video-segment") {
+        let Transfer::Download { path } = file else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if probe || offset != 0 || !body.is_empty() {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        return video::segment(app, path, &headers).await;
+    }
+    let video_hls = match &file {
+        Transfer::Download { path } => video::available(path).await,
+        _ => false,
+    };
     let result = tokio::task::spawn_blocking(move || -> io::Result<Response> {
         match file {
             Transfer::Upload { path, id, total } => {
@@ -574,7 +588,7 @@ async fn binary(
                 ];
                 f.seek(SeekFrom::Start(offset))?;
                 f.read_exact(&mut data)?;
-                Ok((
+                let mut response = (
                     [
                         ("x-total", total.to_string()),
                         ("x-version", format!("{:?}", meta.modified()?)),
@@ -582,7 +596,13 @@ async fn binary(
                     ],
                     data,
                 )
-                    .into_response())
+                    .into_response();
+                if video_hls {
+                    response
+                        .headers_mut()
+                        .insert("x-video-hls", header::HeaderValue::from_static("1"));
+                }
+                Ok(response)
             }
         }
     })

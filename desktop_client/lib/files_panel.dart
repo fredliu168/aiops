@@ -105,15 +105,28 @@ class _FileTransfer {
   static const chunk = 4 * 1024 * 1024;
   final ServerApi api;
   final Map<String, Object?> file;
-  String? token;
-  Future<({Uint8List bytes, HttpHeaders headers})> request(
+  Future<String>? _token;
+
+  Future<String> _authorize() async =>
+      (await api.call({'op': 'transfer', 'file': file}))['token'] as String;
+
+  // Return the headers immediately. Media reads consume the response as it
+  // arrives, while regular transfers still collect and check a complete chunk.
+  Future<HttpClientResponse> _request(
     int offset, {
     Uint8List? body,
     bool probe = false,
+    ({int height, int index})? video,
   }) async {
     for (var attempt = 0; attempt < 2; attempt++) {
-      token ??=
-          (await api.call({'op': 'transfer', 'file': file}))['token'] as String;
+      final auth = _token ??= _authorize();
+      final String token;
+      try {
+        token = await auth;
+      } catch (_) {
+        if (identical(_token, auth)) _token = null;
+        rethrow;
+      }
       final req = await _ImageRequest.post(
         api._http,
         api._endpoint('/v1/data'),
@@ -122,49 +135,64 @@ class _FileTransfer {
       req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       req.headers.set('X-Offset', offset.toString());
       if (probe) req.headers.set('X-Probe', '1');
+      if (video != null) {
+        req.headers.set('X-Video-Height', video.height);
+        req.headers.set('X-Video-Segment', video.index);
+      }
       req.headers.contentType = ContentType.binary;
       req.contentLength = body?.length ?? 0;
       if (body != null) req.add(body);
       final res = await req.close();
+      if (res.statusCode == 200) return res;
       if (res.statusCode == 401 && attempt == 0) {
         await _ImageRequest.body(res).drain<void>();
-        token = null;
+        if (identical(_token, auth)) _token = null;
         continue;
       }
-      final buffer = BytesBuilder(copy: false);
-      await for (final bytes in _ImageRequest.body(res)) {
-        buffer.add(bytes);
-        if (buffer.length > chunk) {
-          throw const FormatException('文件分块超限');
-        }
-      }
-      final bytes = buffer.takeBytes();
-      if (res.statusCode != 200) {
-        throw HttpException(
-          '文件传输 HTTP ${res.statusCode}：${utf8.decode(bytes.take(512).toList(), allowMalformed: true)}',
-        );
-      }
-      return (bytes: bytes, headers: res.headers);
+      final bytes = await _collect(res);
+      throw HttpException(
+        '文件传输 HTTP ${res.statusCode}：${utf8.decode(bytes.take(512).toList(), allowMalformed: true)}',
+      );
     }
     throw StateError('文件传输授权失败');
   }
 
+  Future<Uint8List> _collect(
+    HttpClientResponse res, {
+    int limit = chunk,
+  }) async {
+    final buffer = BytesBuilder(copy: false);
+    await for (final bytes in _ImageRequest.body(res)) {
+      buffer.add(bytes);
+      if (buffer.length > limit) {
+        throw const FormatException('文件分块超限');
+      }
+    }
+    return buffer.takeBytes();
+  }
+
   Future<int> upload(int offset, {Uint8List? body}) async {
-    final reply = await request(offset, body: body, probe: body == null);
-    return jsonDecode(utf8.decode(reply.bytes))['offset'] as int;
+    final res = await _request(offset, body: body, probe: body == null);
+    return jsonDecode(utf8.decode(await _collect(res)))['offset'] as int;
+  }
+
+  ({int total, String version}) _metadata(HttpHeaders headers, int offset) {
+    final total = int.tryParse(headers.value('x-total') ?? '');
+    final version = headers.value('x-version');
+    if (total == null || total < offset || version == null) {
+      throw const FormatException('下载响应缺少有效的长度或版本');
+    }
+    return (total: total, version: version);
   }
 
   Future<({Uint8List bytes, int total, String version})> download(
     int offset, {
     bool probe = false,
   }) async {
-    final reply = await request(offset, probe: probe);
-    final total = int.tryParse(reply.headers.value('x-total') ?? '');
-    final version = reply.headers.value('x-version');
-    if (total == null || total < offset || version == null) {
-      throw const FormatException('下载响应缺少有效的长度或版本');
-    }
-    return (bytes: reply.bytes, total: total, version: version);
+    final res = await _request(offset, probe: probe);
+    final bytes = await _collect(res);
+    final meta = _metadata(res.headers, offset);
+    return (bytes: bytes, total: meta.total, version: meta.version);
   }
 
   /// 探测和分块下载共用一个令牌，图片窗口也能在文件管理关闭后独立读取。
@@ -196,6 +224,67 @@ class _FileTransfer {
     final bytes = await readWhole(galleryImageLimit);
     if (bytes == null) throw StateError(_imageTooLarge);
     return bytes;
+  }
+}
+
+Future<MediaStreamServer> openRemoteMedia(
+  ServerApi api,
+  String path,
+  String ext,
+) async {
+  final transfer = _FileTransfer.forDownload(api, path);
+  // The first GET from AVPlayer always needs the header. Use the first
+  // transfer's metadata instead of spending a separate round trip probing.
+  final first = await transfer._request(0);
+  try {
+    final meta = transfer._metadata(first.headers, 0);
+    Future<HttpClientResponse> checkedResponse(
+      int offset, {
+      ({int height, int index})? video,
+    }) async {
+      final res = await transfer._request(offset, video: video);
+      try {
+        if (transfer._metadata(res.headers, offset) != meta) {
+          throw const FormatException('播放期间文件已更改');
+        }
+        if (video != null &&
+            res.headers.contentType?.mimeType != 'video/mp2t') {
+          throw const FormatException('服务器未返回视频分段');
+        }
+      } catch (_) {
+        await res.listen(null).cancel();
+        rethrow;
+      }
+      return res;
+    }
+
+    Stream<List<int>> read(int offset) async* {
+      yield* await checkedResponse(offset);
+    }
+
+    Future<Uint8List> segment(int height, int index) async {
+      final res = await checkedResponse(
+        0,
+        video: (height: height, index: index),
+      );
+      return transfer._collect(res, limit: 12 * 1024 * 1024);
+    }
+
+    return await MediaStreamServer.open(
+      ext,
+      meta.total,
+      _FileTransfer.chunk,
+      read,
+      initial: first,
+      segment:
+          first.headers.value('x-video-hls') == '1' &&
+              mediaTypes[ext]!.startsWith('video/')
+          ? segment
+          : null,
+    );
+  } catch (_) {
+    await first.listen(null).cancel();
+    rethrow;
   }
 }
 
@@ -823,16 +912,18 @@ class _FilesPanelState extends State<_FilesPanel> {
     required String initialText,
     bool append = false,
   }) async {
+    final api = widget.api;
+    final fullPath = join(home, target);
     List<int> savedBytes = original;
     _openFloatingEditor(
       context,
       (_, _) => FileCodeEditorWindow(
         name: name,
-        path: join(home, target),
+        path: fullPath,
         initialText: initialText,
         append: append,
         onSave: (text, appended) async {
-          await widget.api.call({
+          await api.call({
             'op': 'edit',
             'path': target,
             'original': sha256.convert(savedBytes).toString(),
@@ -2706,16 +2797,18 @@ class _FilesPanelState extends State<_FilesPanel> {
       return;
     }
     if (!mounted) return;
+    final api = widget.api;
+    final fullPath = join(home, target);
     var saved = raw;
     _openFloatingEditor(
       context,
       (_, close) => ExcelEditorWindow(
         onClose: close,
         name: name,
-        path: join(home, target),
+        path: fullPath,
         bytes: raw,
         onSave: (bytes) async {
-          await widget.api.call({
+          await api.call({
             'op': 'save',
             'path': target,
             'original': sha256.convert(saved).toString(),
@@ -2764,6 +2857,46 @@ class _FilesPanelState extends State<_FilesPanel> {
       return;
     }
     final target = join(relative!, name);
+    final ext = extensionOf(name);
+    if (Platform.isMacOS && mediaTypes.containsKey(ext)) {
+      final stream = await openRemoteMedia(widget.api, target, ext);
+      // The native call stays pending until this particular window closes.
+      const channel = MethodChannel('xingxun/preview');
+      final url = stream.url.toString();
+      Future<void> control(String action) async {
+        try {
+          await channel.invokeMethod<void>(action, url);
+        } catch (error) {
+          if (mounted) widget.notify(error.toString());
+        }
+      }
+
+      Future<void> play() async {
+        final player = registerMediaPlayer(
+          name,
+          onRestore: () => unawaited(control('restoreMedia')),
+          onHide: () => unawaited(control('hideMedia')),
+          onClose: () => unawaited(control('closeMedia')),
+        );
+        try {
+          check();
+          await channel.invokeMethod<void>('play', {
+            'url': url,
+            'name': name,
+            'hls': stream.canTranscode ? '1' : '0',
+            'language': _english(context) ? 'en' : 'zh',
+          });
+        } catch (error) {
+          if (mounted) widget.notify(error.toString());
+        } finally {
+          player.dispose();
+          await stream.close();
+        }
+      }
+
+      unawaited(play());
+      return;
+    }
     // 表格文件用内置的 xlsx 编辑器打开（可查看、改单元格并保存回去）。
     if (excelExtension.contains(extensionOf(name))) {
       await openSpreadsheet(name);

@@ -145,7 +145,7 @@ Future<void> openFilesPanel(WidgetTester tester, ServerApi api) async {
     MaterialApp(home: DesktopHome(createApi: (_, _) => api)),
   );
   await tester.pumpAndSettle();
-  await tester.tap(find.text('点击连接管理'));
+  await tester.tap(find.byTooltip('点击连接管理'));
   for (var i = 0; i < 3; i++) {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

@@ -59,7 +59,7 @@ Future<void> openDesktop(WidgetTester tester) async {
   );
   await tester.pumpAndSettle();
   await openServersFromDesktop(tester);
-  await tester.tap(find.text('点击连接管理'));
+  await tester.tap(find.byTooltip('点击连接管理'));
   for (var i = 0; i < 4; i++) {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

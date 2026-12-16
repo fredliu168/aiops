@@ -1,0 +1,166 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xingxun_desktop/main.dart';
+
+class _MediaApi extends ServerApi {
+  _MediaApi(int port)
+    : super(
+        ServerProfile(
+          id: 'demo',
+          name: 'test',
+          origin: 'http://127.0.0.1:$port',
+        ),
+        '00' * 32,
+      );
+
+  int authorizations = 0;
+
+  @override
+  Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    expect(op, {
+      'op': 'transfer',
+      'file': {'direction': 'download', 'path': 'sample.mp4'},
+    });
+    return {'token': 'media-${++authorizations}'};
+  }
+}
+
+void main() {
+  test('首个请求边收边播，跳转续签并拒绝混用不同版本的媒体', () async {
+    const block = 4 * 1024 * 1024;
+    const total = 2 * block + 2;
+    const deadline = Duration(seconds: 5);
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final api = _MediaApi(upstream.port);
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    final offsets = <int>[];
+    final release = Completer<void>();
+    addTearDown(() async {
+      release.complete();
+      client.close(force: true);
+      api.close();
+      await upstream.close(force: true);
+    });
+    upstream.listen((req) async {
+      await req.drain<void>();
+      expect(req.uri.path, '/v1/data');
+      expect(req.headers.value('x-probe'), isNull);
+      final offset = int.parse(req.headers.value('x-offset')!);
+      offsets.add(offset);
+      final res = req.response;
+      final auth = req.headers.value('authorization');
+      if (offset != 0 && auth == 'Bearer media-1') {
+        res.statusCode = 401;
+      } else {
+        expect(auth, offset == 0 ? 'Bearer media-1' : 'Bearer media-2');
+        res.headers.set('x-total', total);
+        res.headers.set('x-version', offset == block ? 'changed' : 'original');
+        if (offset == 0) {
+          // Leave most of the first block unavailable during the seek.
+          res.bufferOutput = false;
+          res.add([1, 2]);
+          await res.flush();
+          await release.future;
+          return;
+        }
+        res.add([3, 4]);
+      }
+      await res.close();
+    });
+
+    final proxy = await openRemoteMedia(
+      api,
+      'sample.mp4',
+      'mp4',
+    ).timeout(deadline);
+    addTearDown(proxy.close);
+    expect(proxy.canTranscode, isFalse);
+    Future<HttpClientResponse> range(int offset) async {
+      final req = await client.getUrl(proxy.url);
+      req.headers.set('Range', 'bytes=$offset-${offset + 1}');
+      return req.close();
+    }
+
+    final head = await range(0).timeout(deadline);
+    expect(await head.expand((x) => x).toList(), [1, 2]);
+    final tail = await range(2 * block).timeout(deadline);
+    expect(await tail.expand((x) => x).toList(), [3, 4]);
+    final changed = await range(block).timeout(deadline);
+    expect(changed.statusCode, 502);
+    await changed.drain<void>();
+    expect(offsets, [0, 2 * block, 2 * block, block]);
+    expect(api.authorizations, 2);
+  });
+
+  test('按需切换清晰度，播放列表按时长切片并在不同档位间隔离缓存', () async {
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final api = _MediaApi(upstream.port);
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    final calls = <(String, String)>[];
+    addTearDown(() async {
+      client.close(force: true);
+      api.close();
+      await upstream.close(force: true);
+    });
+    upstream.listen((req) async {
+      await req.drain<void>();
+      expect(req.headers.value('authorization'), 'Bearer media-1');
+      expect(req.headers.value('x-offset'), '0');
+      final res = req.response;
+      final height = req.headers.value('x-video-height');
+      final index = req.headers.value('x-video-segment');
+      res.headers.set('x-total', '4');
+      res.headers.set('x-version', height == '240' ? 'changed' : 'v1');
+      if (height == null) {
+        expect(index, isNull);
+        res.headers.set('x-video-hls', '1');
+        res.add([1, 2, 3, 4]);
+      } else {
+        calls.add((height, index!));
+        res.headers.set('Content-Type', 'video/mp2t');
+        res.add([0x47, int.parse(height) ~/ 10, int.parse(index)]);
+      }
+      await res.close();
+    });
+    final proxy = await openRemoteMedia(api, 'sample.mp4', 'mp4');
+    addTearDown(proxy.close);
+    expect(proxy.canTranscode, isTrue);
+    Future<HttpClientResponse> get(String path) async {
+      final req = await client.getUrl(Uri.parse('${proxy.url}/$path'));
+      return req.close();
+    }
+
+    final playlist = await get('360/8250/index.m3u8?start=5100');
+    expect(
+      playlist.headers.contentType?.mimeType,
+      'application/vnd.apple.mpegurl',
+    );
+    final text = await utf8.decoder.bind(playlist).join();
+    expect(text, contains('#EXT-X-START:TIME-OFFSET=5.100,PRECISE=YES'));
+    expect(text, contains('#EXTINF:0.250,\n2.ts\n#EXT-X-ENDLIST'));
+    expect(text, isNot(contains('media-1')));
+    for (final missing in [
+      '360/8250/3.ts',
+      '999/8250/1.ts',
+      '360/0/index.m3u8',
+    ]) {
+      final res = await get(missing);
+      expect(res.statusCode, 404);
+      await res.drain<void>();
+    }
+    expect(calls, isEmpty);
+    for (final height in [360, 480, 360]) {
+      final segment = await get('$height/8250/1.ts');
+      expect(segment.headers.contentType?.mimeType, 'video/mp2t');
+      expect(await segment.expand((e) => e).toList(), [0x47, height ~/ 10, 1]);
+    }
+    expect(calls, [('360', '1'), ('480', '1')]);
+    final changed = await get('240/8250/0.ts');
+    expect(changed.statusCode, 502);
+    await changed.drain<void>();
+    expect(api.authorizations, 1);
+  });
+}

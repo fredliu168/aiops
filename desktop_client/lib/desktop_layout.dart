@@ -1,5 +1,58 @@
 part of 'main.dart';
 
+/// Native media windows outlive the file browser that opened them. Keep an
+/// entry per window (including identical filenames) until its play call ends.
+final _mediaPlayers = ValueNotifier<List<MediaPlayerDockEntry>>(const []);
+
+class MediaPlayerDockEntry {
+  MediaPlayerDockEntry._(
+    this._name,
+    this._onRestore,
+    this._onHide,
+    this._onClose,
+  );
+
+  final String _name;
+  final VoidCallback _onRestore, _onHide, _onClose;
+
+  void _restore() {
+    if (_mediaPlayers.value.contains(this)) _onRestore();
+  }
+
+  void _hide() {
+    if (_mediaPlayers.value.contains(this)) _onHide();
+  }
+
+  void _quit() {
+    if (_mediaPlayers.value.contains(this)) _onClose();
+  }
+
+  void dispose() {
+    if (!_mediaPlayers.value.contains(this)) return;
+    _mediaPlayers.value = [..._mediaPlayers.value]..remove(this);
+  }
+}
+
+MediaPlayerDockEntry registerMediaPlayer(
+  String name, {
+  required VoidCallback onRestore,
+  required VoidCallback onHide,
+  required VoidCallback onClose,
+}) {
+  final player = MediaPlayerDockEntry._(name, onRestore, onHide, onClose);
+  _mediaPlayers.value = [..._mediaPlayers.value, player];
+  return player;
+}
+
+void _closeMediaPlayers() {
+  final players = _mediaPlayers.value;
+  if (players.isEmpty) return;
+  _mediaPlayers.value = const [];
+  for (final player in players) {
+    player._onClose();
+  }
+}
+
 extension _DesktopLayout on _DesktopHomeState {
   static const _apps = [
     (
@@ -96,7 +149,7 @@ extension _DesktopLayout on _DesktopHomeState {
         content: Text(
           '点击桌面上的「我的服务器」打开服务器列表。拖动服务器图标或日历可调整位置，右键桌面可还原图标位置。\n'
           '点击日历卡片或顶栏时钟即可打开或恢复日历，查看日期时也能操作其他窗口。\n'
-          '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小。点击桌面空白处最小化全部窗口，点击 Dock 图标恢复。\n'
+          '拖动 Dock 图标调整顺序，右键可隐藏或退出。拖动标题栏移动窗口，拖动边缘调整大小。点击桌面空白处最小化全部窗口，点击 Dock 图标恢复。\n'
           '单击选中，再单击一次改名。双击或回车打开。${modifier}C 复制到本机，${modifier}V 粘贴上传，Tab 补全路径。\n'
           '从「显示」更换壁纸和切换深浅色。在 Dock 的「系统配置」中可复制 MCP 地址和配置。'
           '\n连接服务器后，打开 Dock 的「浏览器」，用 ${modifier}T 新建标签页，${modifier}L 定位地址栏。',
@@ -174,8 +227,10 @@ extension _DesktopLayout on _DesktopHomeState {
                   for (final entry in _editorTitles.keys)
                     item(
                       _editorTitles[entry]!,
-                      () => _editorRaise[entry]?.call(),
+                      () => _editorActions[entry]?.restore(),
                     ),
+                  for (final player in _mediaPlayers.value)
+                    item(player._name, player._restore),
                 ],
               ),
               menu(_ui(context, '帮助'), () => [item('使用帮助', help)]),
@@ -225,6 +280,144 @@ extension _DesktopLayout on _DesktopHomeState {
     ),
   );
 
+  Widget _dockContextMenu({
+    Key? key,
+    required Widget child,
+    required VoidCallback hide,
+    required VoidCallback quit,
+    String? section,
+    VoidCallback? open,
+  }) => GestureDetector(
+    key: key,
+    behavior: HitTestBehavior.opaque,
+    onSecondaryTapUp: (details) {
+      final running = section == null || _openSections.value.contains(section);
+      showMacMenu<void>(
+        context: context,
+        position: details.globalPosition.translate(
+          0,
+          -details.localPosition.dy - 12,
+        ),
+        anchor: Alignment.bottomCenter,
+        entries: [
+          if (!running) ...[
+            MacMenuEntry.item(
+              '打开',
+              icon: Icons.open_in_new_rounded,
+              enabled: open != null,
+              onSelected: open,
+            ),
+            const MacMenuEntry.divider(),
+          ],
+          MacMenuEntry.item(
+            '隐藏',
+            icon: Icons.visibility_off_outlined,
+            enabled: running,
+            onSelected: hide,
+          ),
+          MacMenuEntry.item(
+            '退出',
+            icon: Icons.close_rounded,
+            enabled: running,
+            onSelected: quit,
+          ),
+        ],
+      );
+    },
+    child: child,
+  );
+
+  Widget _dockWindow({
+    required Key key,
+    required String title,
+    required Widget icon,
+    required String indicator,
+    required VoidCallback restore,
+    required VoidCallback hide,
+    required VoidCallback quit,
+    Key? minimizeTarget,
+  }) => _dockContextMenu(
+    key: key,
+    hide: hide,
+    quit: quit,
+    child: SizedBox(
+      width: 66,
+      child: Column(
+        children: [
+          SizedBox.square(
+            key: minimizeTarget,
+            dimension: 58,
+            child: IconButton(
+              tooltip: title,
+              onPressed: restore,
+              icon: icon,
+              padding: EdgeInsets.zero,
+            ),
+          ),
+          const SizedBox(height: 1),
+          _dockDot(indicator, true),
+        ],
+      ),
+    ),
+  );
+
+  // Keep the newest player visible when pinned apps overflow.
+  Widget _dockItems({required Widget apps}) {
+    final players = _mediaPlayers.value;
+    final windows = _editorTitles.length + players.length;
+    final width = min(
+      (_dockOrder.length + windows) * 66.0 + (players.isEmpty ? 0 : 9),
+      MediaQuery.sizeOf(context).width - 32,
+    );
+    return SizedBox(
+      height: 64,
+      width: width,
+      child: Row(
+        children: [
+          Expanded(child: apps),
+          if (players.isNotEmpty) ...[
+            const VerticalDivider(
+              width: 9,
+              indent: 6,
+              endIndent: 9,
+              color: Colors.white38,
+            ),
+            SizedBox(
+              width: min(players.length * 66.0, width / 2),
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                reverse: true,
+                itemExtent: 66,
+                itemCount: players.length,
+                itemBuilder: (_, index) {
+                  final player = players[players.length - 1 - index];
+                  final extension = player._name.split('.').last.toLowerCase();
+                  final audio =
+                      mediaTypes[extension]?.startsWith('audio/') ?? false;
+                  return _dockWindow(
+                    key: ObjectKey(player),
+                    title: player._name,
+                    icon: Image.asset(
+                      audio
+                          ? 'assets/macos-icons/audio.png'
+                          : 'assets/macos-icons/video.png',
+                      width: 58,
+                      height: 58,
+                    ),
+                    indicator: 'dock-player-indicator-$index',
+                    restore: player._restore,
+                    hide: player._hide,
+                    quit: player._quit,
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _desktopDock() => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: ClipRRect(
@@ -244,13 +437,8 @@ extension _DesktopLayout on _DesktopHomeState {
             border: Border.all(color: Colors.white.withValues(alpha: .5)),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: SizedBox(
-            height: 64,
-            width: min(
-              (_dockOrder.length + _editorTitles.length) * 66.0,
-              MediaQuery.sizeOf(context).width - 32,
-            ),
-            child: ReorderableListView.builder(
+          child: _dockItems(
+            apps: ReorderableListView.builder(
               scrollDirection: Axis.horizontal,
               buildDefaultDragHandles: false,
               onReorderItem: (a, b) {
@@ -266,31 +454,19 @@ extension _DesktopLayout on _DesktopHomeState {
                   final entry = _editorTitles.keys.elementAt(
                     index - _dockOrder.length,
                   );
-                  return SizedBox(
+                  return _dockWindow(
                     key: ObjectKey(entry),
-                    width: 66,
-                    child: Column(
-                      children: [
-                        SizedBox(
-                          key: GlobalObjectKey(entry),
-                          width: 58,
-                          height: 58,
-                          child: IconButton(
-                            tooltip: _editorTitles[entry],
-                            onPressed: () => _editorRaise[entry]?.call(),
-                            icon: Image.asset(
-                              _editorIcons[entry] ??
-                                  'assets/macos-icons/text.png',
-                              width: 58,
-                              height: 58,
-                            ),
-                            padding: EdgeInsets.zero,
-                          ),
-                        ),
-                        const SizedBox(height: 1),
-                        _dockDot('dock-editor-indicator-$index', true),
-                      ],
+                    title: _editorTitles[entry]!,
+                    icon: Image.asset(
+                      _editorIcons[entry] ?? 'assets/macos-icons/text.png',
+                      width: 58,
+                      height: 58,
                     ),
+                    indicator: 'dock-editor-indicator-$index',
+                    restore: () => _editorActions[entry]?.restore(),
+                    hide: () => _editorActions[entry]?.hide(),
+                    quit: () => _editorActions[entry]?.requestClose?.call(),
+                    minimizeTarget: GlobalObjectKey(entry),
                   );
                 }
                 final section = _dockOrder[index];
@@ -304,50 +480,59 @@ extension _DesktopLayout on _DesktopHomeState {
                     section == 'servers' ||
                     section == 'system' ||
                     _activeServer != null;
+                final VoidCallback? open = !enabled
+                    ? null
+                    : settings
+                    ? _openSettings
+                    : () => _openSection(section);
                 return ReorderableDragStartListener(
                   key: ValueKey('dock-$section'),
                   index: index,
-                  child: SizedBox(
-                    width: 66,
-                    child: Column(
-                      children: [
-                        Tooltip(
-                          message: _ui(context, settings ? '系统设置' : app.title),
-                          child: SizedBox(
-                            key: _dockTargets[section],
-                            width: 58,
-                            height: 58,
-                            child: IconButton(
-                              style: IconButton.styleFrom(
-                                side: BorderSide.none,
-                                padding: EdgeInsets.zero,
-                                backgroundColor: Colors.transparent,
-                                disabledBackgroundColor: Colors.transparent,
-                              ),
-                              onPressed: !enabled
-                                  ? null
-                                  : settings
-                                  ? _openSettings
-                                  : () => _openSection(section),
-                              icon: Image.asset(
-                                'assets/macos-icons/${settings ? 'system' : section}.png',
-                                width: 58,
-                                height: 58,
-                                errorBuilder: (_, _, _) =>
-                                    Icon(app.icon, size: 26),
+                  child: _dockContextMenu(
+                    section: section,
+                    open: open,
+                    hide: () =>
+                        _desktopWindows.currentState?.hideSection(section),
+                    quit: () =>
+                        _desktopWindows.currentState?.quitSection(section),
+                    child: SizedBox(
+                      width: 66,
+                      child: Column(
+                        children: [
+                          Tooltip(
+                            message: _ui(
+                              context,
+                              settings ? '系统设置' : app.title,
+                            ),
+                            child: SizedBox(
+                              key: _dockTargets[section],
+                              width: 58,
+                              height: 58,
+                              child: IconButton(
+                                style: IconButton.styleFrom(
+                                  side: BorderSide.none,
+                                  padding: EdgeInsets.zero,
+                                  backgroundColor: Colors.transparent,
+                                  disabledBackgroundColor: Colors.transparent,
+                                ),
+                                onPressed: open,
+                                icon: Image.asset(
+                                  'assets/macos-icons/${settings ? 'system' : section}.png',
+                                  width: 58,
+                                  height: 58,
+                                  errorBuilder: (_, _, _) =>
+                                      Icon(app.icon, size: 26),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 1),
-                        ValueListenableBuilder<Set<String>>(
-                          valueListenable: _openSections,
-                          builder: (_, open, _) => _dockDot(
+                          const SizedBox(height: 1),
+                          _dockDot(
                             'dock-indicator-$section',
-                            open.contains(section),
+                            _openSections.value.contains(section),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
