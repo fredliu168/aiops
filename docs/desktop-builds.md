@@ -41,6 +41,6 @@ Windows ARM64 原生构建尚未配置。
 
 macOS 产物目前使用临时签名，尚无 Developer ID 公证；Windows 尚未配置代码签名。
 工作流不包含服务端管理密钥，也不自动连接、更新生产服务器。
-内置网页浏览器当前采用 macOS WKWebView，Windows 对应原生浏览器支持尚需开发。
+内置浏览器在 macOS 14 及以上使用 WKWebView，在 Windows 使用 WebView2。运行时要求与代理设置见[桌面客户端使用指南](../desktop_client/README.md#内置浏览器)。
 
 本机构建和 macOS 启动问题见 [macOS 分发说明](../desktop_client/MACOS_DISTRIBUTION.md)。

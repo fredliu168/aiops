@@ -1,0 +1,140 @@
+# 星巡服务端部署与排障
+
+[返回项目首页](../README.md) · [账号与入口策略](access-policy.md) · [MCP 接入](mcp.md)
+
+在要管理的 Linux 主机上部署一个实例。需要直接操作宿主机目录、进程和软件时，优先用独立服务账号运行 Rust 二进制。要把文件和命令限制在容器环境内时，可选 Docker 并只挂载需要的目录。两种部署方式都可以只监听宿主机回环地址。
+
+## Docker 部署
+
+### 1. 准备镜像
+
+以下方式任选一种。后续命令在目标 Linux 主机的同一终端执行，`image` 要与实际导入的镜像标签一致。
+
+**导入发布包**。从 [Linux amd64 服务端发布页](https://github.com/fredliu168/aiops/releases/tag/server-v1.1) 取得镜像和同名的 `.sha256` 文件，在下载目录校验并导入。
+
+```sh
+sha256sum --check xingxun-aiops-v1.1.tar.gz.sha256 &&
+docker load -i xingxun-aiops-v1.1.tar.gz
+image=xingxun-aiops:1.1
+```
+
+**从源码构建**。在仓库根目录运行构建脚本，需要能下载基础镜像、Rust 依赖、Debian 软件包和 npm 依赖。
+
+```sh
+image=xingxun-aiops:local
+./deploy/build-image.sh "$image"
+```
+
+默认构建当前工作区。只构建已提交代码可加 `CLEAN=1`，指定目标平台可加 `PLATFORM=linux/amd64`。需要离线搬运时，在构建机运行 `docker save "$image" | gzip > xingxun-image.tar.gz`，在目标机运行 `docker load -i xingxun-image.tar.gz`，并设置相同的 `image` 变量。
+
+### 2. 首次初始化
+
+本例针对标准 Linux Docker 环境。镜像以 UID/GID `65532:65532` 运行，需要可写的数据目录和可读的密钥文件。以下命令只用于新实例。若实例目录已存在，`mkdir` 会中止初始化，以免覆盖原密钥。
+
+```sh
+instance="$HOME/.local/share/xingxun"
+(
+  set -eu
+  umask 077
+  mkdir -p "$(dirname "$instance")"
+  mkdir "$instance"
+  mkdir "$instance/data"
+  openssl rand -hex 32 > "$instance/key"
+  sudo chown 65532:65532 "$instance/data" "$instance/key"
+)
+```
+
+通过受控渠道把 `$instance/key` 的内容交给客户端使用者。更改所有者后，宿主机普通账号通常需要管理员权限才能读取该文件。请保留实例目录，升级时复用原有数据、密钥和配置。
+
+### 3. 启动与检查
+
+```sh
+docker run -d --name xingxun-aiops \
+  --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8010:8010 \
+  --mount "type=bind,src=$instance/data,dst=/data" \
+  --mount "type=bind,src=$instance/key,dst=/run/secrets/api-key,readonly" \
+  "$image"
+
+curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8010/health
+```
+
+返回 `ok` 后即可[通过 SSH 转发或 HTTPS 连接](../README.md#连接远程服务器)。镜像内部监听 `0.0.0.0:8010`，上面的端口映射只开放宿主机回环地址。若宿主机 8010 已占用，可改为 `-p 127.0.0.1:18010:8010`，相应调整健康检查、SSH 转发目标和反向代理上游。镜像自带的健康检查固定访问容器内的 8010 端口。
+
+镜像内含 Node.js 22、Playground 依赖、Python 3、iproute2、procps 和 FFmpeg。更新镜像后需要用新镜像重建容器，普通重启仍使用原镜像。发布包与按提交构建的产物区别见[构建说明](desktop-builds.md)。
+
+## 直接运行二进制
+
+在 Linux 上安装支持 Rust 2024 的工具链。在仓库根目录以实际服务账号执行。下例使用独立的用户目录，与上面的容器部署二选一。
+
+```sh
+cargo build --release --locked
+instance="$HOME/.local/share/xingxun"
+(
+  set -eu
+  umask 077
+  mkdir -p "$instance/data"
+  if [ ! -e "$instance/key" ]; then
+    openssl rand -hex 32 > "$instance/key"
+  fi
+  KEY_FILE="$instance/key" \
+  FILE_ROOT="$instance/data" \
+  BROWSE_HOME="$instance/data" \
+  LISTEN=127.0.0.1:8010 \
+  ./target/release/xingxun-aiops
+)
+```
+
+长期运行时，把上述环境变量和可执行文件的绝对路径交给服务管理器。仓库中的 [deploy/start.sh](../deploy/start.sh) 使用特定机器的主目录、端口和安装布局，复用前先核对这些设置。
+
+## 配置与持久化
+
+| 环境变量 | 直接运行时的默认值 | 用途 |
+| --- | --- | --- |
+| `KEY_FILE` | 必填 | 连接密钥文件路径，内容为 32 字节随机密钥编码成的 64 个十六进制字符 |
+| `FILE_ROOT` | 必填 | 已存在的工作区目录，容器内为 `/data` |
+| `BROWSE_HOME` | 优先用 `HOME`，再回退到 `FILE_ROOT` | 桌面主目录浏览和 Shell 的初始目录，建议显式配置 |
+| `LISTEN` | `127.0.0.1:8010` | API 和 MCP 共用的监听地址 |
+| `PLAYGROUND_DB` | `FILE_ROOT/.api-ssh/playground.sqlite3` | SQLite 数据库，父目录需要可写 |
+| `PLAYGROUND_DIR` | 相对工作目录的 `playground` | 包含 `agent.mjs` 和 `models.mjs` 的目录，镜像中为 `/app/playground` |
+| `PLAYGROUND_NODE` | `node` | Node.js 可执行文件，默认从服务进程的 `PATH` 查找 |
+| `ADMIN_USERNAME` | 未设置 | 可选的星巡管理员账号，配合下方一种密码来源初始化 |
+| `ADMIN_PASSWORD_FILE` 或 `ADMIN_PASSWORD` | 未设置 | 密码文件或密码值，二选一，详见[管理员配置](access-policy.md#在服务端配置管理员) |
+
+数据库同时保存账号、MCP 密钥摘要、传输记录、模型配置和会话。即使没有开启 AI，也要保证数据库可写。备份时同时保护工作区、连接密钥和数据库，使用 SQLite 一致性备份或先停服。设置了自定义 `PLAYGROUND_DB` 时，记得单独持久化该路径。
+
+## 反向代理
+
+远程访问使用 HTTPS，后端保留在回环地址或受限内网。若对外地址是 `https://ops.example.com/xingxun`，客户端填写这个完整前缀，代理转发到后端前去掉 `/xingxun`。用 `https://ops.example.com/xingxun/health` 测试，应直接返回 `ok`。
+
+| 后端路径 | 代理要求 |
+| --- | --- |
+| `GET /health` | 允许客户端检查在线状态 |
+| `POST /v1/challenge`、`POST /v1/call` | 原样转发 JSON 请求与响应 |
+| `POST /history/v1/challenge`、`POST /history/v1/call` | 保留历史记录接口 |
+| `POST /v1/data` | 保留 `Authorization`、`X-Offset`、`X-Probe`、视频相关请求头和二进制响应 |
+| `GET /v1/term`、`GET /v1/browser-proxy` | 透传 WebSocket Upgrade、原始查询参数、Host 和 Origin，允许长连接 |
+| `POST /v1/playground` | 关闭代理响应缓冲，让客户端逐段显示回复 |
+| `/mcp` | 使用 MCP 时开放，保留认证头，避免把密钥写入日志 |
+
+代理请求体上限至少设为 **8 MiB**。加密调用使用有效期 60 秒的一次性挑战，通过 HKDF 派生请求和响应密钥，用 AES-256-GCM 保护消息。文件接口 `/v1/data` 使用短期 Bearer 票据传输二进制内容，依赖 HTTPS 或受保护的隧道保障传输机密性。应用层协议尚未经过独立安全审查。
+
+## 按需启用功能
+
+- **主机监控**依赖 Linux 的 `/proc` 和 `df`。桌面端的进程流量还需 `ss`、`ps` 及查看进程的权限。容器默认只能看到自身命名空间。共享宿主机网络和 PID 命名空间会扩大可见范围，也会改变端口映射行为。需要宿主机指标时，优先考虑直接部署。
+- **容器管理**依赖服务账号可用的 Docker CLI 和 Docker 守护进程。当前镜像没有预装 Docker CLI，也没有挂载宿主机套接字。授予套接字访问权会扩大服务账号的主机控制能力。
+- **远程解压**需要 Python 3。**视频转码**需要带有 libx264 和 AAC 编码器的 FFmpeg，MKV 还需 ffprobe。更新这些程序后重启服务。
+- **Playground** 需要 Node.js 22.19 或更高版本。直接部署时在仓库根目录运行 `npm --prefix playground ci --omit=dev --ignore-scripts`，在桌面端 Playground 的「模型配置」中设置端点、模型和 API 密钥。工作进程由 Rust 服务启动，不单独监听端口。
+- **外部 AI 客户端**使用 [MCP](mcp.md)。它与 Playground 分开配置。MCP 工具可执行命令和写操作，应限制密钥的分发范围与有效期。
+
+## 常见问题
+
+| 现象 | 优先检查 |
+| --- | --- |
+| 启动即退出 | 查看启动终端或 `docker logs xingxun-aiops`。核对密钥格式、目录是否存在、数据库目录写权限和端口占用 |
+| `/health` 正常，桌面端连接失败 | 核对密钥和地址前缀。桌面端会调用 `serverstatus`，需要服务进程能读取 Linux 的 `/proc` 并执行 `df` |
+| 能列目录，传文件报 401 或 413 | 检查 `/v1/data` 的认证头、票据是否过期和代理请求体上限。普通上传下载单文件上限 10 GiB，每块最多 4 MiB |
+| 能执行单次命令，交互终端连不上 | 检查 `/v1/term` 的 Upgrade 与查询参数。终端票据 60 秒内有效且只能使用一次，同时最多 4 个交互会话 |
+| AI 没有逐字返回，或提示工作进程错误 | 检查代理响应缓冲、服务进程看到的 Node.js 版本、依赖目录和模型配置 |
+| 能播放 MP4，无法播放 MKV | 核对客户端平台、服务端版本、ffprobe 和 FFmpeg 编码器。macOS 桌面端支持 MKV 按需转码，Apple TV 端目前只播放兼容的原画 |
