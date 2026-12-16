@@ -40,7 +40,7 @@ import 'package:re_highlight/languages/all.dart' show builtinAllLanguages;
 import 'package:re_highlight/re_highlight.dart' show Mode;
 import 'package:re_highlight/styles/all.dart' show builtinAllThemes;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart'
-    show MarkdownBody, MarkdownElementBuilder;
+    show MarkdownBody, MarkdownElementBuilder, MarkdownStyleSheet;
 import 'package:markdown/markdown.dart' as md;
 import 'package:pasteboard/pasteboard.dart';
 import 'package:archive/archive_io.dart' show TarFileEncoder;
@@ -1101,7 +1101,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     if (section == 'servers' || api == null) return _serverPage();
     if (section == 'image-viewer') return _serverGallery(api);
     return Padding(
-      padding: section == 'shell' || section == 'files'
+      padding: const {'shell', 'files', 'playground'}.contains(section)
           ? EdgeInsets.zero
           : const EdgeInsets.all(8),
       child: switch (section) {

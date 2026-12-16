@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart'
+    show MarkdownBody;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +72,60 @@ class FolderDropApi extends FakeApi {
 }
 
 void main() {
+  testWidgets('深色模式下缩放窗口，侧栏不挤压对话，也不丢失草稿', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final api = FakeApi(models: ['local-model']);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: PlaygroundPanel(api: api, notify: (_) {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查看主目录'));
+    await tester.pumpAndSettle();
+    final input = tester.widget<TextField>(find.byType(TextField));
+    expect(input.controller!.text, '查看主目录');
+    expect(input.focusNode!.hasFocus, isTrue);
+    expect(api.calls.where((op) => op['op'] == 'shell'), isEmpty);
+
+    await tester.tap(find.byTooltip('历史会话'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('收起目录'), findsOneWidget);
+    expect(find.byTooltip('收起历史会话'), findsOneWidget);
+    for (final size in [const Size(680, 364), const Size(420, 236)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('收起目录'), findsNothing);
+      expect(find.byTooltip('收起历史会话'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.tap(find.byTooltip('收起历史会话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('服务器目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('/home/user'), findsOneWidget);
+    await tester.tapAt(const Offset(390, 110));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('收起目录'), findsNothing);
+    expect(input.controller!.text, '查看主目录');
+    expect(find.byTooltip('发送').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('历史会话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('测试会话'));
+    await tester.pumpAndSettle();
+    final markdown = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
+    expect(markdown.styleSheet!.p!.color!.computeLuminance(), greaterThan(.7));
+    expect(find.byTooltip('收起历史会话'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'drop on a collapsed folder uploads inside its workspace-relative path',
     (tester) async {

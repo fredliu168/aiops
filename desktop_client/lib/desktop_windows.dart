@@ -248,7 +248,13 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
         onPressed: () => open(window.section, duplicate: true),
       ),
       // These panels adapt to the window and own their scroll gestures.
-      child: const {'browser', 'files', 'image-viewer'}.contains(window.section)
+      child:
+          const {
+            'browser',
+            'files',
+            'image-viewer',
+            'playground',
+          }.contains(window.section)
           ? panel
           : LayoutBuilder(
               builder: (_, c) => SingleChildScrollView(

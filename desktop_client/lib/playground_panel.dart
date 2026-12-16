@@ -77,6 +77,90 @@ class PlaygroundStream {
   }
 }
 
+// Keep the desktop palette local to Playground, including its pop-up menus.
+ThemeData _playgroundTheme(ThemeData theme) {
+  final dark = theme.brightness == Brightness.dark;
+  final colors = theme.colorScheme.copyWith(
+    primary: dark ? const Color(0xff409cff) : const Color(0xff007aff),
+    onPrimary: Colors.white,
+    surface: dark ? const Color(0xff242427) : Colors.white,
+    onSurface: dark ? const Color(0xfff5f5f7) : const Color(0xff1d1d1f),
+    onSurfaceVariant: dark ? const Color(0xffb1b1b8) : const Color(0xff696970),
+    surfaceContainerLow: dark
+        ? const Color(0xff303034)
+        : const Color(0xfff6f6f8),
+    surfaceContainer: dark ? const Color(0xff29292c) : const Color(0xffededf0),
+    outlineVariant: dark ? Colors.white12 : const Color(0xffe5e5e8),
+  );
+  final text = theme.textTheme.apply(
+    bodyColor: colors.onSurface,
+    displayColor: colors.onSurface,
+  );
+  return theme.copyWith(
+    colorScheme: colors,
+    dividerColor: colors.outlineVariant,
+    cardTheme: theme.cardTheme.copyWith(color: colors.surfaceContainerLow),
+    popupMenuTheme: macPopupMenuTheme(theme),
+    splashFactory: NoSplash.splashFactory,
+    textTheme: text.copyWith(
+      bodyMedium: text.bodyMedium?.copyWith(
+        fontSize: 14,
+        letterSpacing: 0,
+        height: 1.5,
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: colors.onSurfaceVariant,
+        fixedSize: const Size.square(30),
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      ),
+    ),
+  );
+}
+
+// flutter_markdown_plus reads Flutter's own Material theme. Supply the
+// desktop text colors explicitly because the app uses material_ui.
+MarkdownStyleSheet _playgroundMarkdown(ThemeData theme) {
+  final colors = theme.colorScheme;
+  final body = theme.textTheme.bodyMedium!;
+  TextStyle heading(double size) =>
+      body.copyWith(fontSize: size, fontWeight: FontWeight.w600);
+  return MarkdownStyleSheet(
+    p: body,
+    h1: heading(20),
+    h2: heading(18),
+    h3: heading(16),
+    h4: heading(14),
+    h5: heading(14),
+    h6: heading(14),
+    strong: body.copyWith(fontWeight: FontWeight.w600),
+    em: body.copyWith(fontStyle: FontStyle.italic),
+    del: body.copyWith(decoration: TextDecoration.lineThrough),
+    listBullet: body,
+    a: body.copyWith(color: colors.primary),
+    code: body.copyWith(
+      fontFamily: 'monospace',
+      fontSize: 13,
+      backgroundColor: colors.surfaceContainerLow,
+    ),
+    codeblockDecoration: const BoxDecoration(),
+    codeblockPadding: EdgeInsets.zero,
+    tableBody: body,
+    tableHead: heading(14),
+    tableBorder: TableBorder.all(color: colors.outlineVariant),
+    tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    blockquote: body.copyWith(color: colors.onSurfaceVariant),
+    blockquoteDecoration: BoxDecoration(
+      color: colors.surfaceContainerLow,
+      border: Border(left: BorderSide(color: colors.primary, width: 3)),
+    ),
+  );
+}
+
 class _CodeBlock extends MarkdownElementBuilder {
   _CodeBlock(this.execute);
   final ValueChanged<String>? execute;
@@ -89,49 +173,98 @@ class _CodeBlock extends MarkdownElementBuilder {
   ) {
     final code = element.textContent.trimRight();
     final child = element.children?.firstOrNull;
-    final shell =
-        child is md.Element &&
-        [
-          'language-sh',
-          'language-bash',
-          'language-shell',
-          'language-zsh',
-        ].contains(child.attributes['class']);
+    final language = child is md.Element
+        ? child.attributes['class']?.replaceFirst('language-', '') ?? ''
+        : '';
+    return _PlaygroundCode(
+      code: code,
+      language: language,
+      executable: const {'sh', 'bash', 'shell', 'zsh'}.contains(language),
+      execute: execute,
+    );
+  }
+}
+
+class _PlaygroundCode extends StatelessWidget {
+  const _PlaygroundCode({
+    required this.code,
+    required this.language,
+    required this.executable,
+    this.execute,
+  });
+
+  final String code, language;
+  final bool executable;
+  final ValueChanged<String>? execute;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xff1e293b),
-        borderRadius: BorderRadius.circular(8),
+        color: colors.surfaceContainerLow,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              if (shell)
-                TextButton.icon(
-                  onPressed: execute == null ? null : () => execute!(code),
-                  icon: const Icon(Icons.play_arrow, color: Colors.white),
-                  label: const _UiLabel(
-                    '执行命令',
-                    style: TextStyle(color: Colors.white),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
+            child: Row(
+              children: [
+                Icon(
+                  executable ? Icons.terminal_rounded : Icons.code_rounded,
+                  size: 16,
+                  color: colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    language,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              IconButton(
-                tooltip: _ui(context,'复制代码'),
-                icon: const Icon(Icons.copy, size: 16, color: Colors.white),
-                onPressed: () => Clipboard.setData(ClipboardData(text: code)),
-              ),
-            ],
+                if (executable)
+                  TextButton.icon(
+                    onPressed: execute == null ? null : () => execute!(code),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      textStyle: Theme.of(context).textTheme.labelMedium
+                          ?.copyWith(fontSize: 12, fontWeight: FontWeight.w500),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                    label: const _UiLabel('执行命令'),
+                  ),
+                IconButton(
+                  tooltip: _ui(context, '复制代码'),
+                  icon: const Icon(Icons.copy_rounded, size: 15),
+                  onPressed: () => Clipboard.setData(ClipboardData(text: code)),
+                ),
+              ],
+            ),
           ),
-          SelectionArea(
+          Divider(height: 1, color: colors.outlineVariant),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Text(
               code,
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: colors.onSurface,
                 fontFamily: 'monospace',
+                fontSize: 13,
+                height: 1.5,
               ),
             ),
           ),
@@ -166,13 +299,16 @@ class _PiProgressState extends State<PiProgress> {
     final detail = split < 0 ? '' : text.substring(split + 1);
     final failed = !thinking && name.contains('失败');
     final complete = !thinking && name.contains('完成');
+    final colors = Theme.of(context).colorScheme;
     final accent = thinking
-        ? const Color(0xff616aa3)
+        ? colors.onSurfaceVariant
         : failed
-        ? const Color(0xffa33c36)
+        ? colors.error
         : complete
-        ? const Color(0xff287461)
-        : const Color(0xff315a85);
+        ? colors.brightness == Brightness.dark
+              ? const Color(0xff54d58a)
+              : const Color(0xff218854)
+        : colors.primary;
     final icon = thinking
         ? Icons.chat_bubble_outline
         : failed
@@ -196,7 +332,7 @@ class _PiProgressState extends State<PiProgress> {
                 Text(
                   thinking ? text : name,
                   style: TextStyle(
-                    color: thinking ? muted : accent,
+                    color: accent,
                     fontSize: 13,
                     height: 1.55,
                     fontWeight: thinking ? FontWeight.normal : FontWeight.w600,
@@ -211,20 +347,20 @@ class _PiProgressState extends State<PiProgress> {
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: colors.surface,
                       borderRadius: BorderRadius.circular(7),
-                      border: Border.all(color: const Color(0xffe1e7ed)),
+                      border: Border.all(color: colors.outlineVariant),
                     ),
                     constraints: const BoxConstraints(maxHeight: 210),
                     child: SingleChildScrollView(
                       primary: false,
                       child: Text(
                         detail,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 12,
                           height: 1.5,
-                          color: ink,
+                          color: colors.onSurface,
                         ),
                       ),
                     ),
@@ -239,9 +375,10 @@ class _PiProgressState extends State<PiProgress> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(12),
-      side: const BorderSide(color: Color(0xffdce4ec)),
+      side: BorderSide(color: colors.outlineVariant),
     );
     // The worker emits wrapper events around each run_command. Its inner
     // diagnostic events already show the command and its outcome.
@@ -257,7 +394,7 @@ class _PiProgressState extends State<PiProgress> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
           child: Material(
-            color: const Color(0xfff7f9fc),
+            color: colors.surfaceContainerLow,
             shape: shape,
             clipBehavior: Clip.antiAlias,
             child: Column(
@@ -280,24 +417,26 @@ class _PiProgressState extends State<PiProgress> {
                           Icon(
                             widget.active ? Icons.auto_awesome : Icons.history,
                             size: 16,
-                            color: const Color(0xff616aa3),
+                            color: widget.active
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
                           ),
                           const SizedBox(width: 7),
                           Flexible(
-                            child: Text(
+                            child: _UiLabel(
                               widget.active ? 'Pi 正在思考与执行…' : '思考与执行过程',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: ink,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: colors.onSurfaceVariant,
                               ),
                             ),
                           ),
                           const SizedBox(width: 6),
                           Icon(
-                            expanded ? Icons.expand_less : Icons.expand_more,
+                            expanded ? Icons.expand_more : Icons.chevron_right,
                             size: 16,
-                            color: muted,
+                            color: colors.onSurfaceVariant,
                           ),
                         ],
                       ),
@@ -362,7 +501,7 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
   final sources = Set<_Json>.identity();
   _Json? hoveredTurn;
   _Json? focusedTurn;
-  double treeWidth = 280;
+  double treeWidth = 238;
   bool showHistory = false, mobileTree = false;
   List<_Json> sessions = [];
   String? pendingQuestion;
@@ -531,7 +670,10 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
   Future<void> settings() async {
     await showMacDialog(
       context: context,
-      builder: (_) => _ModelSettings(config: config, api: widget.api),
+      builder: (ctx) => Theme(
+        data: _playgroundTheme(Theme.of(ctx)),
+        child: _ModelSettings(config: config, api: widget.api),
+      ),
     );
     if (mounted) await loadConfig();
   }
@@ -881,34 +1023,42 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
     await save();
   }
 
-  Widget commandEntry(_Json message, dynamic entry) => Container(
-    margin: const EdgeInsets.symmetric(vertical: 5),
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: const Color(0xfff7f9fc),
-      borderRadius: BorderRadius.circular(8),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SelectionArea(
-          child: Text(
-            entry['text'],
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-          ),
+  Widget commandEntry(BuildContext context, _Json message, dynamic entry) {
+    final command = entry['kind'] == 'command';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SelectionArea(
+        child: _PlaygroundCode(
+          code: entry['text'],
+          language: command ? 'Shell' : _ui(context, '命令输出'),
+          executable: command,
+          execute: busy
+              ? null
+              : (code) => run(() => executeCommand(message, code)),
         ),
-        if (entry['kind'] == 'command')
-          TextButton.icon(
-            onPressed: busy
-                ? null
-                : () => run(() => executeCommand(message, entry['text'])),
-            icon: const Icon(Icons.play_arrow, size: 18),
-            label: const _UiLabel('执行命令'),
-          ),
-      ],
+      ),
+    );
+  }
+
+  Widget userBubble(String text) => Container(
+    padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 14),
+    decoration: const BoxDecoration(
+      color: Color(0xff0071e3),
+      borderRadius: BorderRadius.only(
+        topLeft: Radius.circular(17),
+        topRight: Radius.circular(17),
+        bottomLeft: Radius.circular(17),
+        bottomRight: Radius.circular(5),
+      ),
+    ),
+    child: Text(
+      text,
+      style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.45),
     ),
   );
-  Widget turn(_Json message, int index) {
+
+  Widget turn(BuildContext context, _Json message, int index) {
+    final colors = Theme.of(context).colorScheme;
     final assistant = message['role'] == 'assistant';
     final meta = message['meta'] as Map? ?? {};
     final entries = (meta['process'] as List? ?? []);
@@ -919,14 +1069,16 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         IconButton(
-          tooltip: _ui(context,'复制'),
+          tooltip: _ui(context, '复制'),
           icon: const Icon(Icons.copy, size: 16),
           onPressed: () =>
               Clipboard.setData(ClipboardData(text: message['text'])),
         ),
         if (assistant)
           PopupMenuButton<String>(
-            tooltip: _ui(context,'回复选项'),
+            tooltip: _ui(context, '回复选项'),
+            icon: const Icon(Icons.more_horiz_rounded, size: 18),
+            padding: EdgeInsets.zero,
             onSelected: (v) {
               if (v == 'source') {
                 setState(() {
@@ -950,12 +1102,12 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
           ),
         if (assistant)
           IconButton(
-            tooltip: _ui(context,'重新生成'),
+            tooltip: _ui(context, '重新生成'),
             icon: const Icon(Icons.refresh, size: 18),
             onPressed: busy ? null : () => run(() => generate(index)),
           ),
         IconButton(
-          tooltip: _ui(context,'删除消息'),
+          tooltip: _ui(context, '删除消息'),
           icon: const Icon(Icons.delete_outline, size: 18),
           onPressed: busy
               ? null
@@ -968,6 +1120,18 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
         ),
       ],
     );
+    final details = [
+      if (meta['completed'] != null)
+        DateTime.fromMillisecondsSinceEpoch(meta['completed'])
+            .toLocal()
+            .toString()
+            .split('.')
+            .first,
+      if (assistant && meta['elapsed'] != null)
+        '${(meta['elapsed'] / 1000).toStringAsFixed(1)} 秒',
+      if (meta['input'] != null)
+        '输入 ${meta['input']} · 输出 ${meta['output']} tokens',
+    ].join(' · ');
     final showTools =
         identical(message, hoveredTurn) || identical(message, focusedTurn);
     return MouseRegion(
@@ -983,9 +1147,9 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
         child: Align(
           alignment: assistant ? Alignment.centerLeft : Alignment.centerRight,
           child: FractionallySizedBox(
-            widthFactor: .9,
+            widthFactor: assistant ? 1 : .85,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
+              padding: const EdgeInsets.only(top: 8),
               child: Column(
                 crossAxisAlignment: assistant
                     ? CrossAxisAlignment.start
@@ -1001,6 +1165,7 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
                     SelectionArea(
                       child: MarkdownBody(
                         data: message['text'],
+                        styleSheet: _playgroundMarkdown(Theme.of(context)),
                         builders: {
                           'pre': _CodeBlock(
                             busy
@@ -1015,50 +1180,50 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
                       ),
                     )
                   else
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 14,
-                        horizontal: 18,
-                      ),
-                      decoration: BoxDecoration(
-                        color: assistant
-                            ? Colors.transparent
-                            : const Color(0xffedf2ff),
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(16),
-                          topRight: Radius.circular(16),
-                          bottomLeft: Radius.circular(16),
-                          bottomRight: Radius.circular(4),
-                        ),
-                      ),
-                      child: SelectionArea(child: Text(message['text'])),
+                    SelectionArea(
+                      child: assistant
+                          ? Text(
+                              message['text'],
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 13,
+                              ),
+                            )
+                          : userBubble(message['text']),
                     ),
                   for (final e in entries.where(
                     (e) => ['command', 'result'].contains(e['kind']),
                   ))
-                    commandEntry(message, e),
-                  if (assistant) const Divider(color: Color(0xffedf1f8)),
-                  if (meta['completed'] != null)
-                    Opacity(
-                      opacity: showTools ? 1 : 0,
-                      child: Text(
-                        [
-                          DateTime.fromMillisecondsSinceEpoch(meta['completed'])
-                              .toLocal()
-                              .toString()
-                              .split('.')
-                              .first,
-                          if (assistant)
-                            '${(meta['elapsed'] / 1000).toStringAsFixed(1)} 秒',
-                          if (meta['input'] != null)
-                            '输入 ${meta['input']} · 输出 ${meta['output']} tokens',
-                        ].join(' · '),
-                        style: const TextStyle(fontSize: 12, color: muted),
-                      ),
-                    ),
+                    commandEntry(context, message, e),
                   IgnorePointer(
                     ignoring: !showTools,
-                    child: Opacity(opacity: showTools ? 1 : 0, child: actions),
+                    child: Opacity(
+                      opacity: showTools ? 1 : 0,
+                      child: Row(
+                        mainAxisAlignment: assistant
+                            ? MainAxisAlignment.start
+                            : MainAxisAlignment.end,
+                        children: [
+                          if (meta['completed'] != null)
+                            Flexible(
+                              child: Tooltip(
+                                message: details,
+                                child: Text(
+                                  details,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          const SizedBox(width: 4),
+                          actions,
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -1069,531 +1234,805 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final models = (config['models'] as List? ?? []).cast<String>();
-    Widget tool(
+  Widget toolbar(BuildContext context, bool treeVisible) {
+    final colors = Theme.of(context).colorScheme;
+    Widget toggle(
       String label,
       IconData icon,
-      VoidCallback? tap, {
-      bool active = false,
-    }) => IconButton.outlined(
-      tooltip: _ui(context,label),
-      onPressed: tap,
+      bool selected,
+      VoidCallback? action,
+    ) => IconButton(
+      tooltip: _ui(context, label),
+      isSelected: selected,
+      onPressed: action,
       icon: Icon(icon, size: 18),
       style: IconButton.styleFrom(
-        fixedSize: const Size(36, 36),
-        minimumSize: const Size(36, 36),
-        padding: EdgeInsets.zero,
-        backgroundColor: active ? const Color(0xffedf1ff) : Colors.white,
-        side: const BorderSide(color: Color(0xffced9e7)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        backgroundColor: selected
+            ? colors.primary.withValues(alpha: .12)
+            : null,
+        foregroundColor: selected ? colors.primary : colors.onSurfaceVariant,
       ),
     );
-    final chat = Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 12),
-          child: Row(
-            children: [
-              tool(
-                '历史会话',
-                Icons.history,
-                busy ? null : () => run(history),
-                active: showHistory,
-              ),
-              const SizedBox(width: 6),
-              tool(
-                '新对话',
-                Icons.add_comment_outlined,
-                busy ? null : () => setState(clear),
-              ),
-              const SizedBox(width: 6),
-              tool(
-                '服务器目录',
-                Icons.account_tree_outlined,
-                () => setState(() {
-                  if (files.currentContext != null &&
-                      !mobileTree &&
-                      (context.size?.width ?? 1000) < 760) {
-                    showFiles = true;
-                    mobileTree = true;
-                  } else {
-                    showFiles = !showFiles;
-                    mobileTree = showFiles;
-                  }
-                }),
-                active: showFiles,
-              ),
-              const Spacer(),
-              tool('模型配置', Icons.tune, busy ? null : () => run(settings)),
-            ],
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: Row(
+        children: [
+          toggle(
+            '服务器目录',
+            Icons.folder_outlined,
+            treeVisible,
+            () => setState(() {
+              if (!treeVisible) showHistory = false;
+              showFiles = !treeVisible;
+              mobileTree = showFiles;
+            }),
           ),
-        ),
-        const Divider(height: 1, color: Color(0xffe6ebf5)),
-        Expanded(
-          child: turns.isEmpty && pendingQuestion == null && stream == null
-              ? Center(
-                  child: SingleChildScrollView(
+          const SizedBox(width: 4),
+          toggle(
+            '历史会话',
+            Icons.history_rounded,
+            showHistory,
+            busy ? null : () => run(history),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title.isEmpty ? _ui(context, '新对话') : title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+          IconButton(
+            tooltip: _ui(context, '新对话'),
+            onPressed: busy
+                ? null
+                : () {
+                    setState(clear);
+                    composerFocus.requestFocus();
+                  },
+            icon: const Icon(Icons.edit_square, size: 17),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: _ui(context, '模型配置'),
+            onPressed: busy ? null : () => run(settings),
+            icon: const Icon(Icons.tune_rounded, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget welcome(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    const suggestions = [
+      ('查看显卡信息', Icons.memory_rounded, Color(0xff8870df)),
+      ('列出已停止的容器', Icons.view_in_ar_rounded, Color(0xff1382ee)),
+      ('查看主目录', Icons.folder_rounded, Color(0xff279cda)),
+    ];
+    return LayoutBuilder(
+      builder: (_, bounds) {
+        final compact = bounds.maxHeight < 285;
+        final short = bounds.maxHeight < 190;
+        return Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!short) ...[
+                  Image.asset(
+                    'assets/macos-icons/playground.png',
+                    width: compact ? 48 : 80,
+                    excludeFromSemantics: true,
+                  ),
+                  const SizedBox(height: 4),
+                  _UiLabel(
+                    '与 AI 对话',
+                    style: TextStyle(
+                      fontSize: compact ? 17 : 22,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (!compact) ...[
+                    const SizedBox(height: 4),
+                    _UiLabel(
+                      '想了解这台服务器的什么？',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  SizedBox(height: compact ? 10 : 22),
+                ],
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: Material(
+                    color: colors.surfaceContainerLow,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: colors.outlineVariant),
+                    ),
+                    clipBehavior: Clip.antiAlias,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          width: 52,
-                          height: 52,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: const Color(0xffeef2ff),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: const Text(
-                            '✦',
-                            style: TextStyle(
-                              color: Color(0xff4966d8),
-                              fontSize: 25,
+                        for (final (text, icon, color) in suggestions) ...[
+                          if (text != suggestions.first.$1)
+                            Divider(
+                              height: 1,
+                              indent: 44,
+                              color: colors.outlineVariant,
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        const _UiLabel(
-                          '与 AI 对话',
-                          style: TextStyle(
-                            color: Color(0xff233451),
-                            fontSize: 26,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const _UiLabel(
-                          '想了解这台服务器的什么？',
-                          style: TextStyle(color: muted),
-                        ),
-                        const SizedBox(height: 26),
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            for (final p in ['查看显卡信息', '列出已停止的容器', '查看主目录'])
-                              OutlinedButton(
-                                onPressed: () => prompt.text = p,
-                                child: Text('$p  ›'),
+                          InkWell(
+                            onTap: () {
+                              prompt.text = _ui(context, text);
+                              composerFocus.requestFocus();
+                            },
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: compact ? 6 : 10,
                               ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    NotificationListener<ScrollMetricsNotification>(
-                      onNotification: (n) {
-                        if (n.depth == 0) syncScrollButton(n.metrics);
-                        return false;
-                      },
-                      child: NotificationListener<ScrollUpdateNotification>(
-                        onNotification: (n) {
-                          if (n.depth == 0) {
-                            follow = n.metrics.extentAfter <= 1;
-                            syncScrollButton(n.metrics);
-                          }
-                          return false;
-                        },
-                        child: ListView(
-                          controller: scroll,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 12,
-                          ),
-                          children: [
-                            for (var i = 0; i < turns.length; i++)
-                              turn(turns[i], i),
-                            if (pendingQuestion != null)
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: Text(pendingQuestion!),
-                              ),
-                            if (presentingProgress &&
-                                (process.isNotEmpty || !answering))
-                              PiProgress(
-                                key: ObjectKey(stream),
-                                entries: process,
-                                active: !answering,
-                              ),
-                            if (draft.isNotEmpty) Text(draft),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (awayFromBottom)
-                      Positioned(
-                        bottom: 6,
-                        left: 0,
-                        right: 0,
-                        child: Center(
-                          child: Opacity(
-                            opacity: .72,
-                            child: IconButton.outlined(
-                              tooltip: _ui(context,'跳到最新消息'),
-                              style: IconButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                minimumSize: const Size.square(34),
-                                side: const BorderSide(
-                                  color: Color(0xffcbd9f6),
-                                ),
-                              ),
-                              icon: const Icon(Icons.arrow_downward, size: 18),
-                              onPressed: () {
-                                follow = true;
-                                latest();
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-        ),
-        if (status.isNotEmpty)
-          Text(status, style: const TextStyle(color: muted, fontSize: 12)),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 920),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              border: Border.all(color: const Color(0xffcbd9f6)),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              children: [
-                Focus(
-                  onKeyEvent: (node, event) {
-                    if (event is KeyDownEvent &&
-                        event.logicalKey == LogicalKeyboardKey.keyV &&
-                        (HardwareKeyboard.instance.isControlPressed ||
-                            HardwareKeyboard.instance.isMetaPressed) &&
-                        !busy) {
-                      run(() => pasteImage(textFallback: true));
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
-                  },
-                  child: TextField(
-                    controller: prompt,
-                    focusNode: composerFocus,
-                    minLines: 2,
-                    maxLines: 4,
-                    maxLength: 8000,
-                    decoration: InputDecoration(
-                      border: InputBorder.none,
-                      counterText: '',
-                      hintText: _ui(context,'询问服务器状态，或输入管理请求…'),
-                    ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: _ui(context,'清空当前对话'),
-                      icon: const Icon(Icons.clear_all, size: 18),
-                      onPressed: busy
-                          ? null
-                          : () => run(() async {
-                              if (await confirm('清空当前对话？历史会话仍可打开。') &&
-                                  mounted) {
-                                setState(clear);
-                              }
-                            }),
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: _ui(context,'添加附件'),
-                      enabled: !busy,
-                      icon: const Icon(Icons.attach_file),
-                      onSelected: (v) => run(() async {
-                        if (v == 'paste') {
-                          await pasteImage();
-                        } else {
-                          final picked = await FilePicker.pickFiles();
-                          if (mounted && picked.isNotEmpty) {
-                            await attach(
-                              picked.map((f) => f.path).whereType<String>(),
-                            );
-                          }
-                        }
-                      }),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'file', child: _UiLabel('上传附件')),
-                        PopupMenuItem(value: 'paste', child: _UiLabel('粘贴剪贴板图片')),
-                      ],
-                    ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: models.isEmpty
-                            ? const SizedBox.shrink()
-                            : Tooltip(
-                                message: model,
-                                child: PopupMenuButton<String>(
-                                  tooltip: '',
-                                  enabled: !busy,
-                                  initialValue: model,
-                                  position: PopupMenuPosition.over,
-                                  onSelected: (value) =>
-                                      setState(() => model = value),
-                                  itemBuilder: (_) => [
-                                    for (final name in models)
-                                      CheckedPopupMenuItem(
-                                        value: name,
-                                        checked: name == model,
-                                        child: Text(name),
-                                      ),
-                                  ],
-                                  child: Container(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 420,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 7,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xfff5f7fa),
-                                      borderRadius: BorderRadius.circular(18),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            model,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              color: ink,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        const Icon(
-                                          Icons.expand_more,
-                                          size: 16,
-                                          color: muted,
-                                        ),
-                                      ],
+                              child: Row(
+                                children: [
+                                  Icon(icon, color: color, size: 19),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                    child: _UiLabel(
+                                      text,
+                                      style: const TextStyle(fontSize: 13),
                                     ),
                                   ),
-                                ),
+                                  Icon(
+                                    Icons.north_west_rounded,
+                                    size: 15,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ],
                               ),
-                      ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    if (stream != null)
-                      TextButton(
-                        onPressed: () => stream?.close(),
-                        child: const _UiLabel('停止生成'),
-                      )
-                    else
-                      IconButton.filled(
-                        tooltip: _ui(context,'发送'),
-                        style: IconButton.styleFrom(
-                          backgroundColor: const Color(0xff175960),
-                        ),
-                        icon: const Icon(Icons.arrow_upward),
-                        onPressed: busy ? null : () => run(generate),
-                      ),
-                  ],
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 5),
-          child: _UiLabel(
-            'Enter 发送 · Shift + Enter 换行',
-            style: TextStyle(fontSize: 11, color: muted),
+        );
+      },
+    );
+  }
+
+  Widget transcript(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    if (turns.isEmpty && pendingQuestion == null && stream == null) {
+      return welcome(context);
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: (n) {
+            if (n.depth == 0) syncScrollButton(n.metrics);
+            return false;
+          },
+          child: NotificationListener<ScrollUpdateNotification>(
+            onNotification: (n) {
+              if (n.depth == 0) {
+                follow = n.metrics.extentAfter <= 1;
+                syncScrollButton(n.metrics);
+              }
+              return false;
+            },
+            child: ListView(
+              controller: scroll,
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+              children: [
+                for (var i = 0; i < turns.length; i++)
+                  turn(context, turns[i], i),
+                if (pendingQuestion != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: userBubble(pendingQuestion!),
+                    ),
+                  ),
+                if (presentingProgress && (process.isNotEmpty || !answering))
+                  PiProgress(
+                    key: ObjectKey(stream),
+                    entries: process,
+                    active: !answering,
+                  ),
+                if (draft.isNotEmpty) Text(draft),
+              ],
+            ),
           ),
         ),
+        if (awayFromBottom)
+          Positioned(
+            bottom: 8,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Material(
+                color: colors.surface,
+                elevation: 3,
+                shadowColor: Colors.black26,
+                shape: CircleBorder(
+                  side: BorderSide(color: colors.outlineVariant),
+                ),
+                child: IconButton(
+                  tooltip: _ui(context, '跳到最新消息'),
+                  icon: const Icon(Icons.arrow_downward_rounded, size: 17),
+                  onPressed: () {
+                    follow = true;
+                    latest();
+                  },
+                ),
+              ),
+            ),
+          ),
       ],
     );
-    return LayoutBuilder(
-      builder: (context, c) {
-        final tree = _FilesPanel(
-          key: files,
-          api: widget.api,
-          notify: widget.notify,
-          insertPath: insertPath,
-        );
-        final wide = c.maxWidth >= 760;
-        final historyPane = Material(
-          color: const Color(0xfff9fafc),
-          child: Column(
-            children: [
-              ListTile(
-                title: const _UiLabel('历史会话'),
-                trailing: IconButton(
-                  tooltip: _ui(context,'收起历史会话'),
-                  icon: const Icon(Icons.close),
-                  onPressed: () => setState(() => showHistory = false),
-                ),
-              ),
-              Expanded(
-                child: sessions.isEmpty
-                    ? const Center(child: _UiLabel('暂无会话'))
-                    : ListView(
-                        children: [
-                          for (final row in sessions)
-                            ListTile(
-                              dense: true,
-                              selected: id == row['id'],
-                              title: Text(
-                                row['title'],
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                DateTime.fromMillisecondsSinceEpoch(
-                                  row['updated'] * 1000,
-                                ).toLocal().toString().split('.').first,
-                              ),
-                              onTap: busy
-                                  ? null
-                                  : () => run(() => openHistory(row['id'])),
-                              trailing: IconButton(
-                                tooltip: _ui(context,'删除会话'),
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  size: 16,
-                                ),
-                                onPressed: busy
-                                    ? null
-                                    : () => run(() async {
-                                        if (await confirm(
-                                          '删除「${row['title']}」？',
-                                        )) {
-                                          await call('delete_session', {
-                                            'id': row['id'],
-                                          });
-                                          if (mounted) {
-                                            setState(() {
-                                              if (id == row['id']) clear();
-                                              sessions.remove(row);
-                                            });
-                                          }
-                                        }
-                                      }),
-                              ),
-                            ),
-                        ],
-                      ),
-              ),
-            ],
-          ),
-        );
-        final treePane = Material(
-          color: const Color(0xfffafbfd),
-          child: Column(
-            children: [
-              ListTile(
-                dense: true,
-                title: const _UiLabel('服务器目录'),
-                trailing: IconButton(
-                  tooltip: _ui(context,'收起目录'),
-                  icon: const Icon(Icons.close, size: 16),
-                  onPressed: () => setState(() => showFiles = false),
-                ),
-              ),
-              Expanded(child: tree),
-              const Padding(
-                padding: EdgeInsets.all(6),
-                child: _UiLabel(
-                  '拖动文件路径到输入框；拖动文件到目录以上传',
-                  style: TextStyle(color: muted, fontSize: 11),
-                ),
-              ),
-            ],
-          ),
-        );
-        final treeVisible =
-            showFiles &&
-            (wide || mobileTree) &&
-            (!showHistory || c.maxWidth >= 1050);
-        return Container(
-          clipBehavior: Clip.antiAlias,
+  }
+
+  Widget modelPicker(BuildContext context) {
+    final models = (config['models'] as List? ?? []).cast<String>();
+    final colors = Theme.of(context).colorScheme;
+    if (models.isEmpty) return const SizedBox.shrink();
+    return Tooltip(
+      message: model,
+      child: PopupMenuButton<String>(
+        tooltip: '',
+        enabled: !busy,
+        initialValue: model,
+        onSelected: (value) => setState(() => model = value),
+        itemBuilder: (_) => [
+          for (final name in models)
+            CheckedPopupMenuItem(
+              value: name,
+              height: 32,
+              checked: name == model,
+              child: Text(name, style: const TextStyle(fontSize: 13)),
+            ),
+        ],
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 380),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
           decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(color: const Color(0xffdbe3ef)),
-            borderRadius: BorderRadius.circular(14),
+            color: colors.onSurface.withValues(alpha: .06),
+            borderRadius: BorderRadius.circular(7),
           ),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Offstage(
-                offstage: !treeVisible,
-                child: SizedBox(
-                  width: min(treeWidth, c.maxWidth * .8),
-                  child: treePane,
+              Flexible(
+                child: Text(
+                  model,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
-              if (treeVisible && wide)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragUpdate: (d) => setState(
-                    () => treeWidth = (treeWidth + d.delta.dx).clamp(
-                      180.0,
-                      min(520.0, c.maxWidth - (showHistory ? 570 : 360)),
-                    ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.unfold_more_rounded,
+                size: 15,
+                color: colors.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget composer(BuildContext context, bool compact) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        compact ? 12 : 20,
+        4,
+        compact ? 12 : 20,
+        compact ? 10 : 0,
+      ),
+      child: ListenableBuilder(
+        listenable: composerFocus,
+        builder: (_, child) => DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.brightness == Brightness.dark
+                ? colors.surfaceContainerLow
+                : colors.surface,
+            border: Border.all(
+              color: composerFocus.hasFocus
+                  ? colors.primary.withValues(alpha: .8)
+                  : colors.onSurface.withValues(alpha: .18),
+            ),
+            borderRadius: BorderRadius.circular(15),
+            boxShadow: [
+              if (composerFocus.hasFocus)
+                BoxShadow(
+                  color: colors.primary.withValues(alpha: .18),
+                  spreadRadius: 2,
+                )
+              else
+                const BoxShadow(
+                  color: Color(0x0c000000),
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
+                ),
+            ],
+          ),
+          child: child,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 9, 10, 8),
+          child: Column(
+            children: [
+              Focus(
+                onKeyEvent: (node, event) {
+                  if (event is KeyDownEvent &&
+                      event.logicalKey == LogicalKeyboardKey.keyV &&
+                      (HardwareKeyboard.instance.isControlPressed ||
+                          HardwareKeyboard.instance.isMetaPressed) &&
+                      !busy) {
+                    run(() => pasteImage(textFallback: true));
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
+                },
+                child: TextField(
+                  controller: prompt,
+                  focusNode: composerFocus,
+                  minLines: compact ? 1 : 2,
+                  maxLines: compact ? 2 : 4,
+                  maxLength: 8000,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    height: 1.4,
+                    letterSpacing: 0,
                   ),
-                  child: const MouseRegion(
-                    cursor: SystemMouseCursors.resizeColumn,
-                    child: SizedBox(
-                      width: 6,
-                      height: double.infinity,
-                      child: VerticalDivider(width: 1),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
+                    border: InputBorder.none,
+                    counterText: '',
+                    hintText: _ui(context, '询问服务器状态，或输入管理请求…'),
+                    hintStyle: TextStyle(
+                      fontSize: 14,
+                      color: colors.onSurfaceVariant,
                     ),
                   ),
                 ),
-              if (showHistory)
-                SizedBox(width: min(230, c.maxWidth * .8), child: historyPane),
-              if (wide || (!treeVisible && !showHistory))
-                Expanded(
-                  child: DropTarget(
-                    enable: !busy,
-                    onDragDone: (e) {
-                      final hit = HitTestResult();
-                      WidgetsBinding.instance.hitTestInView(
-                        hit,
-                        e.globalPosition,
-                        View.of(context).viewId,
-                      );
-                      if (hit.path.any(
-                        (entry) =>
-                            entry.target is RenderMetaData &&
-                            identical(
-                              (entry.target as RenderMetaData).metaData,
-                              this,
-                            ),
-                      )) {
-                        run(() => _withDroppedFiles(e, attach));
+              ),
+              Row(
+                children: [
+                  PopupMenuButton<String>(
+                    tooltip: _ui(context, '添加附件'),
+                    enabled: !busy,
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.attach_file_rounded, size: 18),
+                    onSelected: (v) => run(() async {
+                      if (v == 'paste') {
+                        await pasteImage();
+                      } else {
+                        final picked = await FilePicker.pickFiles();
+                        if (mounted && picked.isNotEmpty) {
+                          await attach(
+                            picked.map((f) => f.path).whereType<String>(),
+                          );
+                        }
                       }
-                    },
-                    child: MetaData(
-                      metaData: this,
-                      behavior: HitTestBehavior.opaque,
-                      child: DragTarget<String>(
-                        onAcceptWithDetails: (d) => insertPath(d.data),
-                        builder: (_, _, _) => chat,
+                    }),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'file',
+                        height: 32,
+                        child: _UiLabel('上传附件'),
+                      ),
+                      PopupMenuItem(
+                        value: 'paste',
+                        height: 32,
+                        child: _UiLabel('粘贴剪贴板图片'),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    tooltip: _ui(context, '清空当前对话'),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    onPressed: busy
+                        ? null
+                        : () => run(() async {
+                            if (await confirm('清空当前对话？历史会话仍可打开。') && mounted) {
+                              setState(clear);
+                            }
+                          }),
+                  ),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: modelPicker(context),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  IconButton(
+                    tooltip: _ui(context, stream != null ? '停止生成' : '发送'),
+                    style: IconButton.styleFrom(
+                      backgroundColor: stream != null
+                          ? colors.onSurface
+                          : const Color(0xff007aff),
+                      foregroundColor: stream != null
+                          ? colors.surface
+                          : Colors.white,
+                      disabledBackgroundColor: colors.onSurface.withValues(
+                        alpha: .10,
+                      ),
+                      shape: const CircleBorder(),
+                    ),
+                    icon: Icon(
+                      stream != null
+                          ? Icons.stop_rounded
+                          : Icons.arrow_upward_rounded,
+                      size: 20,
+                    ),
+                    onPressed: stream != null
+                        ? () => stream?.close()
+                        : busy
+                        ? null
+                        : () => run(generate),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget chat(BuildContext context, bool treeVisible, bool compact) {
+    final colors = Theme.of(context).colorScheme;
+    return DropTarget(
+      enable: !busy,
+      onDragDone: (e) {
+        final hit = HitTestResult();
+        WidgetsBinding.instance.hitTestInView(
+          hit,
+          e.globalPosition,
+          View.of(context).viewId,
+        );
+        if (hit.path.any(
+          (entry) =>
+              entry.target is RenderMetaData &&
+              identical((entry.target as RenderMetaData).metaData, this),
+        )) {
+          run(() => _withDroppedFiles(e, attach));
+        }
+      },
+      child: MetaData(
+        metaData: this,
+        behavior: HitTestBehavior.opaque,
+        child: DragTarget<String>(
+          onAcceptWithDetails: (d) => insertPath(d.data),
+          builder: (_, _, _) => Column(
+            children: [
+              toolbar(context, treeVisible),
+              Expanded(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 860),
+                  child: Column(
+                    children: [
+                      Expanded(child: transcript(context)),
+                      if (status.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 2,
+                          ),
+                          child: Tooltip(
+                            message: status,
+                            child: Text(
+                              status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: busy
+                                    ? colors.onSurfaceVariant
+                                    : colors.error,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      composer(context, compact),
+                      if (!compact)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          child: _UiLabel(
+                            'Enter 发送 · Shift + Enter 换行',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget sidebar(
+    BuildContext context, {
+    required bool history,
+    required Widget child,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surfaceContainer,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 15, right: 7),
+            child: SizedBox(
+              height: 44,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _UiLabel(
+                      history ? '历史会话' : '服务器目录',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                ),
-            ],
+                  IconButton(
+                    tooltip: _ui(context, history ? '收起历史会话' : '收起目录'),
+                    icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                    onPressed: () => setState(() {
+                      if (history) {
+                        showHistory = false;
+                      } else {
+                        showFiles = mobileTree = false;
+                      }
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+
+  Widget historyList(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    if (sessions.isEmpty) {
+      return Center(
+        child: _UiLabel(
+          '暂无会话',
+          style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      itemCount: sessions.length,
+      itemBuilder: (_, i) {
+        final row = sessions[i];
+        final selected = row['id'] == id;
+        final date = DateTime.fromMillisecondsSinceEpoch(row['updated'] * 1000);
+        return Material(
+          color: selected ? colors.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: busy ? null : () => run(() => openHistory(row['id'])),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 3, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          row['title'],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: selected ? Colors.white : colors.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          date.toLocal().toString().substring(0, 16),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: selected
+                                ? Colors.white
+                                : colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: _ui(context, '删除会话'),
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      size: 16,
+                      color: selected ? Colors.white : colors.onSurfaceVariant,
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () => run(() async {
+                            if (await confirm('删除「${row['title']}」？')) {
+                              await call('delete_session', {'id': row['id']});
+                              if (mounted) {
+                                setState(() {
+                                  if (id == row['id']) clear();
+                                  sessions.remove(row);
+                                });
+                              }
+                            }
+                          }),
+                  ),
+                ],
+              ),
+            ),
           ),
         );
       },
+    );
+  }
+
+  Widget layout(BuildContext context, BoxConstraints bounds) {
+    final colors = Theme.of(context).colorScheme;
+    final wide = bounds.maxWidth >= 640;
+    final treeVisible =
+        showFiles &&
+        (wide || mobileTree) &&
+        (!showHistory || bounds.maxWidth >= 1050);
+    final overlay = !wide && (treeVisible || showHistory);
+    final historyWidth = showHistory ? min(230.0, bounds.maxWidth * .82) : 0.0;
+    final maxTreeWidth = wide
+        ? min(480.0, bounds.maxWidth - (treeVisible ? historyWidth : 0) - 380)
+        : bounds.maxWidth * .82;
+    final width = min(treeWidth, maxTreeWidth);
+    final treeEnd = treeVisible ? width : 0.0;
+    final compact = bounds.maxHeight < 360;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned.fill(
+          left: wide ? treeEnd + historyWidth : 0,
+          child: ExcludeFocus(
+            excluding: overlay,
+            child: chat(context, treeVisible, compact),
+          ),
+        ),
+        if (overlay)
+          ModalBarrier(
+            color: Colors.black.withValues(alpha: .14),
+            onDismiss: () => setState(() {
+              mobileTree = false;
+              showHistory = false;
+            }),
+          ),
+        // Keep the current directory alive for cd, uploads and pasted images.
+        Positioned(
+          top: 0,
+          bottom: 0,
+          left: 0,
+          width: width,
+          child: Offstage(
+            offstage: !treeVisible,
+            child: sidebar(
+              context,
+              history: false,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: _FilesPanel(
+                      key: files,
+                      api: widget.api,
+                      notify: widget.notify,
+                      insertPath: (path) {
+                        insertPath(path);
+                        if (overlay) setState(() => mobileTree = false);
+                      },
+                    ),
+                  ),
+                  if (!compact)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: _UiLabel(
+                        '拖到输入框可插入路径\n拖到目录可上传文件',
+                        style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          fontSize: 11,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (showHistory)
+          Positioned(
+            top: 0,
+            bottom: 0,
+            left: treeEnd,
+            width: historyWidth,
+            child: sidebar(context, history: true, child: historyList(context)),
+          ),
+        if (treeVisible && wide)
+          Positioned(
+            top: 0,
+            bottom: 0,
+            left: width - 3,
+            width: 6,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.resizeColumn,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: (d) => setState(() {
+                  treeWidth = (width + d.delta.dx).clamp(188.0, maxTreeWidth);
+                }),
+                child: VerticalDivider(width: 1, color: colors.outlineVariant),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final framed =
+        context.getInheritedWidgetOfExactType<_DesktopWindowTitleScope>() !=
+        null;
+    final theme = _playgroundTheme(Theme.of(context));
+    return Theme(
+      data: theme,
+      child: Material(
+        color: theme.colorScheme.surface,
+        borderRadius: framed ? BorderRadius.zero : BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: LayoutBuilder(builder: layout),
+      ),
     );
   }
 }
@@ -1698,42 +2137,86 @@ class _ModelSettingsState extends State<_ModelSettings> {
   }
 
   @override
-  Widget build(BuildContext context) => MacDialog(
-    title: const _UiLabel('模型配置'),
-    content: SizedBox(
-      width: 450,
-      child: SingleChildScrollView(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(7),
+      borderSide: BorderSide(color: colors.onSurface.withValues(alpha: .16)),
+    );
+    return MacDialog(
+      title: const _UiLabel('模型配置'),
+      content: InputDecorationTheme(
+        data: InputDecorationThemeData(
+          isDense: true,
+          filled: true,
+          fillColor: colors.surfaceContainerLow,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 11,
+          ),
+          enabledBorder: border,
+          focusedBorder: border.copyWith(
+            borderSide: BorderSide(color: colors.primary, width: 1.5),
+          ),
+          labelStyle: theme.textTheme.bodySmall,
+          hintStyle: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+          suffixIconConstraints: const BoxConstraints.tightFor(
+            width: 34,
+            height: 30,
+          ),
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
               controller: endpoint,
+              style: theme.textTheme.bodyMedium,
               enabled: !saving,
               onChanged: (_) => invalidate(true),
               decoration: InputDecoration(
-                labelText: _ui(context,'OpenAI 兼容 API 基础地址'),
+                labelText: _ui(context, 'OpenAI 兼容 API 基础地址'),
               ),
             ),
+            const SizedBox(height: 15),
             TextField(
               controller: secret,
+              style: theme.textTheme.bodyMedium,
               enabled: !saving,
               onChanged: (_) => invalidate(false),
               obscureText: true,
               decoration: InputDecoration(
                 labelText: 'API Key',
-                hintText: widget.config['hasKey'] == true
-                    ? '同地址留空保留已保存的密钥'
-                    : '本地免密模型可留空',
+                hintText: _ui(
+                  context,
+                  widget.config['hasKey'] == true
+                      ? '同地址留空保留已保存的密钥'
+                      : '本地免密模型可留空',
+                ),
               ),
             ),
             TextButton.icon(
               onPressed: saving || fetching ? null : fetch,
-              icon: const Icon(Icons.refresh),
+              style: TextButton.styleFrom(
+                textStyle: theme.textTheme.labelMedium,
+                alignment: Alignment.centerLeft,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(7),
+                ),
+              ),
+              icon: const Icon(Icons.refresh_rounded, size: 16),
               label: const _UiLabel('刷新模型列表'),
             ),
             for (final m in {...catalog, ...selected})
               CheckboxListTile(
-                title: Text(m),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                visualDensity: VisualDensity.compact,
+                title: Text(m, style: theme.textTheme.bodySmall),
                 value: selected.contains(m),
                 onChanged: saving
                     ? null
@@ -1746,11 +2229,15 @@ class _ModelSettingsState extends State<_ModelSettings> {
                         }
                       }),
               ),
+            const SizedBox(height: 10),
             TextField(
               controller: custom,
+              style: theme.textTheme.bodyMedium,
+              enabled: !saving,
               maxLength: 200,
               decoration: InputDecoration(
-                labelText: _ui(context,'手动添加模型 ID'),
+                counterText: '',
+                labelText: _ui(context, '手动添加模型 ID'),
                 suffixIcon: IconButton(
                   icon: const Icon(Icons.add),
                   onPressed: saving
@@ -1767,17 +2254,29 @@ class _ModelSettingsState extends State<_ModelSettings> {
                 ),
               ),
             ),
-            if (hint.isNotEmpty) Text(hint),
+            if (hint.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  hint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: saving ? null : () => Navigator.pop(context),
-        child: const _UiLabel('取消'),
-      ),
-      FilledButton(onPressed: saving ? null : save, child: const _UiLabel('保存配置')),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: saving ? null : () => Navigator.pop(context),
+          child: const _UiLabel('取消'),
+        ),
+        FilledButton(
+          onPressed: saving ? null : save,
+          child: const _UiLabel('保存配置'),
+        ),
+      ],
+    );
+  }
 }

@@ -100,6 +100,26 @@ Future<void> tapFilesDock(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Playground 适应最小桌面窗体，发送按钮仍在窗内', (tester) async {
+    await openDesktopWindow(tester);
+    await tester.tap(find.byTooltip('Playground'));
+    await tester.pumpAndSettle();
+    final panel = find.byType(PlaygroundPanel);
+    final window = find.ancestor(of: panel, matching: windowsByKey());
+    final key = tester.widget(window).key! as ValueKey<String>;
+    final id = key.value.substring('desktop-window-'.length);
+    final handle = find.byKey(ValueKey('resize-$id-1.0-1.0'));
+    await tester.dragFrom(tester.getCenter(handle), const Offset(-720, -490));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(window), const Size(420, 280));
+    expect(tester.getSize(panel), const Size(420, 236));
+    expect(find.byTooltip('收起目录'), findsNothing);
+    expect(find.byTooltip('发送').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   testWidgets('最大化后拖边缘可以还原并缩放', (tester) async {
     await openDesktopWindow(tester);
     await tapFilesDock(tester);

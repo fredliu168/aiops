@@ -86,7 +86,8 @@ class _MacDialogAction extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(6),
             ),
-            textStyle: const TextStyle(
+            textStyle: theme.textTheme.labelLarge?.copyWith(
+              letterSpacing: 0,
               fontSize: 13,
               fontWeight: FontWeight.w500,
             ),
@@ -99,7 +100,8 @@ class _MacDialogAction extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(6),
             ),
-            textStyle: const TextStyle(
+            textStyle: theme.textTheme.labelLarge?.copyWith(
+              letterSpacing: 0,
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
