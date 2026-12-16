@@ -35,11 +35,24 @@ fn ffmpeg() -> Command {
     cmd
 }
 
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| extensions.iter().any(|item| ext.eq_ignore_ascii_case(item)))
+}
+
+const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v"];
+const AUDIO_TYPES: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "aiff"];
+
+// Streaming is bounded per chunk or segment, independent of source length.
+// Keep this list in sync with mediaTypes in desktop_client/lib/media_stream.dart.
+pub(super) fn size_allowed(path: &Path, total: u64, stream: bool) -> bool {
+    total <= MAX_TOTAL
+        || (stream && (has_extension(path, VIDEO_TYPES) || has_extension(path, AUDIO_TYPES)))
+}
+
 pub(super) async fn available(path: &str) -> bool {
-    let Some(ext) = Path::new(path).extension().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    if !matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "mov" | "m4v") {
+    if !has_extension(Path::new(path), VIDEO_TYPES) {
         return false;
     }
     static ENABLED: OnceCell<bool> = OnceCell::const_new();
@@ -99,7 +112,7 @@ impl Segment {
     }
 }
 
-fn open(root: &Dir, path: &Path) -> io::Result<File> {
+fn open(root: &Dir, path: &Path, stream: bool) -> io::Result<File> {
     validate_path(path)?;
     // As for thumbnails, walk component by component and never follow links.
     let mut opened: Option<OwnedFd> = None;
@@ -115,7 +128,7 @@ fn open(root: &Dir, path: &Path) -> io::Result<File> {
     let fd = opened.ok_or_else(|| io::Error::other("需要普通文件"))?;
     let file = File::from_std(fd.into());
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.len() > MAX_TOTAL {
+    if !meta.is_file() || !size_allowed(path, meta.len(), stream) {
         return Err(io::Error::other("视频文件无效或过大"));
     }
     Ok(file)
@@ -173,7 +186,12 @@ async fn encode(file: &File, spec: Segment) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
-pub(super) async fn segment(app: Shared, path: String, headers: &HeaderMap) -> Response {
+pub(super) async fn segment(
+    app: Shared,
+    path: String,
+    stream: bool,
+    headers: &HeaderMap,
+) -> Response {
     let Some(spec) = Segment::parse(headers) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -183,7 +201,8 @@ pub(super) async fn segment(app: Shared, path: String, headers: &HeaderMap) -> R
     let Ok(Ok(_slot)) = timeout(Duration::from_secs(5), SLOTS.acquire()).await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let Ok(Ok(file)) = tokio::task::spawn_blocking(move || open(&app.root, Path::new(&path))).await
+    let Ok(Ok(file)) =
+        tokio::task::spawn_blocking(move || open(&app.root, Path::new(&path), stream)).await
     else {
         return StatusCode::CONFLICT.into_response();
     };
@@ -231,6 +250,52 @@ mod tests {
         headers
     }
 
+    const LARGE_MEDIA: u64 = 13_170 * 1024 * 1024;
+
+    #[tokio::test]
+    async fn large_media_uses_bounded_reads_only_with_a_stream_token() {
+        use crate::FILE_LIMIT;
+        use std::io::{Seek, SeekFrom, Write};
+
+        let app = Arc::new(directory_test_app());
+        let mut file = app.root.create("movie.MP4").unwrap();
+        file.write_all(b"head").unwrap();
+        file.seek(SeekFrom::Start(LARGE_MEDIA - 4)).unwrap();
+        file.write_all(b"tail").unwrap();
+        drop(file);
+
+        let authorize = |data| {
+            let transfer = serde_json::from_value(data).unwrap();
+            app.transfers
+                .lock()
+                .unwrap()
+                .insert("sample".into(), (Instant::now(), transfer));
+        };
+        let read = |offset: u64| {
+            let mut headers = request();
+            headers.insert("x-offset", offset.to_string().parse().unwrap());
+            binary(State(app.clone()), headers, Bytes::new())
+        };
+        authorize(serde_json::json!({"direction":"download","path":"movie.MP4"}));
+        assert_eq!(read(0).await.status(), StatusCode::CONFLICT);
+        authorize(serde_json::json!({"direction":"download","path":"movie.MP4","stream":true}));
+        let head = read(0).await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(head.headers()["x-total"], LARGE_MEDIA.to_string());
+        let version = head.headers()["x-version"].clone();
+        let bytes = to_bytes(head.into_body(), FILE_LIMIT).await.unwrap();
+        assert_eq!(bytes.len(), FILE_LIMIT);
+        assert_eq!(&bytes[..4], b"head");
+        let tail = read(LARGE_MEDIA - 4).await;
+        assert_eq!(tail.status(), StatusCode::OK);
+        assert_eq!(tail.headers()["x-version"], version);
+        assert_eq!(to_bytes(tail.into_body(), 4).await.unwrap(), &b"tail"[..]);
+        assert_eq!(read(LARGE_MEDIA + 1).await.status(), StatusCode::CONFLICT);
+        assert!(!size_allowed(Path::new("other.bin"), LARGE_MEDIA, true));
+        assert!(size_allowed(Path::new("audio.flac"), LARGE_MEDIA, true));
+        std::fs::remove_dir_all(&app.home_path).unwrap();
+    }
+
     #[test]
     fn rejects_partial_duplicate_and_unbounded_parameters() {
         let mut headers = request();
@@ -273,14 +338,16 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         app.root.write("file.mp4", b"sample").unwrap();
         app.root.symlink("file.mp4", "link.mp4").unwrap();
-        assert!(open(&app.root, Path::new("link.mp4")).is_err());
-        assert!(open(&app.root, Path::new("../file.mp4")).is_err());
-        assert!(open(&app.root, Path::new(".")).is_err());
+        assert!(open(&app.root, Path::new("link.mp4"), true).is_err());
+        assert!(open(&app.root, Path::new("../file.mp4"), true).is_err());
+        assert!(open(&app.root, Path::new("."), true).is_err());
         std::fs::remove_dir_all(&app.home_path).unwrap();
     }
 
     #[tokio::test]
     async fn hls_download_preserves_metadata_and_serves_decodable_segments() {
+        use std::io::Write;
+
         if !available("sample.mp4").await {
             return;
         }
@@ -303,16 +370,29 @@ mod tests {
             .await
             .unwrap();
         assert!(status.success());
+        // A 64-bit MP4 free box keeps the movie valid and the fixture sparse.
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&source)
+            .unwrap();
+        let padding = LARGE_MEDIA - file.metadata().unwrap().len();
+        file.write_all(b"\0\0\0\x01free").unwrap();
+        file.write_all(&padding.to_be_bytes()).unwrap();
+        file.set_len(LARGE_MEDIA).unwrap();
+        drop(file);
+        assert!(open(&app.root, Path::new("sample.mp4"), false).is_err());
         app.transfers.lock().unwrap().insert(
             "sample".into(),
             (
                 Instant::now(),
                 Transfer::Download {
                     path: "sample.mp4".into(),
+                    stream: true,
                 },
             ),
         );
         let reply = binary(State(app.clone()), request(), Bytes::new()).await;
+        assert_eq!(reply.headers()["x-total"], LARGE_MEDIA.to_string());
         assert_eq!(reply.headers()["x-video-hls"], "1");
         for n in 0..2 {
             let mut headers = request();

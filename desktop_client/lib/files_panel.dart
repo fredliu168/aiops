@@ -100,8 +100,12 @@ Future<List<String>> existingLocalPaths(Iterable<String> candidates) async {
 
 class _FileTransfer {
   _FileTransfer(this.api, this.file);
-  _FileTransfer.forDownload(this.api, String path)
-    : file = {'direction': 'download', 'path': path};
+  _FileTransfer.forDownload(this.api, String path, {bool stream = false})
+    : file = {
+        'direction': 'download',
+        'path': path,
+        if (stream) 'stream': true,
+      };
   static const chunk = 4 * 1024 * 1024;
   final ServerApi api;
   final Map<String, Object?> file;
@@ -150,9 +154,17 @@ class _FileTransfer {
         continue;
       }
       final bytes = await _collect(res);
-      throw HttpException(
-        '文件传输 HTTP ${res.statusCode}：${utf8.decode(bytes.take(512).toList(), allowMalformed: true)}',
+      final reason = utf8.decode(
+        bytes.take(512).toList(),
+        allowMalformed: true,
       );
+      if (file['stream'] == true &&
+          offset == 0 &&
+          res.statusCode == HttpStatus.conflict &&
+          reason.trim() == '偏移或大小超限') {
+        throw const HttpException('当前服务端不支持播放超过 10 GiB 的媒体，请升级服务端后重试。');
+      }
+      throw HttpException('文件传输 HTTP ${res.statusCode}：$reason');
     }
     throw StateError('文件传输授权失败');
   }
@@ -232,7 +244,7 @@ Future<MediaStreamServer> openRemoteMedia(
   String path,
   String ext,
 ) async {
-  final transfer = _FileTransfer.forDownload(api, path);
+  final transfer = _FileTransfer.forDownload(api, path, stream: true);
   // The first GET from AVPlayer always needs the header. Use the first
   // transfer's metadata instead of spending a separate round trip probing.
   final first = await transfer._request(0);

@@ -505,6 +505,9 @@ enum Transfer {
     },
     Download {
         path: String,
+        // Fixed when the authenticated client requests its transfer token.
+        #[serde(default)]
+        stream: bool,
     },
 }
 
@@ -538,16 +541,16 @@ async fn binary(
     };
     let probe = headers.get("x-probe").is_some();
     if headers.contains_key("x-video-height") || headers.contains_key("x-video-segment") {
-        let Transfer::Download { path } = file else {
+        let Transfer::Download { path, stream } = file else {
             return StatusCode::BAD_REQUEST.into_response();
         };
         if probe || offset != 0 || !body.is_empty() {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        return video::segment(app, path, &headers).await;
+        return video::segment(app, path, stream, &headers).await;
     }
     let video_hls = match &file {
-        Transfer::Download { path } => video::available(path).await,
+        Transfer::Download { path, .. } => video::available(path).await,
         _ => false,
     };
     let result = tokio::task::spawn_blocking(move || -> io::Result<Response> {
@@ -565,7 +568,7 @@ async fn binary(
                 )?;
                 Ok(Json(json!({"offset":next})).into_response())
             }
-            Transfer::Download { path } => {
+            Transfer::Download { path, stream } => {
                 use std::io::{Seek, SeekFrom};
                 let path = Path::new(&path);
                 validate_path(path)?;
@@ -575,7 +578,7 @@ async fn binary(
                 let mut f = app.root.open(path)?;
                 let meta = f.metadata()?;
                 let total = meta.len();
-                if total > MAX_TOTAL || offset > total {
+                if offset > total || !video::size_allowed(path, total, stream) {
                     return Err(io::Error::other("偏移或大小超限"));
                 }
                 let mut data = vec![
