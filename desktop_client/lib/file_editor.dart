@@ -976,7 +976,16 @@ class _MovableFileFrame extends StatefulWidget {
 }
 
 class _MovableFileFrameState extends State<_MovableFileFrame> {
-  Rect? normal;
+  final geometry = ValueNotifier<Rect?>(null);
+  Rect? get normal => geometry.value;
+  set normal(Rect? value) => geometry.value = value;
+
+  @override
+  void dispose() {
+    geometry.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (_, c) {
@@ -1022,83 +1031,87 @@ class _MovableFileFrameState extends State<_MovableFileFrame> {
           : fit(preferred);
       return Stack(
         children: [
-          Positioned(
-            left: rect.left,
-            top: rect.top,
-            width: rect.width,
-            height: rect.height,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                widget.builder((delta) {
-                  if (!widget.large) {
-                    setState(() => normal = fit(rect.shift(delta)));
-                  }
-                }, rect.width),
-                if (!widget.large)
-                  for (final edge in const [
-                    Alignment.topLeft,
-                    Alignment.topCenter,
-                    Alignment.topRight,
-                    Alignment.centerLeft,
-                    Alignment.centerRight,
-                    Alignment.bottomLeft,
-                    Alignment.bottomCenter,
-                    Alignment.bottomRight,
-                  ])
-                    Align(
-                      alignment: edge,
-                      child: MouseRegion(
-                        cursor: edge.x == 0
-                            ? SystemMouseCursors.resizeUpDown
-                            : edge.y == 0
-                            ? SystemMouseCursors.resizeLeftRight
-                            : _DiagonalResizeCursor(edge.x != edge.y),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanUpdate: (e) => setState(() {
-                            final l = edge.x < 0
-                                ? (rect.left + e.delta.dx).clamp(
-                                    0.0,
-                                    rect.right - min(360.0, area.width),
-                                  )
-                                : rect.left;
-                            final t = edge.y < 0
-                                ? (rect.top + e.delta.dy).clamp(
-                                    0.0,
-                                    rect.bottom - min(260.0, area.height),
-                                  )
-                                : rect.top;
-                            final r = edge.x > 0
-                                ? (rect.right + e.delta.dx).clamp(
-                                    rect.left + min(360.0, area.width),
-                                    area.width,
-                                  )
-                                : rect.right;
-                            final b = edge.y > 0
-                                ? (rect.bottom + e.delta.dy).clamp(
-                                    rect.top + min(260.0, area.height),
-                                    area.height,
-                                  )
-                                : rect.bottom;
-                            normal = Rect.fromLTRB(l, t, r, b);
-                          }),
-                          child: SizedBox(
-                            width: edge.x == 0
-                                ? max(0, rect.width - 36)
-                                : edge.y == 0
-                                ? 6
-                                : 18,
-                            height: edge.y == 0
-                                ? max(0, rect.height - 36)
-                                : edge.x == 0
-                                ? 6
-                                : 18,
+          ValueListenableBuilder<Rect?>(
+            valueListenable: geometry,
+            builder: (_, position, child) => Positioned.fromRect(
+              rect: widget.large ? rect : fit(position ?? preferred),
+              child: child!,
+            ),
+            child: RepaintBoundary(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  widget.builder((delta) {
+                    if (!widget.large) {
+                      normal = fit((normal ?? preferred).shift(delta));
+                    }
+                  }, rect.width),
+                  if (!widget.large)
+                    for (final edge in const [
+                      Alignment.topLeft,
+                      Alignment.topCenter,
+                      Alignment.topRight,
+                      Alignment.centerLeft,
+                      Alignment.centerRight,
+                      Alignment.bottomLeft,
+                      Alignment.bottomCenter,
+                      Alignment.bottomRight,
+                    ])
+                      Align(
+                        alignment: edge,
+                        child: MouseRegion(
+                          cursor: edge.x == 0
+                              ? SystemMouseCursors.resizeUpDown
+                              : edge.y == 0
+                              ? SystemMouseCursors.resizeLeftRight
+                              : _DiagonalResizeCursor(edge.x != edge.y),
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onPanUpdate: (e) => setState(() {
+                              final rect = fit(normal ?? preferred);
+                              final l = edge.x < 0
+                                  ? (rect.left + e.delta.dx).clamp(
+                                      0.0,
+                                      rect.right - min(360.0, area.width),
+                                    )
+                                  : rect.left;
+                              final t = edge.y < 0
+                                  ? (rect.top + e.delta.dy).clamp(
+                                      0.0,
+                                      rect.bottom - min(260.0, area.height),
+                                    )
+                                  : rect.top;
+                              final r = edge.x > 0
+                                  ? (rect.right + e.delta.dx).clamp(
+                                      rect.left + min(360.0, area.width),
+                                      area.width,
+                                    )
+                                  : rect.right;
+                              final b = edge.y > 0
+                                  ? (rect.bottom + e.delta.dy).clamp(
+                                      rect.top + min(260.0, area.height),
+                                      area.height,
+                                    )
+                                  : rect.bottom;
+                              normal = Rect.fromLTRB(l, t, r, b);
+                            }),
+                            child: SizedBox(
+                              width: edge.x == 0
+                                  ? max(0, rect.width - 36)
+                                  : edge.y == 0
+                                  ? 6
+                                  : 18,
+                              height: edge.y == 0
+                                  ? max(0, rect.height - 36)
+                                  : edge.x == 0
+                                  ? 6
+                                  : 18,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

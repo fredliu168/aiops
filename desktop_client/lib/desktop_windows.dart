@@ -3,12 +3,15 @@ part of 'main.dart';
 final _desktopOverlayKey = GlobalKey<OverlayState>();
 
 class _DesktopWindow {
-  _DesktopWindow(this.id, this.section, this.rect);
+  _DesktopWindow(this.id, this.section, Rect rect)
+    : geometry = ValueNotifier(rect);
   final String id;
   final String section;
   GalleryAlbum? gallery;
   String? pageTitle;
-  Rect rect;
+  final ValueNotifier<Rect> geometry;
+  Rect get rect => geometry.value;
+  set rect(Rect value) => geometry.value = value;
   bool minimized = false, maximized = false;
   bool hiddenByDock = false;
   bool get visible => !minimized && !hiddenByDock;
@@ -63,6 +66,9 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     for (final entry in entries.values) {
       entry.remove();
       entry.dispose();
+    }
+    for (final window in windows) {
+      window.geometry.dispose();
     }
     super.dispose();
   }
@@ -226,6 +232,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
         final entry = entries.remove(window)!;
         entry.remove();
         entry.dispose();
+        window.geometry.dispose();
       }
     }
     for (final entry in entries.values) {
@@ -299,9 +306,10 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
         focus(window);
         restoreForDrag();
       },
-      onMove: (delta) => setState(() {
+      // Position changes bypass the workspace and panel builders.
+      onMove: (delta) {
         window.rect = fitted(window.rect.shift(delta), size);
-      }),
+      },
       trailing:
           window.isCalendar ||
               (window.section == 'image-viewer' && widget.api == null)
@@ -349,100 +357,115 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
               ),
             ),
     );
-    return Positioned(
+    return ValueListenableBuilder<Rect>(
       key: ValueKey(window.id),
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-      child: _WindowMinimize(
-        minimized: !window.visible,
-        target: _dockTargets[window.section]!,
-        child: ExcludeFocus(
-          excluding: !active,
-          child: Listener(
-            onPointerDown: (_) => focus(window),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                content,
-                for (final edge in const [
-                  Alignment.topLeft,
-                  Alignment.topCenter,
-                  Alignment.topRight,
-                  Alignment.centerLeft,
-                  Alignment.centerRight,
-                  Alignment.bottomLeft,
-                  Alignment.bottomCenter,
-                  Alignment.bottomRight,
-                ])
-                  Align(
-                    alignment: edge,
-                    child: MouseRegion(
-                      hitTestBehavior: HitTestBehavior.opaque,
-                      cursor: edge.x == 0
-                          ? SystemMouseCursors.resizeUpDown
-                          : edge.y == 0
-                          ? SystemMouseCursors.resizeLeftRight
-                          : edge.x == edge.y
-                          ? const _DiagonalResizeCursor(false)
-                          : const _DiagonalResizeCursor(true),
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onPanStart: (_) {
-                          focus(window);
-                          restoreForDrag(keepGeometry: true);
-                        },
-                        onPanUpdate: (event) => setState(() {
-                          var left = rect.left,
-                              top = rect.top,
-                              right = rect.right,
-                              bottom = rect.bottom;
-                          if (edge.x < 0) {
-                            left = (left + event.delta.dx).clamp(
-                              0.0,
-                              right - min(420.0, size.width),
+      valueListenable: window.geometry,
+      builder: (_, position, child) {
+        final bounds = window.maximized
+            ? Offset.zero & size
+            : fitted(position, size);
+        return Positioned.fromRect(rect: bounds, child: child!);
+      },
+      // Keep the same child during movement so panels are neither rebuilt nor
+      // repainted for each pointer event. Resizing still rebuilds their layout.
+      child: RepaintBoundary(
+        child: _WindowMinimize(
+          minimized: !window.visible,
+          target: _dockTargets[window.section]!,
+          child: ExcludeFocus(
+            excluding: !active,
+            child: Listener(
+              onPointerDown: (_) => focus(window),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  content,
+                  for (final edge in const [
+                    Alignment.topLeft,
+                    Alignment.topCenter,
+                    Alignment.topRight,
+                    Alignment.centerLeft,
+                    Alignment.centerRight,
+                    Alignment.bottomLeft,
+                    Alignment.bottomCenter,
+                    Alignment.bottomRight,
+                  ])
+                    Align(
+                      alignment: edge,
+                      child: MouseRegion(
+                        hitTestBehavior: HitTestBehavior.opaque,
+                        cursor: edge.x == 0
+                            ? SystemMouseCursors.resizeUpDown
+                            : edge.y == 0
+                            ? SystemMouseCursors.resizeLeftRight
+                            : edge.x == edge.y
+                            ? const _DiagonalResizeCursor(false)
+                            : const _DiagonalResizeCursor(true),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanStart: (_) {
+                            focus(window);
+                            restoreForDrag(keepGeometry: true);
+                          },
+                          onPanUpdate: (event) => setState(() {
+                            final rect = window.maximized
+                                ? Offset.zero & size
+                                : fitted(window.rect, size);
+                            var left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom;
+                            if (edge.x < 0) {
+                              left = (left + event.delta.dx).clamp(
+                                0.0,
+                                right - min(420.0, size.width),
+                              );
+                            }
+                            if (edge.x > 0) {
+                              right = (right + event.delta.dx).clamp(
+                                left + min(420.0, size.width),
+                                size.width,
+                              );
+                            }
+                            if (edge.y < 0) {
+                              top = (top + event.delta.dy).clamp(
+                                0.0,
+                                bottom - min(280.0, size.height),
+                              );
+                            }
+                            if (edge.y > 0) {
+                              bottom = (bottom + event.delta.dy).clamp(
+                                top + min(280.0, size.height),
+                                size.height,
+                              );
+                            }
+                            window.rect = Rect.fromLTRB(
+                              left,
+                              top,
+                              right,
+                              bottom,
                             );
-                          }
-                          if (edge.x > 0) {
-                            right = (right + event.delta.dx).clamp(
-                              left + min(420.0, size.width),
-                              size.width,
-                            );
-                          }
-                          if (edge.y < 0) {
-                            top = (top + event.delta.dy).clamp(
-                              0.0,
-                              bottom - min(280.0, size.height),
-                            );
-                          }
-                          if (edge.y > 0) {
-                            bottom = (bottom + event.delta.dy).clamp(
-                              top + min(280.0, size.height),
-                              size.height,
-                            );
-                          }
-                          window.rect = Rect.fromLTRB(left, top, right, bottom);
-                        }),
-                        child: SizedBox(
-                          key: ValueKey(
-                            'resize-${window.id}-${edge.x}-${edge.y}',
+                          }),
+                          child: SizedBox(
+                            key: ValueKey(
+                              'resize-${window.id}-${edge.x}-${edge.y}',
+                            ),
+                            width: edge.x == 0
+                                ? max(0, rect.width - 36)
+                                : edge.y == 0
+                                ? 7
+                                : 18,
+                            height: edge.y == 0
+                                ? max(0, rect.height - 36)
+                                : edge.x == 0
+                                ? 7
+                                : 18,
                           ),
-                          width: edge.x == 0
-                              ? max(0, rect.width - 36)
-                              : edge.y == 0
-                              ? 7
-                              : 18,
-                          height: edge.y == 0
-                              ? max(0, rect.height - 36)
-                              : edge.x == 0
-                              ? 7
-                              : 18,
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
