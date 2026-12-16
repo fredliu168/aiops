@@ -208,6 +208,17 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
             ),
           ),
         ),
+        // A separate hit target above the desktop, behind every app window.
+        OverlayEntry(
+          builder: (context) => Positioned(
+            top: 24,
+            right: 24,
+            child: _LocalClock(
+              dateOnly: true,
+              builder: (today) => DesktopCalendarCard(today: today),
+            ),
+          ),
+        ),
         for (final window in windows) entryFor(window),
       ],
     );

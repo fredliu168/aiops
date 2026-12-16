@@ -388,14 +388,16 @@ class DesktopWallpaperForTest extends StatelessWidget {
   Widget build(BuildContext context) => _DesktopWallpaper(path: path);
 }
 
-/// Refresh only the clock at minute boundaries, including after sleep.
-class _MenuClock extends StatefulWidget {
-  const _MenuClock();
+/// Refresh just the time-sensitive widgets, including after sleep.
+class _LocalClock extends StatefulWidget {
+  const _LocalClock({required this.builder, this.dateOnly = false});
+  final Widget Function(DateTime) builder;
+  final bool dateOnly;
   @override
-  State<_MenuClock> createState() => _MenuClockState();
+  State<_LocalClock> createState() => _LocalClockState();
 }
 
-class _MenuClockState extends State<_MenuClock> with WidgetsBindingObserver {
+class _LocalClockState extends State<_LocalClock> with WidgetsBindingObserver {
   DateTime now = DateTime.now();
   Timer? timer;
 
@@ -408,10 +410,10 @@ class _MenuClockState extends State<_MenuClock> with WidgetsBindingObserver {
 
   void _schedule() {
     timer?.cancel();
-    timer = Timer(
-      Duration(milliseconds: 60000 - now.millisecondsSinceEpoch % 60000),
-      _refresh,
-    );
+    final next = widget.dateOnly
+        ? DateTime(now.year, now.month, now.day + 1).difference(now)
+        : Duration(milliseconds: 60000 - now.millisecondsSinceEpoch % 60000);
+    timer = Timer(next, _refresh);
   }
 
   void _refresh() {
@@ -432,7 +434,28 @@ class _MenuClockState extends State<_MenuClock> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      widget.builder(widget.dateOnly ? DateUtils.dateOnly(now) : now);
+}
+
+class _MenuClock extends StatelessWidget {
+  const _MenuClock();
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: _ui(context, '打开日历'),
+    child: InkWell(
+      key: const ValueKey('calendar-clock'),
+      onTap: () => _openCalendar(context),
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: _LocalClock(builder: (now) => _label(context, now)),
+      ),
+    ),
+  );
+
+  Widget _label(BuildContext context, DateTime now) {
     final en = _english(context);
     final date = en
         ? '${const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][now.weekday - 1]}, ${now.month}/${now.day}'

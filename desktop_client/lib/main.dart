@@ -21,6 +21,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_svg/flutter_svg.dart' show SvgPicture;
+import 'package:lunar/lunar.dart' show Solar;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:path_provider/path_provider.dart'
@@ -70,6 +71,7 @@ part 'account.dart';
 part 'mcp_panel.dart';
 part 'system_panel.dart';
 part 'desktop_layout.dart';
+part 'desktop_calendar.dart';
 part 'wallpaper_art.dart';
 part 'desktop_windows.dart';
 part 'nginx_panel.dart';
