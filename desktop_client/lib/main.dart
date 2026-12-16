@@ -7,7 +7,8 @@ import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoSlidingSegmentedControl;
-import 'package:flutter/foundation.dart' show Factory, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show Factory, defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/gestures.dart'
     show
         HitTestResult,
@@ -45,6 +46,7 @@ import 'package:pasteboard/pasteboard.dart';
 import 'package:archive/archive_io.dart' show TarFileEncoder;
 import 'package:flutter/services.dart'
     show
+        MethodCall,
         MethodChannel,
         OptionalMethodChannel,
         StandardMessageCodec,
@@ -92,6 +94,7 @@ part 'mac_window.dart';
 part 'mac_dialog.dart';
 part 'clipboard_text_field.dart';
 part 'browser_panel.dart';
+part 'browser_tabs.dart';
 part 'local_files.dart';
 part 'load_panel.dart';
 

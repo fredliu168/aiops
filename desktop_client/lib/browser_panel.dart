@@ -368,325 +368,546 @@ class _BrowserSocketReader {
 }
 
 class BrowserPanel extends StatefulWidget {
-  const BrowserPanel({super.key, required this.api});
+  const BrowserPanel({super.key, required this.api}) : channel = null;
+
+  @visibleForTesting
+  const BrowserPanel.withChannel({
+    super.key,
+    required this.api,
+    required MethodChannel this.channel,
+  });
+
   final ServerApi api;
+  final MethodChannel? channel;
   @override
   State<BrowserPanel> createState() => _BrowserPanelState();
 }
 
 class _BrowserPanelState extends State<BrowserPanel> {
-  final address = TextEditingController();
-  late final BrowserProxyServer proxy;
+  final tabs = [_BrowserTab(0)];
+  late _BrowserTab current = tabs.first;
+  int nextId = 1;
+  final addressFocus = FocusNode();
+  final panelFocus = FocusNode();
+  BrowserProxyServer? proxy;
   MethodChannel? channel;
-  bool ready = false, loading = false, back = false, forward = false;
-  bool hasNavigated = false, hasSelection = false;
-  String status = '正在准备服务器代理…';
-  String? error;
-  String pageTitle = '浏览器';
-  String hoverUrl = '', hoverCursor = 'basic';
-  Timer? _errorTimer;
-  void _showError(String message) {
-    if (!mounted) return;
-    _errorTimer?.cancel();
-    setState(() => error = message);
-    _errorTimer = Timer(const Duration(seconds: 7), _clearError);
-  }
+  bool ready = false;
+  String? proxyError;
+  Timer? proxyTimer;
 
-  void _clearError() {
-    _errorTimer?.cancel();
-    if (mounted) setState(() => error = null);
-  }
+  String get server => '${widget.api._origin.host}:${widget.api._origin.port}';
 
   @override
   void initState() {
     super.initState();
-    proxy = BrowserProxyServer(widget.api, onError: _showError);
-    unawaited(_prepare());
+    if (widget.channel != null) {
+      channel = widget.channel!..setMethodCallHandler(_receive);
+    } else if (Platform.isMacOS) {
+      final instance = BrowserProxyServer(widget.api, onError: _proxyError);
+      proxy = instance;
+      unawaited(_prepare(instance));
+    }
   }
 
-  Future<void> _prepare() async {
+  Future<void> _prepare(BrowserProxyServer instance) async {
     try {
-      await proxy.start();
+      await instance.start();
+      if (!mounted) return;
       unawaited(BrowserProxyTickets.forApi(widget.api).warm());
-      if (mounted) {
-        setState(() {
-          ready = true;
-          status =
-              '本地浏览器 · 服务器出口 ${widget.api._origin.host}:${widget.api._origin.port}';
-        });
-      }
+      setState(() => ready = true);
     } catch (e) {
-      if (mounted) {
-        _showError('代理启动失败：$e');
-      }
+      if (mounted) setState(() => proxyError = '代理启动失败：$e');
     }
   }
 
   @override
   void dispose() {
-    _errorTimer?.cancel();
     channel?.setMethodCallHandler(null);
-    unawaited(proxy.close());
-    address.dispose();
+    unawaited(proxy?.close());
+    proxyTimer?.cancel();
+    addressFocus.dispose();
+    panelFocus.dispose();
+    for (final tab in tabs) {
+      tab.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> attach(int id) async {
-    setState(() => channel = MethodChannel('xingxun/browser/$id'));
-    channel!.setMethodCallHandler((call) async {
-      if (!mounted) return null;
-      final event = Map<String, dynamic>.from(call.arguments as Map);
-      if (call.method == 'loopback') {
-        final uri = Uri.parse(event['url'] as String);
-        await proxy.ensureLoopback(uri.host, uri.port);
-        return true;
-      }
-      if (event['type'] == 'selection') {
-        setState(() => hasSelection = event['selected'] == true);
-        return null;
-      }
-      if (event['type'] == 'hover') {
-        final url = event['url'] as String? ?? '';
-        final cursor = event['cursor'] as String? ?? 'basic';
-        if (hoverUrl != url || hoverCursor != cursor) {
-          setState(() {
-            hoverUrl = url;
-            hoverCursor = cursor;
-          });
-        }
-        return null;
-      }
-      final title = browserPageTitle(
-        event['title'] as String? ?? '',
-        event['url'] as String? ?? '',
-      );
-      context
-          .getInheritedWidgetOfExactType<_DesktopWindowTitleScope>()
-          ?.onTitleChanged(title);
-      setState(() {
-        pageTitle = title;
-        loading = event['loading'] == true;
-        back = event['back'] == true;
-        forward = event['forward'] == true;
-        if (event['url'] is String && !FocusScope.of(context).hasFocus) {
-          address.text = event['url'];
-        }
-      });
-      if (event['error'] is String) {
-        _showError(
-          '服务器 ${widget.api._origin.host}:${widget.api._origin.port}：${event['error']}',
-        );
-      } else if (!loading &&
-          event['url'] is String &&
-          (event['url'] as String).isNotEmpty) {
-        _clearError();
-      }
-    });
+  void _proxyError(String message) {
+    if (!mounted) return;
+    proxyTimer?.cancel();
+    setState(() => proxyError = message);
+    proxyTimer = Timer(
+      const Duration(seconds: 7),
+      () => setState(() => proxyError = null),
+    );
   }
 
-  Future<void> action(String method, [Object? args]) async {
+  void _showError(_BrowserTab tab, String message) {
+    if (!mounted || !tabs.contains(tab)) return;
+    tab.clearError();
+    setState(() => tab.error = message);
+    tab.errorTimer = Timer(
+      const Duration(seconds: 7),
+      () => setState(tab.clearError),
+    );
+  }
+
+  void _windowTitle() {
+    context
+        .getInheritedWidgetOfExactType<_DesktopWindowTitleScope>()
+        ?.onTitleChanged(current.title.isEmpty ? '浏览器' : current.title);
+  }
+
+  Future<void> _send(String method, _BrowserTab tab, {String? url}) async {
     try {
-      await channel?.invokeMethod<void>(method, args);
-    } catch (e) {
-      if (mounted) {
-        setState(() => loading = false);
-        _showError('$e');
-      }
+      await channel?.invokeMethod<void>(method, {'tabId': tab.id, 'url': ?url});
+    } catch (error) {
+      tab.loading = false;
+      _showError(tab, '$error');
     }
   }
 
-  Future<void> navigate([String? value]) async {
-    final url = browserUrlFrom(value ?? address.text);
+  void _activate(_BrowserTab tab) {
+    current.clearHover();
+    setState(() => current = tab);
+    _windowTitle();
+    if (tab.hasPage) {
+      panelFocus.requestFocus();
+      unawaited(_send('selectTab', tab));
+    } else {
+      unawaited(_send('hideTabs', tab));
+      addressFocus.requestFocus();
+    }
+  }
+
+  void _newTab() {
+    final tab = _BrowserTab(nextId++);
+    tabs.add(tab);
+    _activate(tab);
+  }
+
+  void _close(_BrowserTab tab) {
+    final index = tabs.indexOf(tab);
+    if (index < 0) return;
+    unawaited(_send('closeTab', tab));
+    setState(() => tabs.removeAt(index));
+    if (current == tab) {
+      if (tabs.isEmpty) {
+        _newTab();
+      } else {
+        _activate(tabs[min(index, tabs.length - 1)]);
+      }
+    }
+    // The current frame's text fields still use this tab's controllers
+    // while focus moves to the next tab.
+    tab.clearError();
+    WidgetsBinding.instance.addPostFrameCallback((_) => tab.dispose());
+  }
+
+  void _shortcut(String action) {
+    switch (action) {
+      case 'new':
+        _newTab();
+      case 'close':
+        _close(current);
+      case 'address':
+        addressFocus.requestFocus();
+        current.address.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: current.address.text.length,
+        );
+      case 'previous':
+      case 'next':
+        final delta = action == 'next' ? 1 : -1;
+        _activate(tabs[(tabs.indexOf(current) + delta) % tabs.length]);
+    }
+  }
+
+  Future<dynamic> _receive(MethodCall call) async {
+    if (!mounted || call.arguments is! Map) return null;
+    final event = call.arguments as Map;
+    final id = event['tabId'];
+    if (id is! int) return null;
+    final tab = tabs.where((item) => item.id == id).firstOrNull;
+    if (call.method == 'newTab') {
+      // WebKit already owns this popup and its original request. Never
+      // reconstruct a URLRequest here (it could be a POST or window.open).
+      if (id >= 0 || tab != null) return null;
+      final child = _BrowserTab(id);
+      final source = tabs.indexWhere(
+        (item) => item.id == event['sourceId'] && item.hasPage,
+      );
+      if (source < 0) {
+        unawaited(_send('closeTab', child));
+        child.dispose();
+        return null;
+      }
+      final url = event['url'] as String? ?? '';
+      child.hasPage = true;
+      child.title = browserPageTitle('', url);
+      child.address.text = url;
+      setState(() => tabs.insert(source + 1, child));
+      if (tabs[source] == current) _activate(child);
+      return null;
+    }
+    // Late events must never update the page which replaced a closed tab.
+    if (tab == null) return null;
+    switch (call.method) {
+      case 'closeTab':
+        _close(tab);
+      case 'shortcut':
+        if (tab == current) _shortcut(event['action'] as String? ?? '');
+      case 'loopback':
+        final uri = Uri.tryParse(event['url'] as String? ?? '');
+        if (uri == null || !tab.hasPage || proxy == null) return false;
+        await proxy!.ensureLoopback(uri.host, uri.port);
+        return mounted && tabs.contains(tab) && tab.hasPage;
+      case 'event':
+        if (tab.hasPage) _update(tab, event);
+    }
+    return null;
+  }
+
+  void _update(_BrowserTab tab, Map event) {
+    if (event['type'] == 'selection') {
+      setState(() => tab.hasSelection = event['selected'] == true);
+      return;
+    }
+    final url = event['url'] as String? ?? '';
+    if (event['type'] == 'hover') {
+      if (tab != current) return;
+      final cursor = event['cursor'] as String? ?? 'basic';
+      if (tab.hoverUrl != url || tab.hoverCursor != cursor) {
+        setState(() {
+          tab.hoverUrl = url;
+          tab.hoverCursor = cursor;
+        });
+      }
+      return;
+    }
+    setState(() {
+      tab.title = browserPageTitle(
+        event['title'] as String? ?? '',
+        url.isEmpty ? tab.address.text : url,
+      );
+      tab.loading = event['loading'] == true;
+      tab.back = event['back'] == true;
+      tab.forward = event['forward'] == true;
+      if (url.isNotEmpty && !tab.editing && tab.address.text != url) {
+        tab.address.text = url;
+      }
+      if (event['error'] is String) {
+        _showError(tab, '服务器 $server：${event['error']}');
+      } else if (!tab.loading && url.isNotEmpty) {
+        tab.clearError();
+      }
+    });
+    if (tab == current) _windowTitle();
+  }
+
+  void _home() {
+    final tab = current;
+    unawaited(_send('home', tab));
+    setState(() {
+      tab.address.clear();
+      tab.search.clear();
+      tab.clearHover();
+      tab.clearError();
+      tab.hasPage = tab.loading = tab.hasSelection = tab.editing = false;
+      tab.back = tab.forward = false;
+      tab.title = '';
+    });
+    _windowTitle();
+  }
+
+  void _navigate([String? value]) {
+    if (channel == null) return;
+    final tab = current;
+    final url = browserUrlFrom(value ?? tab.address.text);
     final uri = Uri.tryParse(url);
     if (url.isEmpty) return;
     if (uri == null ||
         !['http', 'https'].contains(uri.scheme) ||
         uri.host.isEmpty) {
-      _showError('请输入 HTTP 或 HTTPS 网址');
+      _showError(tab, '请输入 HTTP 或 HTTPS 网址');
       return;
     }
-    address.text = url;
-    _clearError();
+    panelFocus.requestFocus();
+    final needsView = !tab.hasPage;
     setState(() {
-      error = null;
-      loading = true;
-      hasNavigated = true;
+      tab.address.text = url;
+      tab.title = uri.host;
+      tab.editing = tab.hasSelection = false;
+      tab.loading = tab.hasPage = true;
+      tab.clearError();
+      tab.clearHover();
     });
-    await action('load', url);
+    _windowTitle();
+    if (needsView) unawaited(_send('selectTab', tab));
+    unawaited(_send('load', tab, url: url));
   }
 
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      if (context.getInheritedWidgetOfExactType<_DesktopWindowTitleScope>() ==
-          null)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-          child: Text(
-            pageTitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-        ),
-      Padding(
-        padding: const EdgeInsets.all(10),
+  Widget _toolbar() {
+    final tab = current;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    Widget button(String label, IconData icon, VoidCallback? press) =>
+        IconButton(
+          tooltip: _ui(context, label),
+          onPressed: press,
+          constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+          padding: EdgeInsets.zero,
+          icon: Icon(icon, size: 19),
+        );
+    void history(String method) {
+      tab.editing = false;
+      unawaited(_send(method, tab));
+    }
+
+    return ColoredBox(
+      color: dark ? const Color(0xff303034) : const Color(0xfff5f5f7),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 7, 10, 7),
         child: Row(
           children: [
-            IconButton(
-              tooltip: '后退',
-              onPressed: back ? () => action('back') : null,
-              icon: const Icon(Icons.arrow_back, size: 18),
+            button(
+              '后退',
+              Icons.arrow_back_ios_new_rounded,
+              tab.back ? () => history('back') : null,
             ),
-            IconButton(
-              tooltip: '前进',
-              onPressed: forward ? () => action('forward') : null,
-              icon: const Icon(Icons.arrow_forward, size: 18),
+            button(
+              '前进',
+              Icons.arrow_forward_ios_rounded,
+              tab.forward ? () => history('forward') : null,
             ),
-            IconButton(
-              tooltip: loading ? '停止' : '刷新',
-              onPressed: channel == null
-                  ? null
-                  : () => action(loading ? 'stop' : 'reload'),
-              icon: Icon(loading ? Icons.close : Icons.refresh, size: 18),
-            ),
-            IconButton(
-              tooltip: '复制选中内容',
-              onPressed: hasSelection ? () => action('copy') : null,
-              icon: const Icon(Icons.copy_outlined, size: 18),
-            ),
-            IconButton(
-              tooltip: '开始页',
-              onPressed: () {
-                action('home');
-                address.clear();
-                _clearError();
-                setState(() {
-                  hasNavigated = false;
-                  loading = false;
-                  pageTitle = '浏览器';
-                });
-                context
-                    .getInheritedWidgetOfExactType<_DesktopWindowTitleScope>()
-                    ?.onTitleChanged('浏览器');
-              },
-              icon: const Icon(Icons.home_outlined, size: 18),
-            ),
-            const SizedBox(width: 8),
+            button('开始页', Icons.home_outlined, _home),
+            const SizedBox(width: 6),
             Expanded(
               child: TextField(
                 key: const ValueKey('browser-address'),
-                controller: address,
+                controller: tab.address,
+                focusNode: addressFocus,
+                style: const TextStyle(fontSize: 13),
                 textInputAction: TextInputAction.go,
-                onSubmitted: (_) => navigate(),
-                decoration: const InputDecoration(
-                  hintText: '输入网址或搜索内容',
+                onChanged: (_) => tab.editing = true,
+                onSubmitted: _navigate,
+                decoration: InputDecoration(
+                  hintText: _ui(context, '输入网址或搜索内容'),
                   isDense: true,
-                  border: OutlineInputBorder(),
+                  filled: true,
+                  fillColor: dark ? Colors.white10 : Colors.white,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  suffixIconConstraints: const BoxConstraints.tightFor(
+                    width: 32,
+                    height: 32,
+                  ),
+                  suffixIcon: button(
+                    tab.loading ? '停止' : '刷新',
+                    tab.loading ? Icons.close : Icons.refresh_rounded,
+                    tab.hasPage
+                        ? () => history(tab.loading ? 'stop' : 'reload')
+                        : null,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(9),
+                    borderSide: BorderSide(
+                      color: dark ? Colors.white12 : Colors.black12,
+                    ),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(9),
+                    borderSide: const BorderSide(
+                      color: Color(0xff378cfa),
+                      width: 2,
+                    ),
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 5),
+            button(
+              '复制选中内容',
+              Icons.copy_outlined,
+              tab.hasSelection ? () => _send('copy', tab) : null,
+            ),
+            const SizedBox(width: 5),
             FilledButton(
-              onPressed: channel == null ? null : () => navigate(),
-              child: const Text('访问'),
-            ),
-          ],
-        ),
-      ),
-      if (loading) const LinearProgressIndicator(minHeight: 2),
-      Expanded(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Offstage(
-              offstage: !hasNavigated,
-              child: !ready
-                  ? const Center(child: CircularProgressIndicator())
-                  : Platform.isMacOS
-                  ? MouseRegion(
-                      cursor: hoverCursor == 'click'
-                          ? SystemMouseCursors.click
-                          : hoverCursor == 'text'
-                          ? SystemMouseCursors.text
-                          : SystemMouseCursors.basic,
-                      onExit: (_) {
-                        if (mounted) {
-                          setState(() {
-                            hoverUrl = '';
-                            hoverCursor = 'basic';
-                          });
-                        }
-                      },
-                      child: AppKitView(
-                        viewType: 'xingxun/local-browser',
-                        gestureRecognizers: {
-                          Factory<EagerGestureRecognizer>(
-                            () => EagerGestureRecognizer(),
-                          ),
-                        },
-                        creationParams: {
-                          'port': proxy.port,
-                          'password': proxy.password,
-                        },
-                        creationParamsCodec: const StandardMessageCodec(),
-                        onPlatformViewCreated: attach,
-                      ),
-                    )
-                  : const Center(child: Text('内置浏览器当前支持 macOS')),
-            ),
-            if (!hasNavigated)
-              BrowserStartPage(
-                server: '${widget.api._origin.host}:${widget.api._origin.port}',
-                enabled: channel != null,
-                onNavigate: navigate,
-              ),
-          ],
-        ),
-      ),
-      Container(
-        key: const ValueKey('browser-status-bar'),
-        constraints: const BoxConstraints(minHeight: 30),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: Theme.of(context).dividerColor),
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              error == null ? Icons.public : Icons.info_outline,
-              size: 14,
-              color: error == null
-                  ? muted
-                  : Theme.of(context).colorScheme.error,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                error ?? (hoverUrl.isNotEmpty ? hoverUrl : status),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: error == null
-                      ? muted
-                      : Theme.of(context).colorScheme.error,
+              onPressed: channel == null ? null : _navigate,
+              style: FilledButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: const Color(0xff087af0),
+                minimumSize: const Size(48, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.standard,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(7),
                 ),
               ),
+              child: const _UiLabel('访问', style: TextStyle(fontSize: 13)),
             ),
-            if (error != null)
-              IconButton(
-                tooltip: '关闭提示',
-                onPressed: _clearError,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.close, size: 14),
-              ),
           ],
         ),
       ),
-    ],
+    );
+  }
+
+  Widget _viewport() {
+    final tab = current;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // The same AppKit view hosts all tabs for the lifetime of this window.
+        // Offstage preserves it even while a new tab displays the start page.
+        if (ready)
+          Offstage(
+            offstage: !tab.hasPage,
+            child: MouseRegion(
+              cursor: switch (tab.hoverCursor) {
+                'click' => SystemMouseCursors.click,
+                'text' => SystemMouseCursors.text,
+                _ => SystemMouseCursors.basic,
+              },
+              onExit: (_) {
+                if (mounted && tab == current) setState(tab.clearHover);
+              },
+              child: AppKitView(
+                viewType: 'xingxun/local-browser',
+                gestureRecognizers: {
+                  Factory<EagerGestureRecognizer>(
+                    () => EagerGestureRecognizer(),
+                  ),
+                },
+                creationParams: {
+                  'port': proxy!.port,
+                  'password': proxy!.password,
+                },
+                creationParamsCodec: const StandardMessageCodec(),
+                onPlatformViewCreated: (id) {
+                  if (!mounted) return;
+                  final connection = MethodChannel('xingxun/browser/$id');
+                  connection.setMethodCallHandler(_receive);
+                  setState(() => channel = connection);
+                },
+              ),
+            ),
+          ),
+        if (!tab.hasPage)
+          BrowserStartPage(
+            key: ValueKey(tab.id),
+            server: server,
+            queryController: tab.search,
+            enabled: channel != null,
+            onNavigate: _navigate,
+          ),
+        if (tab.loading)
+          const Align(
+            alignment: Alignment.topCenter,
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+      ],
+    );
+  }
+
+  Widget _statusBar() {
+    final tab = current;
+    final error = tab.error ?? proxyError;
+    final theme = Theme.of(context);
+    final color = error == null
+        ? theme.colorScheme.onSurfaceVariant
+        : theme.colorScheme.error;
+    final status = channel != null
+        ? tab.hasPage
+              ? '${_ui(context, '服务器出口')}  $server'
+              : '⌘T  ${_ui(context, '新建标签页')}      ⌘W  ${_ui(context, '关闭标签页')}      ⌃Tab  ${_ui(context, '切换标签页')}'
+        : !Platform.isMacOS
+        ? _ui(context, '内置浏览器当前支持 macOS')
+        : _ui(context, '正在准备服务器代理…');
+    return Container(
+      key: const ValueKey('browser-status-bar'),
+      constraints: const BoxConstraints(minHeight: 28),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: theme.dividerColor)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            error != null
+                ? Icons.info_outline
+                : tab.hasPage
+                ? Icons.public
+                : Icons.keyboard_outlined,
+            size: 14,
+            color: color,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              error ?? (tab.hoverUrl.isEmpty ? status : tab.hoverUrl),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: color),
+            ),
+          ),
+          if (error != null)
+            IconButton(
+              tooltip: _ui(context, '关闭提示'),
+              onPressed: () => setState(() {
+                tab.clearError();
+                proxyError = null;
+              }),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close, size: 14),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      for (final entry in {
+        LogicalKeyboardKey.keyT: 'new',
+        LogicalKeyboardKey.keyW: 'close',
+        LogicalKeyboardKey.keyL: 'address',
+      }.entries) ...{
+        SingleActivator(entry.key, meta: true): () => _shortcut(entry.value),
+        SingleActivator(entry.key, control: true): () => _shortcut(entry.value),
+      },
+      const SingleActivator(LogicalKeyboardKey.tab, control: true): () =>
+          _shortcut('next'),
+      const SingleActivator(
+        LogicalKeyboardKey.tab,
+        control: true,
+        shift: true,
+      ): () =>
+          _shortcut('previous'),
+    },
+    child: Focus(
+      focusNode: panelFocus,
+      autofocus: true,
+      child: Column(
+        children: [
+          _toolbar(),
+          _BrowserTabStrip(
+            tabs: tabs,
+            current: current,
+            onSelect: (tab) {
+              if (tab != current && tabs.contains(tab)) _activate(tab);
+            },
+            onClose: _close,
+            onNew: _newTab,
+          ),
+          Expanded(child: _viewport()),
+          _statusBar(),
+        ],
+      ),
+    ),
   );
 }
 
@@ -725,8 +946,10 @@ class BrowserStartPage extends StatefulWidget {
     required this.server,
     required this.onNavigate,
     this.enabled = true,
+    this.queryController,
   });
   final String server;
+  final TextEditingController? queryController;
   final ValueChanged<String> onNavigate;
   final bool enabled;
   @override
@@ -734,10 +957,12 @@ class BrowserStartPage extends StatefulWidget {
 }
 
 class _BrowserStartPageState extends State<BrowserStartPage> {
-  final query = TextEditingController();
+  TextEditingController? _localQuery;
+  TextEditingController get query =>
+      widget.queryController ?? (_localQuery ??= TextEditingController());
   @override
   void dispose() {
-    query.dispose();
+    _localQuery?.dispose();
     super.dispose();
   }
 
@@ -767,7 +992,7 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '开始浏览',
+                  _ui(context, '开始浏览'),
                   style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.w600,
@@ -776,7 +1001,7 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '在本机浏览，通过服务器探索网络',
+                  _ui(context, '在本机浏览，通过服务器探索网络'),
                   style: TextStyle(
                     fontSize: 13,
                     color: colors.onSurfaceVariant,
@@ -788,7 +1013,7 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
                   textInputAction: TextInputAction.go,
                   onSubmitted: widget.enabled ? widget.onNavigate : null,
                   decoration: InputDecoration(
-                    hintText: '搜索或输入网址',
+                    hintText: _ui(context, '搜索或输入网址'),
                     filled: true,
                     fillColor: colors.surface,
                     prefixIcon: const Icon(Icons.search, size: 21),
@@ -801,7 +1026,7 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
                       borderSide: BorderSide(color: colors.outlineVariant),
                     ),
                     suffixIcon: IconButton(
-                      tooltip: '前往',
+                      tooltip: _ui(context, '前往'),
                       onPressed: widget.enabled
                           ? () => widget.onNavigate(query.text)
                           : null,
@@ -848,7 +1073,7 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        '服务器出口  ${widget.server}',
+                        '${_ui(context, '服务器出口')}  ${widget.server}',
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,

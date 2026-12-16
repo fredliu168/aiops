@@ -234,7 +234,12 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
                 width: 20,
                 height: 20,
               )
-            : const Icon(Icons.add, size: 17),
+            : Icon(
+                window.section == 'browser'
+                    ? Icons.open_in_new_rounded
+                    : Icons.add,
+                size: 17,
+              ),
         onPressed: () => open(window.section, duplicate: true),
       ),
       // These panels adapt to the window and own their scroll gestures.

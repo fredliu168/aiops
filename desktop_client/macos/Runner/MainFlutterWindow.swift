@@ -191,22 +191,120 @@ final class LocalBrowserFactory: NSObject, FlutterPlatformViewFactory {
 }
 
 @available(macOS 14.0, *)
-final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
-  private let web: WKWebView
-  private let channel: FlutterMethodChannel
-  private var observations: [NSKeyValueObservation] = []
-  private let hoverHandler = BrowserHoverHandler()
+final class LocalBrowserView: NSView {
+  fileprivate let channel: FlutterMethodChannel
+  private let store = WKWebsiteDataStore.nonPersistent()
+  private var tabs = [Int: LocalBrowserTab]()
+  private var nextPopupID = -1
+  fileprivate private(set) var active: LocalBrowserTab?
   private var copyKeyMonitor: BrowserCopyKeyMonitor?
+
   init(id: Int64, messenger: FlutterBinaryMessenger, port: Int, password: String) {
     channel = FlutterMethodChannel(name: "xingxun/browser/\(id)", binaryMessenger: messenger)
-    let config = WKWebViewConfiguration()
-    config.applicationNameForUserAgent = BrowserUserAgent.applicationName
-    let store = WKWebsiteDataStore.nonPersistent()
     var proxy = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!))
     proxy.allowFailover = false
     proxy.applyCredential(username: "browser", password: password)
     store.proxyConfigurations = [proxy]
+    super.init(frame: .zero)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(nil); return }
+      if call.method == "hideTabs" {
+        self.hideActive()
+        result(nil)
+        return
+      }
+      guard let args = call.arguments as? [String: Any], let id = args["tabId"] as? Int else {
+        result(FlutterError(code: "tab", message: "缺少标签页编号", details: nil))
+        return
+      }
+      switch call.method {
+      case "selectTab":
+        self.select(id)
+      case "closeTab", "home":
+        if self.active?.id == id { self.hideActive() }
+        self.tabs.removeValue(forKey: id)
+      case "load":
+        guard let input = args["url"] as? String, let url = URL(string: input),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else {
+          result(FlutterError(code: "url", message: "网址无效", details: nil)); return
+        }
+        let tab = self.tabs[id] ?? self.create(id, configuration: WKWebViewConfiguration())
+        tab.hoverHandler.clearSelection()
+        tab.web.load(URLRequest(url: url))
+      case "copy": self.tabs[id]?.hoverHandler.copySelection(nil)
+      case "back": self.tabs[id]?.web.goBack()
+      case "forward": self.tabs[id]?.web.goForward()
+      case "reload": self.tabs[id]?.web.reload()
+      case "stop": self.tabs[id]?.web.stopLoading()
+      default: result(FlutterMethodNotImplemented); return
+      }
+      result(nil)
+    }
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  deinit { channel.setMethodCallHandler(nil) }
+
+  private func create(_ id: Int, configuration config: WKWebViewConfiguration) -> LocalBrowserTab {
     config.websiteDataStore = store
+    config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    let tab = LocalBrowserTab(id: id, owner: self, configuration: config)
+    tabs[id] = tab
+    return tab
+  }
+
+  // Only the selected WKWebView participates in AppKit layout and keyboard focus.
+  // Keep the others alive, with their scroll positions, forms and back lists.
+  private func hideActive() {
+    guard let tab = active else { return }
+    copyKeyMonitor = nil
+    active = nil
+    tab.releaseFocus()
+    tab.web.removeFromSuperview()
+    tab.event(["type": "hover", "url": "", "cursor": "basic"])
+  }
+
+  private func select(_ id: Int) {
+    guard active?.id != id else { return }
+    hideActive()
+    let tab = tabs[id] ?? create(id, configuration: WKWebViewConfiguration())
+    active = tab
+    tab.web.frame = bounds
+    addSubview(tab.web)
+    copyKeyMonitor = BrowserCopyKeyMonitor(web: tab.web, selection: tab.hoverHandler) { [weak self] action in
+      guard let self = self, self.active?.id == id else { return }
+      if action == "address" { self.active?.releaseFocus() }
+      self.channel.invokeMethod("shortcut", arguments: ["tabId": id, "action": action])
+    }
+  }
+
+  // Flutter owns nonnegative IDs. Register WebKit-created pages before WebKit
+  // starts reporting their navigation, then wait for Flutter's selectTab.
+  fileprivate func popup(from source: LocalBrowserTab, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
+    guard source === active else { return nil }
+    let id = nextPopupID
+    nextPopupID -= 1
+    let tab = create(id, configuration: configuration)
+    channel.invokeMethod("newTab", arguments: ["tabId": id, "sourceId": source.id, "url": url?.absoluteString ?? ""])
+    return tab.web
+  }
+}
+
+@available(macOS 14.0, *)
+private final class LocalBrowserTab: NSObject, WKNavigationDelegate, WKUIDelegate {
+  let id: Int
+  let web: WKWebView
+  let hoverHandler = BrowserHoverHandler()
+  private weak var owner: LocalBrowserView?
+  private var observations: [NSKeyValueObservation] = []
+
+  init(id: Int, owner: LocalBrowserView, configuration config: WKWebViewConfiguration) {
+    self.id = id
+    self.owner = owner
+    config.applicationNameForUserAgent = BrowserUserAgent.applicationName
+    // Popup configurations inherit the opener's controller. Isolate message
+    // handlers so a background document cannot change another tab's selection.
+    config.userContentController = WKUserContentController()
     // Prevent WebRTC from opening UDP routes outside the TCP proxy.
     let script = "Object.defineProperty(window, 'RTCPeerConnection', {value: undefined, configurable: false}); Object.defineProperty(window, 'webkitRTCPeerConnection', {value: undefined, configurable: false});"
     config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -261,87 +359,100 @@ final class LocalBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
       })();
       """
     config.userContentController.addUserScript(WKUserScript(source: hoverScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
-    web = WKWebView(frame: .zero, configuration: config)
-    super.init(frame: .zero)
+    web = WKWebView(frame: owner.bounds, configuration: config)
+    super.init()
     hoverHandler.onHover = { [weak self] url, cursor in
+      guard let self = self, self.owner?.active === self else { return }
       switch cursor {
       case "click": NSCursor.pointingHand.set()
       case "text": NSCursor.iBeam.set()
       default: NSCursor.arrow.set()
       }
-      self?.channel.invokeMethod("event", arguments: ["type":"hover", "url":url, "cursor":cursor])
+      self.event(["type":"hover", "url":url, "cursor":cursor])
     }
     hoverHandler.onSelection = { [weak self] selected in
-      self?.channel.invokeMethod("event", arguments: ["type":"selection", "selected":selected])
+      self?.event(["type":"selection", "selected":selected])
     }
     hoverHandler.onCopyMenu = { [weak self] x, y in
-      guard let self = self else { return }
+      guard let self = self, self.owner?.active === self else { return }
       let menu = NSMenu()
       let copy = NSMenuItem(title: "复制", action: #selector(BrowserHoverHandler.copySelection(_:)), keyEquivalent: "")
       copy.target = self.hoverHandler
       menu.addItem(copy)
       menu.popUp(positioning: nil, at: NSPoint(x: x, y: self.web.isFlipped ? y : self.web.bounds.height-y), in: self.web)
     }
-    copyKeyMonitor = BrowserCopyKeyMonitor(web: web, selection: hoverHandler)
     web.navigationDelegate = self
     web.uiDelegate = self
     web.autoresizingMask = [.width, .height]
-    addSubview(web)
     observations = [web.observe(\.title, options: [.new]) { [weak self] _, _ in self?.report() },
       web.observe(\.isLoading, options: [.new]) { [weak self] _, _ in self?.report() },
       web.observe(\.url, options: [.new]) { [weak self] _, _ in self?.report() },
       web.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in self?.report() },
       web.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in self?.report() }]
-    channel.setMethodCallHandler { [weak self] call, result in
-      guard let self = self else { result(nil); return }
-      switch call.method {
-      case "load":
-        guard let input = call.arguments as? String, let url = URL(string: input), ["http", "https"].contains(url.scheme ?? "") else {
-          result(FlutterError(code: "url", message: "网址无效", details: nil)); return
-        }
-        self.hoverHandler.clearSelection()
-        self.web.load(URLRequest(url: url))
-      case "copy": self.hoverHandler.copySelection(nil)
-      case "home": self.hoverHandler.clearSelection(); self.web.stopLoading(); self.web.loadHTMLString("", baseURL: nil)
-      case "back": self.hoverHandler.clearSelection(); self.web.goBack()
-      case "forward": self.hoverHandler.clearSelection(); self.web.goForward()
-      case "reload": self.web.reload()
-      case "stop": self.web.stopLoading()
-      default: result(FlutterMethodNotImplemented); return
-      }
-      result(nil)
+  }
+
+  deinit {
+    observations.removeAll()
+    web.stopLoading()
+  }
+
+  func releaseFocus() {
+    if let window = web.window, let responder = window.firstResponder as? NSView,
+       responder.isDescendant(of: web) {
+      window.makeFirstResponder(window.contentView)
     }
   }
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-  override func layout() { super.layout(); web.frame = bounds }
-  deinit {
-    copyKeyMonitor = nil
-    web.stopLoading(); channel.setMethodCallHandler(nil)
+
+  func event(_ details: [String: Any]) {
+    var arguments = details
+    arguments["tabId"] = id
+    owner?.channel.invokeMethod("event", arguments: arguments)
   }
+
   private func report(error: Error? = nil) {
     var event: [String: Any] = ["loading":web.isLoading,"back":web.canGoBack,"forward":web.canGoForward,"url":web.url?.absoluteString ?? "", "title":web.title ?? ""]
     if let error = error, (error as NSError).code != NSURLErrorCancelled { event["error"] = error.localizedDescription }
-    channel.invokeMethod("event", arguments: event)
+    self.event(event)
+  }
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    hoverHandler.clearSelection()
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(error: error) }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { report(error: error) }
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-    let url = navigationAction.request.url
-    let scheme = url?.scheme ?? ""
-    if let url = url, ["http", "https"].contains(scheme), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(url.host?.lowercased() ?? "") {
-      channel.invokeMethod("loopback", arguments: ["url":url.absoluteString]) { [weak self] result in
+    guard let owner = owner, let url = navigationAction.request.url,
+          let scheme = url.scheme?.lowercased(), Self.allowedSchemes.contains(scheme) else {
+      decisionHandler(.cancel)
+      return
+    }
+    // WebKit reports the middle mouse button as a bit mask (1 << 2).
+    if navigationAction.targetFrame != nil, navigationAction.navigationType == .linkActivated,
+       navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 4 {
+      decisionHandler(.cancel)
+      owner.popup(from: self, url: url, configuration: WKWebViewConfiguration())?.load(navigationAction.request)
+      return
+    }
+    if ["http", "https"].contains(scheme), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(url.host?.lowercased() ?? "") {
+      owner.channel.invokeMethod("loopback", arguments: ["tabId":id, "url":url.absoluteString]) { [weak self] result in
         if let error = result as? FlutterError {
-          self?.channel.invokeMethod("event", arguments: ["error":error.message ?? "无法建立服务器 localhost 映射", "url":url.absoluteString, "loading":false])
+          self?.event(["error":error.message ?? "无法建立服务器 localhost 映射", "url":url.absoluteString, "loading":false])
           decisionHandler(.cancel)
         } else { decisionHandler(self != nil && (result as? Bool) == true ? .allow : .cancel) }
       }
       return
     }
-    decisionHandler(["http", "https", "about", "data", "blob"].contains(scheme) ? .allow : .cancel)
+    decisionHandler(.allow)
   }
+  private static let allowedSchemes = ["http", "https", "about", "data", "blob"]
+
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-    if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
-    return nil
+    let url = navigationAction.request.url
+    if let url = url, !Self.allowedSchemes.contains(url.scheme?.lowercased() ?? "") { return nil }
+    return owner?.popup(from: self, url: url, configuration: configuration)
+  }
+
+  func webViewDidClose(_ webView: WKWebView) {
+    owner?.channel.invokeMethod("closeTab", arguments: ["tabId": id])
   }
 }
 
@@ -372,19 +483,29 @@ final class BrowserHoverHandler: NSObject, WKScriptMessageHandler {
   }
 }
 
-/// Keep native browser copy keys scoped to the WebKit first-responder subtree.
+/// Keep browser shortcuts scoped to the WebKit first-responder subtree.
 final class BrowserCopyKeyMonitor {
   private var monitor: Any?
-  init(web: WKWebView, selection: BrowserHoverHandler) {
+  init(web: WKWebView, selection: BrowserHoverHandler, shortcut: ((String) -> Void)? = nil) {
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak web, weak selection] event in
-      guard let web = web, let selection = selection, event.window === web.window,
-        event.charactersIgnoringModifiers?.lowercased() == "c", !selection.selectedText.isEmpty else { return event }
+      guard let web = web, let selection = selection, let window = web.window,
+            event.window === window, !web.isHiddenOrHasHiddenAncestor,
+            let responder = window.firstResponder as? NSView,
+            responder.isDescendant(of: web) else { return event }
       let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-      guard modifiers == .command || modifiers == .control else { return event }
-      var view = web.window?.firstResponder as? NSView
-      while let current = view {
-        if current === web { selection.copySelection(nil); return nil }
-        view = current.superview
+      let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+      if key == "c", modifiers == .command || modifiers == .control, !selection.selectedText.isEmpty {
+        selection.copySelection(nil)
+        return nil
+      }
+      guard let shortcut = shortcut else { return event }
+      if modifiers == .command, let action = ["t": "new", "w": "close", "l": "address"][key] {
+        if !event.isARepeat { shortcut(action) }
+        return nil
+      }
+      if event.keyCode == 48, modifiers == .control || modifiers == [.control, .shift] {
+        shortcut(modifiers.contains(.shift) ? "previous" : "next")
+        return nil
       }
       return event
     }
