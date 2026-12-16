@@ -29,6 +29,7 @@ use std::{
 
 mod dashboard;
 mod browser_proxy;
+mod mcp;
 mod playground;
 mod terminal;
 
@@ -59,7 +60,7 @@ pub(crate) struct App {
 }
 pub(crate) type Shared = Arc<App>;
 
-fn random_id() -> String {
+pub(crate) fn random_id() -> String {
     let mut bytes = [0; 32];
     OsRng.fill_bytes(&mut bytes);
     hex::encode(bytes)
@@ -127,6 +128,7 @@ async fn call(
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
+            Ok(op) if op.is_mcp_key() => mcp::operate(&app, op).await,
             Ok(op) if op.is_playground() => playground::operate(&app, op).await,
             Ok(op) => {
                 let worker = app.clone();
@@ -360,9 +362,44 @@ enum Operation {
     PlaygroundDeleteSession {
         id: String,
     },
+    /// MCP 访问密钥管理：状态、设置、有效期、重置、删除。
+    McpKeyStatus,
+    McpKeySet {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        expires_in: Option<u64>,
+        #[serde(default)]
+        expires_at: Option<u64>,
+    },
+    McpKeyReset {
+        #[serde(default)]
+        expires_in: Option<u64>,
+        #[serde(default)]
+        expires_at: Option<u64>,
+    },
+    McpKeyExpiry {
+        #[serde(default)]
+        expires_in: Option<u64>,
+        #[serde(default)]
+        expires_at: Option<u64>,
+    },
+    McpKeyDelete,
 }
 
 impl Operation {
+    /// MCP key administration runs asynchronously against SQLite.
+    fn is_mcp_key(&self) -> bool {
+        matches!(
+            self,
+            Operation::McpKeyStatus
+                | Operation::McpKeySet { .. }
+                | Operation::McpKeyReset { .. }
+                | Operation::McpKeyExpiry { .. }
+                | Operation::McpKeyDelete
+        )
+    }
+
     /// Async operations are routed before the blocking file/command executor.
     fn is_playground(&self) -> bool {
         matches!(
@@ -378,7 +415,7 @@ impl Operation {
     }
 }
 
-fn validate_path(path: &Path) -> io::Result<()> {
+pub(crate) fn validate_path(path: &Path) -> io::Result<()> {
     if path
         .components()
         .any(|c| c.as_os_str().to_string_lossy().starts_with(".api-part-"))
@@ -546,7 +583,7 @@ async fn binary(
     }
 }
 
-fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
+pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     let path = match &op {
         Operation::Browse { url } => {
             if url.len() > 4096 { return Err(io::Error::other("网址过长")); }
@@ -588,7 +625,12 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         | Operation::PlaygroundSessions
         | Operation::PlaygroundSession { .. }
         | Operation::PlaygroundSaveSession { .. }
-        | Operation::PlaygroundDeleteSession { .. } => {
+        | Operation::PlaygroundDeleteSession { .. }
+        | Operation::McpKeyStatus
+        | Operation::McpKeySet { .. }
+        | Operation::McpKeyReset { .. }
+        | Operation::McpKeyExpiry { .. }
+        | Operation::McpKeyDelete => {
             return Err(io::Error::other("需要异步上下文"));
         }
         Operation::Page { path, .. }
@@ -617,7 +659,12 @@ fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
         | Operation::PlaygroundSessions
         | Operation::PlaygroundSession { .. }
         | Operation::PlaygroundSaveSession { .. }
-        | Operation::PlaygroundDeleteSession { .. } => {
+        | Operation::PlaygroundDeleteSession { .. }
+        | Operation::McpKeyStatus
+        | Operation::McpKeySet { .. }
+        | Operation::McpKeyReset { .. }
+        | Operation::McpKeyExpiry { .. }
+        | Operation::McpKeyDelete => {
             unreachable!()
         }
         Operation::Range { offset, .. } => {
@@ -1527,6 +1574,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS transfer_history(rid TEXT PRIMARY KEY, record TEXT NOT NULL, updated INTEGER NOT NULL)").execute(&db).await?;
     playground::initialize(&db).await?;
+    mcp::init(&db).await?;
     let app = Arc::new(App {
         db,
         transfers: Mutex::default(),
@@ -1553,7 +1601,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/call", post(call))
         .route("/v1/playground", post(playground::chat))
         .route("/v1/browser-proxy", get(browser_proxy::connect))
-        .route("/v1/term", get(terminal_handler));
+        .route("/v1/term", get(terminal_handler))
+        .route("/mcp", post(mcp::endpoint).get(mcp::get_endpoint))
+        .route(
+            "/mcp/{key}",
+            post(mcp::endpoint_with_key).get(mcp::get_endpoint),
+        );
     let api = api
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(axum::middleware::from_fn(security_headers))

@@ -63,6 +63,7 @@ part 'files_panel.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'settings.dart';
+part 'mcp_panel.dart';
 part 'desktop_layout.dart';
 part 'desktop_windows.dart';
 part 'nginx_panel.dart';
@@ -1020,6 +1021,7 @@ class _DesktopHomeState extends State<DesktopHome> {
     context: context,
     builder: (_) => _SettingsDialog(
       server: _activeServer,
+      api: _api,
       version: _status?['serverVersion']?.toString(),
     ),
   );

@@ -31,9 +31,14 @@ class _UiLabel extends StatelessWidget {
 }
 
 class _SettingsDialog extends StatelessWidget {
-  const _SettingsDialog({required this.server, required this.version});
+  const _SettingsDialog({
+    required this.server,
+    required this.version,
+    this.api,
+  });
   final ServerProfile? server;
   final String? version;
+  final ServerApi? api;
   @override
   Widget build(BuildContext context) {
     final app = context.findAncestorStateOfType<_AppState>();
@@ -56,6 +61,29 @@ class _SettingsDialog extends StatelessWidget {
                     ? _ui(context, '请先连接服务器')
                     : '${server!.name.isEmpty ? server!.origin : server!.name} · ${version ?? _ui(context, '当前服务端未提供版本信息')}',
               ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.smart_toy_outlined),
+              title: const _UiLabel('AI 访问密钥（MCP）'),
+              subtitle: Text(
+                server == null
+                    ? _ui(context, '连接服务器后可配置 AI 访问密钥')
+                    : _ui(
+                        context,
+                        '允许 AI 通过密钥上传下载文件、执行命令和控制容器',
+                      ),
+              ),
+              trailing: server == null
+                  ? null
+                  : const Icon(Icons.chevron_right, size: 20),
+              onTap: server == null || api == null
+                  ? null
+                  : () => showMacDialog<void>(
+                      context: context,
+                      builder: (_) =>
+                          McpAccessDialog(server: server!, api: api!),
+                    ),
             ),
             const Divider(),
             const _UiLabel('界面样式'),
@@ -148,6 +176,54 @@ const _englishLabels = <String, String>{
 
   '星巡 AI 智能运维': 'Xingxun AI',
   '系统设置': 'Settings',
+  'AI 访问密钥（MCP）': 'AI access key (MCP)',
+  '连接服务器后可配置 AI 访问密钥':
+      'Connect to a server to configure an AI access key',
+  '允许 AI 通过密钥上传下载文件、执行命令和控制容器':
+      'Let AI upload/download files, run commands and control containers with a key',
+  '尚未设置 MCP 访问密钥。配置后，AI 客户端可以通过这个密钥上传下载文件、执行命令和控制容器。':
+      'No MCP access key yet. Once configured, an AI client can upload/download files, run commands and control containers.',
+  '密钥已过期，AI 目前无法访问': 'Key expired; AI cannot access the server',
+  'AI 可以使用此密钥访问服务器': 'AI can access this server with this key',
+  '密钥': 'Key',
+  '创建时间': 'Created',
+  '有效期': 'Expires',
+  '（已过期）': ' (expired)',
+  '最近使用': 'Last used',
+  '永不过期': 'Never expires',
+  '1 小时': '1 hour',
+  '24 小时': '24 hours',
+  '7 天': '7 days',
+  '30 天': '30 days',
+  '90 天': '90 days',
+  '重置访问密钥？': 'Reset access key?',
+  '旧密钥会立即失效，正在使用它的 AI 客户端需要更新配置。':
+      'The old key stops working immediately. Update any AI client that uses it.',
+  '重置密钥': 'Reset key',
+  '应用有效期': 'Apply expiry',
+  '删除访问密钥？': 'Delete access key?',
+  '删除后所有使用该密钥的 AI 请求都会被拒绝，可以随时重新生成。':
+      'All AI requests using this key will be rejected. You can generate a new one at any time.',
+  '删除密钥': 'Delete key',
+  '生成访问密钥': 'Generate access key',
+  '收起自定义密钥': 'Hide custom key',
+  '使用自定义密钥': 'Use custom key',
+  '自定义密钥（至少 32 个字符）': 'Custom key (at least 32 characters)',
+  '可打印 ASCII，不能包含空格': 'Printable ASCII, no spaces',
+  '请先输入自定义密钥': 'Enter a custom key first',
+  '保存自定义密钥': 'Save custom key',
+  '复制端点': 'Copy endpoint',
+  '端点已复制': 'Endpoint copied',
+  '复制密钥': 'Copy key',
+  '密钥已复制': 'Key copied',
+  '完整密钥只显示这一次，请立即复制保存。':
+      'The full key is shown only once. Copy it now.',
+  '客户端配置示例（Claude Code / Cursor）':
+      'Client configuration (Claude Code / Cursor)',
+  '复制配置': 'Copy configuration',
+  '配置已复制': 'Configuration copied',
+  '密钥等同于服务器管理权限。请只交给可信的 AI 客户端，并设置合理的有效期；不再使用时删除或重置。':
+      'The key grants server administration. Give it only to a trusted AI client, set a reasonable expiry, and delete or reset it when no longer needed.',
   '服务器管理': 'Servers',
   '本机管理员': 'Local admin',
   '我的服务器': 'My servers',

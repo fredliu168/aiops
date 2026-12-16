@@ -4,7 +4,15 @@
 
 | 入口 | 默认值 | 用途 |
 | --- | --- | --- |
-| `LISTEN` | `127.0.0.1:8010` | 客户端加密 API、文件传输、Terminal、Playground、浏览器 TCP 代理 |
+| `LISTEN` | `127.0.0.1:8010` | 客户端加密 API、文件传输、Terminal、Playground、浏览器 TCP 代理、MCP |
+
+同一个 `LISTEN` 端口上的 MCP 入口 `/mcp`（以及 `/mcp/<key>`）只接受桌面客户端生成的访问密钥：
+
+- 默认使用 `Authorization: Bearer <key>`，也兼容 `X-MCP-Key`、`X-Api-Key` 和路径密钥；
+- 密钥由桌面客户端「系统设置 → AI 访问密钥（MCP）」生成，可设置有效期，可重置或删除；
+- 服务端只保存 SHA-256 摘要，完整密钥只在生成时显示一次；过期、重置或删除后立即返回 401。
+
+MCP 与加密客户端 API 共用同一入口和 TLS 终止，不引入新的端口或网页界面。密钥等同于服务器管理权限，反向代理和日志系统不应记录完整密钥；使用路径方式时尤其要注意访问日志中的 URL。详见 [MCP 文档](mcp.md)。
 当前服务只打开 `LISTEN` 指定的客户端 API 入口，不包含网页、静态资源或账号管理路由。反向代理应继续指向 API 端口；默认仅监听回环地址。
 
 HTTP 明文仅用于回环或受限的反向代理内部链路；公网应只发布 HTTPS 443，不应发布后端 8010。
@@ -20,4 +28,5 @@ HTTP 明文仅用于回环或受限的反向代理内部链路；公网应只发
 cargo build --locked
 node tests/smoke.mjs
 node tests/playground.mjs
+node tests/mcp.mjs
 ```

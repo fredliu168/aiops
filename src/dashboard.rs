@@ -8,7 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn output(command: &mut Command) -> io::Result<String> {
+pub(crate) fn output(command: &mut Command) -> io::Result<String> {
     let out = command.output()?;
     if !out.status.success() {
         return Err(io::Error::other(
@@ -58,6 +58,55 @@ pub enum Action {
     Save,
 }
 
+/// Container IDs, short IDs, names and image references are all accepted, but
+/// never a value that Docker could mistake for a command-line option.
+fn valid_reference(id: &str, image: bool) -> io::Result<()> {
+    let value = id.strip_prefix("sha256:").unwrap_or(id);
+    if value.is_empty() || value.len() > 256 || value.starts_with('-') {
+        return Err(io::Error::other("无效的 Docker ID"));
+    }
+    let hexadecimal = value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
+    let named = value.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(b, b'_' | b'.' | b'-')
+            || (image && matches!(b, b'/' | b':' | b'@'))
+    });
+    if hexadecimal || named {
+        Ok(())
+    } else {
+        Err(io::Error::other("无效的 Docker ID"))
+    }
+}
+
+/// Start, stop, restart or remove one container. `force` is only meaningful
+/// for removal of a running container.
+pub fn container(action: &Action, id: &str, force: bool) -> io::Result<Value> {
+    use Action::*;
+    let image = matches!(action, RemoveImage);
+    valid_reference(id, image)?;
+    let mut command = Command::new("docker");
+    match action {
+        Start => command.args(["container", "start"]),
+        Stop => command.args(["container", "stop"]),
+        Restart => command.args(["container", "restart"]),
+        Remove if force => command.args(["container", "rm", "-f"]),
+        Remove => command.args(["container", "rm"]),
+        RemoveImage => command.args(["image", "rm"]),
+        _ => return Err(io::Error::other("不支持的容器操作")),
+    };
+    Ok(json!(output(command.arg(id))?.trim()))
+}
+
+/// Return the most recent log lines of a container.
+pub fn logs(id: &str, tail: u64) -> io::Result<Value> {
+    valid_reference(id, false)?;
+    let tail = tail.clamp(1, 2000).to_string();
+    let mut command = Command::new("docker");
+    Ok(json!(
+        output(command.args(["logs", "--tail", &tail]).arg(id))?.trim()
+    ))
+}
+
 pub fn docker(root: &Dir, action: &Action, id: &str, path: &str) -> io::Result<Value> {
     use Action::*;
     let mut command = Command::new("docker");
@@ -79,10 +128,7 @@ pub fn docker(root: &Dir, action: &Action, id: &str, path: &str) -> io::Result<V
         return Ok(Value::Array(rows));
     }
     if !matches!(action, Load) {
-        let hex = id.strip_prefix("sha256:").unwrap_or(id);
-        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(io::Error::other("无效的 Docker ID"));
-        }
+        valid_reference(id, matches!(action, Save | RemoveImage))?;
     }
     if matches!(action, Load | Save) {
         let file = Path::new(path.trim_start_matches('/'));
@@ -116,15 +162,7 @@ pub fn docker(root: &Dir, action: &Action, id: &str, path: &str) -> io::Result<V
             }
         }
     } else {
-        let args = match action {
-            Start => ["container", "start"],
-            Stop => ["container", "stop"],
-            Restart => ["container", "restart"],
-            Remove => ["container", "rm"],
-            RemoveImage => ["image", "rm"],
-            _ => unreachable!(),
-        };
-        command.args(args).arg(id);
+        return container(action, id, false);
     }
     Ok(json!(output(&mut command)?.trim()))
 }

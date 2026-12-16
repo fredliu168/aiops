@@ -1,6 +1,6 @@
 # 星巡AI智能运维 测试版本
 
-Rust 服务提供加密客户端 API，管理员可浏览一个配置好的文件目录，上传新文件及下载已有文件。每个文件上限 10 GiB，每块最多 4 MiB，单个目录最多列出 4096 项。文件写入成功后才以目标名称发布，同名上传会失败。每个服务实例使用独立的管理密钥。完整产品范围见 [REQUIREMENTS.md](REQUIREMENTS.md)。
+Rust 服务提供加密客户端 API，管理员可浏览一个配置好的文件目录，上传新文件及下载已有文件。每个文件上限 10 GiB，每块最多 4 MiB，单个目录最多列出 4096 项。文件写入成功后才以目标名称发布，同名上传会失败。每个服务实例使用独立的管理密钥。服务端还通过同一端口提供 MCP 入口，AI 客户端使用桌面客户端生成的访问密钥上传下载文件、执行命令和控制容器。完整产品范围见 [REQUIREMENTS.md](REQUIREMENTS.md)，MCP 用法见 [docs/mcp.md](docs/mcp.md)。
 
 ## 本机运行
 
@@ -124,7 +124,7 @@ curl --fail http://127.0.0.1:8010/health
 ssh -NT -L 127.0.0.1:18010:127.0.0.1:8010 fred@192.168.50.108
 ```
 
-服务仅提供客户端 API，不再托管 Web 管理界面。客户端 API 使用 `/v1/` 路径，反向代理的请求体上限应至少为 8 MiB，并允许 `/v1/term` 与 `/v1/browser-proxy` 的 WebSocket Upgrade 透传。
+服务仅提供客户端 API 与 MCP，不再托管 Web 管理界面。客户端 API 使用 `/v1/` 路径，MCP 使用同一端口的 `/mcp` 路径；反向代理的请求体上限应至少为 8 MiB，并允许 `/v1/term` 与 `/v1/browser-proxy` 的 WebSocket Upgrade 透传。MCP 与客户端 API 都不需要额外端口。
 
 ## Shell 与 Web 终端
 
@@ -141,6 +141,24 @@ Playground 用自然语言查询服务器状态、执行命令和读取文本文
 
 AI 逻辑由 Node 工作进程执行：`PLAYGROUND_DIR` 指向包含 `agent.mjs` 的目录（默认 `playground`），`PLAYGROUND_NODE` 指定 node 可执行文件（默认取 `PATH` 里的 `node`）。部署时在该目录执行 `npm install`，需要 Node.js 22.19+。`deploy/start.sh` 会自动从 `~/.nvm` 选择最高版本的 v22 Node。
 
+## MCP（AI 访问服务器）
+
+服务端在原有 `LISTEN` 端口上增加 `/mcp`，使用 MCP Streamable HTTP（JSON-RPC 2.0），不需要额外端口。桌面客户端「系统设置 → AI 访问密钥（MCP）」可以：
+
+- 生成随机访问密钥，或保存满足长度要求的自定义密钥；
+- 设置有效期（1 小时 / 24 小时 / 7 天 / 30 天 / 90 天 / 永不过期），并随时修改；
+- 重置密钥（旧密钥立即失效）或删除密钥；
+- 查看密钥预览、创建时间、有效期和最近使用时间，复制 MCP 端点与客户端配置。
+
+服务端只保存密钥的 SHA-256 摘要，完整密钥只在生成或重置时显示一次。AI 客户端通过 `Authorization: Bearer <密钥>` 调用，可使用工具：
+
+- 文件：`list_directory`、`read_file`、`download_file`、`write_file`、`delete_path`、`move_path`（限定在 `FILE_ROOT` 内）；
+- 命令：`execute_command`（非交互，1–120 秒超时，stdout/stderr 各截断 1 MiB）；
+- 容器：`docker_containers`、`docker_images`、`docker_start`、`docker_stop`、`docker_restart`、`docker_remove`、`docker_remove_image`、`container_logs`；
+- 主机状态：`server_status`。
+
+端点、请求示例、Claude Code / Cursor 配置和全部工具参数见 [MCP 文档](docs/mcp.md)。密钥等同于服务器管理权限，请只交给可信的 AI 客户端并设置合理有效期。
+
 ## 消息和身份
 
 网页和服务端分别使用 Web Crypto 与 Rust 的 aes-gcm、hkdf 库。服务端为每次调用签发 60 秒内有效的一次性随机挑战。双方用挑战、预共享密钥和方向标签派生 AES-256-GCM 请求及响应密钥。服务重启会清除所有未使用的挑战。外层 JSON 携带挑战、IV 和密文，业务操作和数据位于密文内。该应用层消息格式尚未经过独立安全审查。更换密钥文件后重启服务以启用新密钥。
@@ -150,9 +168,10 @@ AI 逻辑由 Node 工作进程执行：`PLAYGROUND_DIR` 指向包含 `agent.mjs`
 ```sh
 cargo build --locked
 node tests/smoke.mjs
+node tests/mcp.mjs
 ```
 
-测试使用 Node.js 22.13 或更高版本并临时启动回环服务，执行加密文件往返、覆盖保护、目录边界、错误密钥、消息重放和响应篡改检查。中断后重新选择原文件即可恢复上传。下载续传需使用支持文件保存选择器和私有文件系统的浏览器（如桌面 Chrome），保留原站点数据并再次下载同一文件即可复用缓存块。浏览器需有足够的站点存储空间；不支持保存选择器时仅支持最多 4 MiB 的普通下载。冒烟测试还会建立加密终端会话并执行一条命令。多身份权限、归档、Docker 管理和电源管理仍在产品需求范围内，尚未实现。
+测试使用 Node.js 22.13 或更高版本并临时启动回环服务，执行加密文件往返、覆盖保护、目录边界、错误密钥、消息重放和响应篡改检查。中断后重新选择原文件即可恢复上传。下载续传需使用支持文件保存选择器和私有文件系统的浏览器（如桌面 Chrome），保留原站点数据并再次下载同一文件即可复用缓存块。浏览器需有足够的站点存储空间；不支持保存选择器时仅支持最多 4 MiB 的普通下载。冒烟测试还会建立加密终端会话并执行一条命令。MCP 测试覆盖密钥生命周期、Bearer 认证、初始化、工具列表、文件上传下载、命令执行以及过期/重置/删除。多身份权限、归档、Docker 管理和电源管理仍在产品需求范围内，尚未实现。
 
 ### 桌面内置浏览器（本地渲染、服务器出口）
 
