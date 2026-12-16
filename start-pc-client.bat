@@ -7,14 +7,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if not exist macos goto generate
-if not exist windows goto generate
-if not exist linux goto generate
-goto launch
-:generate
-flutter create --platforms=macos,windows,linux .
+if exist windows\runner\main.cpp goto launch
+call flutter create --platforms=windows .
 if errorlevel 1 exit /b 1
 :launch
-flutter pub get
+call flutter pub get
 if errorlevel 1 exit /b 1
-flutter run -d windows
+call flutter run -d windows --no-pub
+exit /b %errorlevel%

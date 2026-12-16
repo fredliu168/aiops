@@ -56,6 +56,9 @@ class Win32Window {
   RECT GetClientArea();
 
  protected:
+  // Keep the native title bar in sync with the app's appearance setting.
+  void SetFrameDarkMode(bool dark);
+
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
   // inheriting classes can handle.
@@ -87,8 +90,7 @@ class Win32Window {
   // Retrieves a class instance pointer for |window|
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
-  // Update the window frame's theme to match the system theme.
-  static void UpdateTheme(HWND const window);
+  bool dark_frame_ = false;
 
   bool quit_on_close_ = false;
 

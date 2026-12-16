@@ -18,8 +18,12 @@ def main():
     args = parser.parse_args()
     app, output = args.app.resolve(), args.output.resolve()
     for relative in ['xingxun_desktop.exe', 'flutter_windows.dll', 'data/icudtl.dat',
-                     'data/flutter_assets', 'msvcp140.dll', 'vcruntime140.dll']:
-        if not (app / relative).exists():
+                     'data/flutter_assets/assets/neopanic-wallpaper.svg',
+                     'data/flutter_assets/assets/golden-gate-photo.png',
+                     'data/flutter_assets/assets/macos-icons/system.png',
+                     'msvcp140.dll', 'vcruntime140.dll']:
+        component = app / relative
+        if not component.is_file() or not component.stat().st_size:
             raise SystemExit(f'Missing runtime component: {relative}')
     # Validate the actual executable, not just the source encoding. This guards
     # the native title against locale-dependent MSVC builds before publishing.

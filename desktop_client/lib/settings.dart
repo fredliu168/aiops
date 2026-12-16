@@ -565,6 +565,7 @@ const _englishLabels = <String, String>{
   '复制地址': 'Copy URL',
   '使用方法': 'How to connect',
   '复制用法': 'Copy instructions',
+  '请在 PowerShell 中运行此命令。': 'Run this command in PowerShell.',
   '复制模板': 'Copy template',
   '复制命令': 'Copy command',
   '收起': 'Collapse',

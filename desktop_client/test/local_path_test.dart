@@ -33,6 +33,10 @@ void main() {
       r'C:\Users\me\Desktop',
     );
     expect(
+      localPathFrom(Uri.parse('D:/壁纸/Blue%20Sky.bmp'), windows: true),
+      r'D:\壁纸\Blue Sky.bmp',
+    );
+    expect(
       localPathFrom(
         Uri.parse('file://fileserver/share/a%20b.txt'),
         windows: true,

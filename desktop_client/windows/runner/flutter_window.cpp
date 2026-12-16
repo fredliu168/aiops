@@ -1,8 +1,32 @@
 #include "flutter_window.h"
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+
+#include <cwchar>
 #include <optional>
+#include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+
+constexpr UINT_PTR kTitleClockTimer = 0x5858;
+
+void UpdateTitleTime(HWND hwnd) {
+  SYSTEMTIME now{};
+  GetLocalTime(&now);
+  wchar_t title[64];
+  swprintf_s(title, ARRAYSIZE(title), L"%ls   \u00b7   %02d:%02d",
+             FlutterWindow::kTitle, now.wHour, now.wMinute);
+  SetWindowTextW(hwnd, title);
+
+  // Reset the same timer at each minute boundary to avoid clock drift.
+  const UINT delay = (60u - now.wSecond) * 1000u - now.wMilliseconds;
+  SetTimer(hwnd, kTitleClockTimer, delay, nullptr);
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,7 +49,24 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  flutter::MethodChannel<> window_channel(
+      flutter_controller_->engine()->messenger(), "xingxun/window",
+      &flutter::StandardMethodCodec::GetInstance());
+  window_channel.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() != "setDarkMode") {
+      result->NotImplemented();
+      return;
+    }
+    const auto* dark = std::get_if<bool>(call.arguments());
+    if (!dark) {
+      result->Error("invalid_argument", "Expected a boolean");
+      return;
+    }
+    SetFrameDarkMode(*dark);
+    result->Success();
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  UpdateTitleTime(GetHandle());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -51,6 +92,18 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_TIMER && wparam == kTitleClockTimer) {
+    UpdateTitleTime(hwnd);
+    return 0;
+  }
+  if (message == WM_TIMECHANGE ||
+      (message == WM_POWERBROADCAST && wparam == PBT_APMRESUMEAUTOMATIC)) {
+    UpdateTitleTime(hwnd);
+  }
+  if (message == WM_DESTROY) {
+    KillTimer(hwnd, kTitleClockTimer);
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

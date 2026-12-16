@@ -42,6 +42,7 @@ import 'package:archive/archive_io.dart' show TarFileEncoder;
 import 'package:flutter/services.dart'
     show
         MethodChannel,
+        OptionalMethodChannel,
         StandardMessageCodec,
         MouseCursor,
         MouseCursorSession,
@@ -121,23 +122,30 @@ class _AppState extends State<XingxunDesktopApp> {
         desktop = prefs.getBool('ui.desktop') ?? true;
         wallpaper = prefs.getString('ui.wallpaper');
       });
+      _syncWindowTheme();
     }
+  }
+
+  void _syncWindowTheme() {
+    if (defaultTargetPlatform != TargetPlatform.windows) return;
+    const channel = OptionalMethodChannel('xingxun/window');
+    unawaited(channel.invokeMethod<void>('setDarkMode', dark));
   }
 
   /// 选一张本地图片做壁纸：拷贝到应用支持目录后保存路径。
   ///
   /// 沙盒应用重启后原路径的授权可能失效，所以统一拷进应用容器。
   Future<void> chooseWallpaper() async {
-    final picked = await FilePicker.pickFile(
-      dialogTitle: '选择壁纸图片',
-      type: FileType.image,
-    );
-    final source = picked?.path;
-    if (source == null || !mounted) return;
     try {
+      final picked = await FilePicker.pickFile(
+        dialogTitle: '选择壁纸图片',
+        type: FileType.image,
+      );
+      if (picked == null || !mounted) return;
+      final source = File(picked.path ?? localPathFrom(picked.uri));
       final dir = await getApplicationSupportDirectory();
-      final saved = await importWallpaper(File(source), dir);
-      // A second import with the same extension replaces the cached file.
+      final saved = await importWallpaper(source, dir, currentPath: wallpaper);
+      // 复用此前导入的文件名时，丢弃 Flutter 缓存的旧图。
       await FileImage(File(saved)).evict();
       if (mounted) await selectWallpaper(saved);
     } catch (error) {
@@ -171,6 +179,7 @@ class _AppState extends State<XingxunDesktopApp> {
       dark = night ?? dark;
       desktop = desktopStyle ?? desktop;
     });
+    if (night != null) _syncWindowTheme();
     final prefs = await SharedPreferences.getInstance();
     if (locale != null) await prefs.setString('ui.language', locale);
     if (night != null) await prefs.setBool('ui.dark', night);
@@ -445,7 +454,8 @@ String localPathFrom(Uri uri, {bool? windows}) {
   if (!uri.hasScheme) return uri.path;
   // Some pickers return C:/Users/... as a URI whose scheme is the drive letter.
   if (useWindows && RegExp(r'^[a-zA-Z]$').hasMatch(uri.scheme)) {
-    return '${uri.scheme.toUpperCase()}:${uri.path.replaceAll('/', r'\')}';
+    return Uri.parse('file:///${uri.scheme.toUpperCase()}:${uri.path}')
+        .toFilePath(windows: true);
   }
   return uri.toString();
 }
@@ -454,7 +464,11 @@ String localPathFrom(Uri uri, {bool? windows}) {
 ///
 /// 沙盒应用在重启后不一定还有原文件所在目录的授权，所以壁纸要拷进
 /// 应用自己的容器目录里。
-Future<String> importWallpaper(File source, Directory dir) async {
+Future<String> importWallpaper(
+  File source,
+  Directory dir, {
+  String? currentPath,
+}) async {
   if (!await dir.exists()) await dir.create(recursive: true);
   final extension = source.path.split('.').last.toLowerCase();
   final safe =
@@ -466,11 +480,19 @@ Future<String> importWallpaper(File source, Directory dir) async {
         'avif',
         'heic',
         'gif',
+        'bmp',
       }.contains(extension)
       ? extension
       : 'png';
-  final target = File('${dir.path}/wallpaper.$safe');
-  await source.copy(target.path);
+  // 交替使用两个文件名，避免覆盖当前显示的文件，也让桌面和缩略图重新加载。
+  var target = File.fromUri(dir.uri.resolve('wallpaper.$safe'));
+  if (target.path == currentPath?.replaceAll('/', Platform.pathSeparator)) {
+    target = File.fromUri(dir.uri.resolve('wallpaper-alt.$safe'));
+  }
+  if (!await target.exists() ||
+      !await FileSystemEntity.identical(source.path, target.path)) {
+    await source.copy(target.path);
+  }
   return target.path;
 }
 
@@ -592,19 +614,18 @@ class _DesktopHomeState extends State<DesktopHome> {
       try {
         initialKey = await _secretFor(existing);
       } catch (error) {
-        _message('钥匙串操作失败：$error');
+        _message('读取本机安全存储失败：$error');
         return;
       }
     }
     if (!mounted || (existing != null && !_servers.contains(existing))) return;
     final name = TextEditingController(text: existing?.name ?? '');
-    final address = TextEditingController();
+    final address = TextEditingController(text: existing?.origin);
     final secret = TextEditingController(text: initialKey);
     var remember = existing?.rememberSecret ?? false;
     var caData = existing?.caData ?? '';
     var caPath = existing?.caCertPath ?? '';
     var allowInvalidCertificate = existing?.allowInvalidCertificate ?? false;
-    address.text = existing?.origin ?? 'https://';
 
     final result = await showMacDialog<ServerProfile>(
       context: context,
@@ -776,7 +797,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                         await _secureStorage.delete(key: 'server-key-$id');
                       }
                     } catch (error) {
-                      _message('钥匙串操作失败：$error');
+                      _message('更新本机安全存储失败：$error');
                       return;
                     }
                     if (!dialogContext.mounted) return;
@@ -837,7 +858,7 @@ class _DesktopHomeState extends State<DesktopHome> {
       try {
         await _secureStorage.delete(key: 'server-key-${server.id}');
       } catch (error) {
-        _message('钥匙串操作失败：$error');
+        _message('删除本机保存的密钥失败：$error');
         return;
       }
     }

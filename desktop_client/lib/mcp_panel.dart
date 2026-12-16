@@ -442,9 +442,12 @@ class _McpGuideState extends State<_McpGuide> {
     final endpoint = widget.endpoint;
     final hasKey = widget.accessKey != null;
     final bearer = 'Bearer ${widget.accessKey ?? '<MCP_KEY>'}';
+    final powerShell = defaultTargetPlatform == TargetPlatform.windows;
+    String quote(String value) =>
+        powerShell ? "'${value.replaceAll("'", "''")}'" : shellQuote(value);
     final snippet = command
-        ? 'claude mcp add --transport http xingxun ${shellQuote(endpoint)} '
-              '--header ${shellQuote('Authorization: $bearer')}'
+        ? 'claude mcp add --transport http xingxun ${quote(endpoint)} '
+              '--header ${quote('Authorization: $bearer')}'
         : const JsonEncoder.withIndent('  ').convert({
             'mcpServers': {
               'xingxun': {
@@ -558,6 +561,8 @@ class _McpGuideState extends State<_McpGuide> {
             ),
           ],
         ),
+        if (command && powerShell)
+          Text(_ui(context, '请在 PowerShell 中运行此命令。'), style: detail),
         if (expanded) ...[
           const SizedBox(height: 8),
           Container(

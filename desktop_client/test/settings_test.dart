@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -66,23 +68,44 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('系统设置切换语言和主题并在重启后恢复', (tester) async {
+  testWidgets('Windows 切换壁纸、语言、深色窗口并在重启后同步标题栏', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const channel = MethodChannel('xingxun/window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final frameModes = <bool>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'setDarkMode');
+      frameModes.add(call.arguments as bool);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(const XingxunDesktopApp());
     await tester.pumpAndSettle();
-    expect(find.text('自动化'), findsNothing);
-    await tester.tap(find.text('系统设置'));
+    expect(frameModes, [false]);
+    await tester.tap(find.byTooltip('桌面与外观'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('暮色山丘'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(
+      (await SharedPreferences.getInstance()).getString('ui.wallpaper'),
+      'dusk',
+    );
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(frameModes, [false, true]);
+    await tester.tap(find.text('通用设置'));
     await tester.pumpAndSettle();
     expect(find.text('请先连接服务器'), findsOneWidget);
-    await tester.tap(find.text('桌面样式'));
-    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('English'));
     await tester.tap(find.text('English'));
     await tester.pumpAndSettle();
     expect(find.text('Server version'), findsOneWidget);
-    await tester.ensureVisible(find.text('Dark'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Dark'));
-    await tester.pumpAndSettle();
     expect(
       Theme.of(tester.element(find.text('Done'))).brightness,
       Brightness.dark,
@@ -90,13 +113,16 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(const XingxunDesktopApp());
     await tester.pumpAndSettle();
+    expect(frameModes, [false, true, true]);
     expect(find.byTooltip('My servers'), findsWidgets);
-    await tester.tap(find.text('Xingxun AI').first);
+    await tester.tap(find.byTooltip('Desktop & Appearance'));
     await tester.pumpAndSettle();
-    expect(find.text('Settings'),findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Dusk'), findsOneWidget);
     expect(
       Theme.of(tester.element(find.text('Settings'))).brightness,
       Brightness.dark,
     );
+    await tester.pumpWidget(const SizedBox());
   });
 }

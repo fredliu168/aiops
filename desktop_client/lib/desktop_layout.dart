@@ -85,14 +85,17 @@ extension _DesktopLayout on _DesktopHomeState {
     MacMenuEntry<VoidCallback> item(String label, VoidCallback action) =>
         MacMenuEntry<VoidCallback>.item(label, onSelected: action);
     final app = context.findAncestorStateOfType<_AppState>();
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final modifier = mac ? '⌘' : 'Ctrl+';
     void help() => showMacDialog<void>(
       context: context,
       builder: (_) => MacDialog(
-        title: const Text('Help'),
-        content: const Text(
-          '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小，点桌面空白处最小化全部窗口（含打开的编辑器，从 Dock 点回来）。\n'
-          '单击选中，再单击一次改名；双击或回车打开。⌘C 复制到本机，⌘V 粘贴上传，Tab 补全路径。\n'
-          'Dock 里的「浏览器」可以输入网址直接浏览网页。',
+        title: const _UiLabel('使用帮助'),
+        content: Text(
+          '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小。点击桌面空白处最小化全部窗口，点击 Dock 图标恢复。\n'
+          '单击选中，再单击一次改名。双击或回车打开。${modifier}C 复制到本机，${modifier}V 粘贴上传，Tab 补全路径。\n'
+          '从「显示」更换壁纸和切换深浅色。在 Dock 的「系统配置」中可复制 MCP 地址和配置。'
+          '${mac ? '\n在 Dock 的「浏览器」中输入网址即可浏览网页。' : ''}',
         ),
         actions: [
           TextButton(
@@ -209,10 +212,13 @@ extension _DesktopLayout on _DesktopHomeState {
     );
   }
 
-  /// 打开某个工作区：已经在 Dock 里的就聚焦窗口，服务端窗口从菜单打开。
+  /// 切换工作区时 didUpdateWidget 会负责打开窗口，避免在同一帧插入两次。
   void _openSection(String section) {
+    if (_section == section) {
+      _desktopWindows.currentState?.open(section);
+      return;
+    }
     _updateDesktop(() => _section = section);
-    _desktopWindows.currentState?.open(section);
   }
 
   /// 窗口标题：Dock 应用用注册表里的名字，其它（如服务端）用固定名称。
@@ -329,12 +335,7 @@ extension _DesktopLayout on _DesktopHomeState {
                                   ? null
                                   : settings
                                   ? _openSettings
-                                  : () {
-                                      _desktopWindows.currentState?.open(
-                                        section,
-                                      );
-                                      _updateDesktop(() => _section = section);
-                                    },
+                                  : () => _openSection(section),
                               icon: Image.asset(
                                 'assets/macos-icons/${settings ? 'system' : section}.png',
                                 width: 58,
