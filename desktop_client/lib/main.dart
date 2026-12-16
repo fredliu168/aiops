@@ -65,6 +65,7 @@ part 'files_panel.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'settings.dart';
+part 'account.dart';
 part 'mcp_panel.dart';
 part 'system_panel.dart';
 part 'desktop_layout.dart';
@@ -158,8 +159,9 @@ class _AppState extends State<XingxunDesktopApp> {
   Future<void> resetWallpaper() => selectWallpaper(null);
 
   Future<void> selectWallpaper(String? value) async {
-    if (!desktop && value != null)
+    if (!desktop && value != null) {
       unawaited(changeAppearance(desktopStyle: true));
+    }
     setState(() => wallpaper = value);
     final prefs = await SharedPreferences.getInstance();
     if (value == null) {
@@ -504,7 +506,7 @@ class DesktopHome extends StatefulWidget {
   State<DesktopHome> createState() => _DesktopHomeState();
 }
 
-class _DesktopHomeState extends State<DesktopHome> {
+class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   static const _profilesKey = 'xingxun.desktop.servers.v1';
   static const _secureStorage = FlutterSecureStorage(
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
@@ -515,6 +517,8 @@ class _DesktopHomeState extends State<DesktopHome> {
   List<ServerProfile> _servers = [];
   ServerProfile? _activeServer;
   ServerApi? _api;
+  _AdminSession? _administrator;
+  Timer? _adminExpiry;
   Map<String, dynamic>? _status;
   String _section = 'servers';
   bool _sidebarCollapsed = false;
@@ -528,15 +532,38 @@ class _DesktopHomeState extends State<DesktopHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadServers();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_verifyAdministrator());
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _closeFloatingEditors();
-    _api?.close();
+    _releaseConnection();
     _ephemeralKeys.clear();
     super.dispose();
+  }
+
+  // The old connection is only retained long enough to revoke its own session.
+  void _releaseConnection() {
+    final previous = _api;
+    final admin = _administrator;
+    _adminExpiry?.cancel();
+    _administrator = null;
+    _api = null;
+    _activeServer = null;
+    _status = null;
+    if (admin != null) {
+      unawaited(admin.logout().whenComplete(admin.api.close));
+    } else {
+      previous?.close();
+    }
   }
 
   Future<void> _loadServers() async {
@@ -823,7 +850,23 @@ class _DesktopHomeState extends State<DesktopHome> {
         ),
       ),
     );
-    if (result != null) {
+    if (result != null && mounted) {
+      final active = _activeServer;
+      if (active != null && active.id == result.id) {
+        final changedConnection =
+            active.origin != result.origin ||
+            active.caData != result.caData ||
+            active.caCertPath != result.caCertPath ||
+            active.allowInvalidCertificate != result.allowInvalidCertificate ||
+            initialKey != _ephemeralKeys[result.id];
+        if (changedConnection) {
+          _closeFloatingEditors();
+          _releaseConnection();
+          _section = 'servers';
+        } else {
+          _activeServer = result;
+        }
+      }
       setState(() {
         _servers.removeWhere((server) => server.id == result.id);
         _servers.add(result);
@@ -864,17 +907,14 @@ class _DesktopHomeState extends State<DesktopHome> {
     }
     if (!mounted) return;
     _ephemeralKeys.remove(server.id);
-    _closeFloatingEditors();
-    _api?.close();
+    if (_activeServer?.id == server.id) {
+      _closeFloatingEditors();
+      _releaseConnection();
+      _section = 'servers';
+    }
     setState(() {
       _servers.removeWhere((item) => item.id == server.id);
       _online.remove(server.id);
-      if (_activeServer?.id == server.id) {
-        _activeServer = null;
-        _api = null;
-        _status = null;
-        _section = 'servers';
-      }
     });
     await _saveServers();
   }
@@ -896,9 +936,12 @@ class _DesktopHomeState extends State<DesktopHome> {
                   .call({'op': 'serverstatus'})
                   .timeout(const Duration(seconds: 30))
               as Map<String, dynamic>;
+      if (!mounted || !_servers.contains(server)) {
+        api.close();
+        return;
+      }
       _closeFloatingEditors();
-      _api?.close();
-      if (!mounted) return;
+      _releaseConnection();
       setState(() {
         _api = api;
         _shellKey = GlobalKey<_ShellPanelState>();
@@ -945,7 +988,7 @@ class _DesktopHomeState extends State<DesktopHome> {
     try {
       final data =
           await api.call({'op': 'serverstatus'}) as Map<String, dynamic>;
-      if (mounted) setState(() => _status = data);
+      if (mounted && identical(_api, api)) setState(() => _status = data);
     } catch (error) {
       _message(error.toString().replaceFirst('Bad state: ', ''));
     }
@@ -1077,6 +1120,8 @@ class _DesktopHomeState extends State<DesktopHome> {
         ),
         MacMenuEntry.item(_ui(context, '系统设置'), onSelected: _openSettings),
         const MacMenuEntry.divider(),
+        ..._accountMenuEntries(),
+        const MacMenuEntry.divider(),
         MacMenuEntry.item(
           _ui(context, '关于'),
           onSelected: () => showAboutDialog(
@@ -1124,9 +1169,7 @@ class _DesktopHomeState extends State<DesktopHome> {
         const SizedBox(width: 18),
         const _MenuClock(),
         const SizedBox(width: 20),
-        const Icon(Icons.account_circle, color: brandBlue, size: 27),
-        const SizedBox(width: 8),
-        const _UiLabel('本机管理员', style: TextStyle(color: muted)),
+        if (_api != null) _accountButton(),
       ],
     ),
   );

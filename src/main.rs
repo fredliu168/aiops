@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod authorization;
 mod dashboard;
 mod browser_proxy;
 mod mcp;
@@ -124,6 +125,7 @@ async fn call(
         journal(&app.db, &plain).await
     } else {
         match serde_json::from_slice::<Operation>(&plain) {
+            Ok(Operation::Admin { request }) => authorization::handle(&app.db, request).await,
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
             Ok(Operation::Terminal) => open_terminal(&app),
@@ -245,6 +247,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
+    Admin { request: authorization::Request },
     Browse { url: String },
     BrowserProxyTickets { count: u8 },
     BrowserProxy { host: String, port: u16 },
@@ -619,7 +622,8 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
-        Operation::PlaygroundConfig
+        Operation::Admin { .. }
+        | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
         | Operation::PlaygroundModels { .. }
         | Operation::PlaygroundSessions
@@ -653,6 +657,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         | Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal
         | Operation::Transfer { .. }
         | Operation::Home { .. }
+        | Operation::Admin { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
         | Operation::PlaygroundModels { .. }
@@ -1573,6 +1578,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS transfer_history(rid TEXT PRIMARY KEY, record TEXT NOT NULL, updated INTEGER NOT NULL)").execute(&db).await?;
+    authorization::initialize(&db).await?;
     playground::initialize(&db).await?;
     mcp::init(&db).await?;
     let app = Arc::new(App {

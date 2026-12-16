@@ -173,6 +173,7 @@ extension _DesktopLayout on _DesktopHomeState {
               ),
               menu(_ui(context, '帮助'), () => [item('使用帮助', help)]),
               const Spacer(),
+              if (_api != null) _accountButton(),
               IconButton(
                 tooltip: _ui(context, '桌面与外观'),
                 onPressed: _openSettings,
