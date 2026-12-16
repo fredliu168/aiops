@@ -33,6 +33,7 @@ mod browser_proxy;
 mod mcp;
 mod playground;
 mod terminal;
+mod thumbnail;
 
 const MAX_TOTAL: u64 = 10 * 1024 * 1024 * 1024;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
@@ -129,6 +130,7 @@ async fn call(
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
             Ok(Operation::Terminal) => open_terminal(&app),
+            Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path).await,
             Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
             Ok(op) if op.is_mcp_key() => mcp::operate(&app, op).await,
             Ok(op) if op.is_playground() => playground::operate(&app, op).await,
@@ -326,6 +328,9 @@ enum Operation {
         path: String,
     },
     Read {
+        path: String,
+    },
+    Thumbnail {
         path: String,
     },
     Upload {
@@ -623,6 +628,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
             return Err(io::Error::other("需要 Home 上下文"));
         }
         Operation::Admin { .. }
+        | Operation::Thumbnail { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
         | Operation::PlaygroundModels { .. }
@@ -658,6 +664,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         | Operation::Transfer { .. }
         | Operation::Home { .. }
         | Operation::Admin { .. }
+        | Operation::Thumbnail { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
         | Operation::PlaygroundModels { .. }
@@ -732,8 +739,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
                     .modified()?
                     .into_std()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .ok()
-                    .map(|d| d.as_secs());
+                    .ok();
                 use cap_std::fs::PermissionsExt;
                 let mode = m.permissions().mode();
                 let permissions: String = "rwxrwxrwx"
@@ -741,7 +747,19 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
                     .enumerate()
                     .map(|(i, c)| if mode & (1 << (8 - i)) != 0 { c } else { '-' })
                     .collect();
-                entries.insert(name.clone(),json!({"name":name,"kind":if m.is_dir(){"dir"}else if m.is_file(){"file"}else{"other"},"bytes":m.is_file().then(||m.len()),"modified":modified,"permissions":permissions}));
+                let mut entry = json!({
+                    "name": name,
+                    "kind": if m.is_dir() { "dir" } else if m.is_file() { "file" } else { "other" },
+                    "bytes": m.is_file().then(|| m.len()),
+                    "modified": modified.map(|d| d.as_secs()),
+                    "permissions": permissions,
+                });
+                if m.is_file()
+                    && let Some(ns) = modified.and_then(|d| u64::try_from(d.as_nanos()).ok())
+                {
+                    entry["modified_ns"] = json!(ns);
+                }
+                entries.insert(name, entry);
                 if paging && entries.len() > 101 {
                     entries.pop_last();
                 }
