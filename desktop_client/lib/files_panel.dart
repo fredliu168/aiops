@@ -210,6 +210,43 @@ class _DraggedEntry {
   final String path;
 }
 
+bool _validFileName(String name) =>
+    name.isNotEmpty &&
+    name != '.' &&
+    name != '..' &&
+    !name.contains(RegExp(r'[/\\\x00]')) &&
+    !(Platform.isWindows && name.contains(':'));
+
+/// 默认读取工作目录。文件管理的主目录视图还会使用 home 返回的位置标记。
+Future<List<Map<String, dynamic>>> _directoryEntries(
+  ServerApi api,
+  String dir, {
+  required VoidCallback check,
+  required bool hideHidden,
+  ValueChanged<Map<String, dynamic>>? onHome,
+}) async {
+  final result = <Map<String, dynamic>>[];
+  final cursors = <String>{};
+  String? next;
+  do {
+    check();
+    final page = await api.call({
+      'op': onHome == null ? 'page' : 'home',
+      'path': dir.isEmpty ? '.' : dir,
+      'after': next,
+      'hide_hidden': hideHidden,
+    });
+    check();
+    onHome?.call(page);
+    result.addAll((page['entries'] as List).cast<Map<String, dynamic>>());
+    next = page['next'];
+    if (next != null && !cursors.add(next)) {
+      throw const FormatException('目录分页游标重复');
+    }
+  } while (next != null);
+  return result;
+}
+
 class _FilesPanel extends StatefulWidget {
   const _FilesPanel({
     super.key,
@@ -416,26 +453,18 @@ class _FilesPanelState extends State<_FilesPanel> {
   Future<List<Map<String, dynamic>>> entries(
     String dir, {
     bool browse = false,
-  }) async {
-    final result = <Map<String, dynamic>>[];
-    String? next;
-    do {
-      check();
-      final page = await widget.api.call({
-        'op': browse ? 'home' : 'page',
-        'path': dir.isEmpty ? '.' : dir,
-        'after': next,
-        'hide_hidden': browse && !hidden,
-      });
-      if (browse) {
-        workspace = page['workspace'];
-        home = page['home_label'] ?? '主目录';
-      }
-      result.addAll((page['entries'] as List).cast<Map<String, dynamic>>());
-      next = page['next'];
-    } while (next != null);
-    return result;
-  }
+  }) => _directoryEntries(
+    widget.api,
+    dir,
+    check: check,
+    hideHidden: browse && !hidden,
+    onHome: browse
+        ? (page) {
+            workspace = page['workspace'];
+            home = page['home_label'] ?? '主目录';
+          }
+        : null,
+  );
 
   Future<void> navigate(String dir) async {
     final list = await entries(dir, browse: true);
@@ -498,15 +527,8 @@ class _FilesPanelState extends State<_FilesPanel> {
     );
   }
 
-  bool _validName(String name) =>
-      name.isNotEmpty &&
-      name != '.' &&
-      name != '..' &&
-      !name.contains(RegExp(r'[/\\\x00]')) &&
-      !(Platform.isWindows && name.contains(':'));
-
   void valid(String name) {
-    if (!_validName(name)) throw StateError('文件名称无效');
+    if (!_validFileName(name)) throw StateError('文件名称无效');
   }
 
   Future<void> blankMenu(Offset position) async {
@@ -2561,31 +2583,16 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
   }
 
-  bool isImageRow(Map<String, dynamic> row) {
-    final name = row['name'] as String;
-    return row['kind'] == 'file' && isGalleryImage(name) && _validName(name);
-  }
-
   /// 固定打开时的排序、路径和服务器。每张图片只在需要显示时读取。
   void browseImages({String? start}) {
     final base = relative;
     if (base == null) return;
-    final images = <GalleryImage>[];
-    for (final row in sortedRows.where(isImageRow)) {
-      final name = row['name'] as String;
-      final full = join(path, name);
-      images.add(
-        GalleryImage(
-          name: name,
-          path: home == '/' ? '/$full' : join(home, full),
-          size: row['bytes'] as num?,
-          read: _FileTransfer.forDownload(
-            widget.api,
-            join(base, name),
-          ).readGalleryImage,
-        ),
-      );
-    }
+    final images = _serverImages(
+      widget.api,
+      base,
+      sortedRows,
+      displayDirectory: home == '/' ? '/$path' : join(home, path),
+    );
     if (images.isEmpty) return;
     final index = start == null ? 0 : images.indexWhere((i) => i.name == start);
     if (index < 0) return;

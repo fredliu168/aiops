@@ -69,6 +69,7 @@ import 'network_monitor.dart';
 part 'file_editor.dart';
 part 'gallery_image.dart';
 part 'image_browser.dart';
+part 'server_gallery.dart';
 part 'image_slideshow.dart';
 part 'files_panel.dart';
 part 'file_list.dart';
@@ -1024,9 +1025,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
             children: [
               if (!desktop) _sidebar(),
               Expanded(
-                child: _section == 'image-viewer'
-                    ? const ImageBrowserPanel()
-                    : _section == 'servers' || _activeServer == null
+                child: _section == 'servers' || _activeServer == null
                     ? _serverPage()
                     : _workspace(),
               ),
@@ -1087,11 +1086,20 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     );
   }
 
+  Widget _serverGallery(ServerApi api) {
+    final server = _activeServer!;
+    return ServerGalleryPanel(
+      key: ObjectKey(api),
+      api: api,
+      serverName: server.name.isEmpty ? server.origin : server.name,
+    );
+  }
+
   Widget _desktopPanel(String section) {
     final api = _api;
-    if (section == 'image-viewer') return const ImageBrowserPanel();
     if (section == 'system') return _systemPanel();
     if (section == 'servers' || api == null) return _serverPage();
+    if (section == 'image-viewer') return _serverGallery(api);
     return Padding(
       padding: section == 'shell' || section == 'files'
           ? EdgeInsets.zero
@@ -1321,7 +1329,12 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                 'files',
                 enabled: _activeServer != null,
               ),
-              _sideButton('图片浏览', Icons.photo_library_outlined, 'image-viewer'),
+              _sideButton(
+                '图片浏览',
+                Icons.photo_library_outlined,
+                'image-viewer',
+                enabled: _activeServer != null,
+              ),
               _sideButton(
                 'Terminal',
                 Icons.terminal,
@@ -1657,6 +1670,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                 if (_section != 'shell' && _section != 'playground')
                   switch (_section) {
                     'files' => _fileManager(_api!),
+                    'image-viewer' => _serverGallery(_api!),
                     'nginx' => _NginxPanel(key: ObjectKey(_api), api: _api!),
                     'system' => _systemPanel(),
                     'browser' => BrowserPanel(api: _api!),

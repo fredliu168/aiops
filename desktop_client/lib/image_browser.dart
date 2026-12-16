@@ -2,15 +2,15 @@ part of 'main.dart';
 
 const _photoBlue = Color(0xff007aff);
 
-/// Dock 的本机图库和文件管理打开的图片窗口共用同一套浏览控件。
+/// 服务器目录和文件管理浮窗共用的缩略图、大图和幻灯片控件。
 class ImageBrowserPanel extends StatefulWidget {
   const ImageBrowserPanel({
     super.key,
-    this.initialImages = const [],
+    required this.initialImages,
     this.initialIndex = 0,
     this.startInGrid = true,
     this.onSelected,
-  });
+  }) : assert(initialIndex >= 0 && initialIndex < initialImages.length);
 
   final List<GalleryImage> initialImages;
   final int initialIndex;
@@ -22,7 +22,7 @@ class ImageBrowserPanel extends StatefulWidget {
 }
 
 class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
-  late List<GalleryImage> images = widget.initialImages;
+  List<GalleryImage> get images => widget.initialImages;
   late int index = widget.initialIndex;
   late bool grid = widget.startInGrid;
   final focus = FocusNode(debugLabel: 'gallery');
@@ -32,15 +32,14 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
     initialScrollOffset: max(0, (widget.initialIndex - 3) * 64.0),
     keepScrollOffset: false,
   );
-  var loader = _GalleryLoader();
-  bool choosing = false, presenting = false;
-  String? error;
+  final loader = _GalleryLoader();
+  bool presenting = false;
   double tileSize = 166;
   int columns = 1;
   double rowExtent = 1;
   Size viewport = Size.zero;
   int seconds = 3;
-  bool get standalone => widget.initialImages.isEmpty;
+  bool get standalone => widget.onSelected == null;
   bool get dark => Theme.of(context).brightness == Brightness.dark;
   Color get canvas => dark ? const Color(0xff1c1c1e) : Colors.white;
   Color get bar => dark ? const Color(0xff29292c) : const Color(0xfff7f7f8);
@@ -70,48 +69,6 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
     scroll.dispose();
     strip.dispose();
     super.dispose();
-  }
-
-  Future<void> _open(bool folder) async {
-    if (choosing) return;
-    setState(() {
-      error = null;
-      choosing = true;
-    });
-    try {
-      final List<GalleryImage> selection;
-      if (folder) {
-        final uri = await FilePicker.pickDirectory(
-          dialogTitle: _ui(context, '打开文件夹'),
-        );
-        if (uri == null) return;
-        selection = await galleryDirectory(Directory(localPathFrom(uri)));
-      } else {
-        final picked = await FilePicker.pickFiles(
-          dialogTitle: _ui(context, '打开图片'),
-          type: FileType.custom,
-          allowedExtensions: imageFileExtensions.toList(),
-        );
-        if (picked.isEmpty) return;
-        selection = [
-          for (final file in picked)
-            if (isGalleryImage(file.name))
-              GalleryImage.local(File(file.path ?? localPathFrom(file.uri))),
-        ];
-      }
-      if (!mounted) return;
-      if (selection.isEmpty) {
-        setState(() => error = _ui(context, '没有找到支持的图片'));
-        return;
-      }
-      loader = _GalleryLoader();
-      images = selection;
-      _select(0, asGrid: folder || images.length > 1);
-    } catch (e) {
-      if (mounted) setState(() => error = '${_ui(context, '无法打开图片')} · $e');
-    } finally {
-      if (mounted) setState(() => choosing = false);
-    }
   }
 
   void _select(int value, {bool? asGrid}) {
@@ -163,7 +120,7 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
   }
 
   Future<void> _play() async {
-    if (presenting || images.isEmpty) return;
+    if (presenting) return;
     presenting = true;
     // 侧栏模式下文件浮窗直接插在根 Overlay 中，会盖住 Navigator 的新页面。
     // 临时收起这些窗口，结束播放后恢复原有层次与选择。
@@ -201,7 +158,7 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
 
   bool escape() {
     if (presenting) return true;
-    if (grid || images.length < 2) return false;
+    if (grid || (!standalone && images.length < 2)) return false;
     _select(index, asGrid: true);
     return true;
   }
@@ -209,7 +166,6 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent ||
         presenting ||
-        images.isEmpty ||
         HardwareKeyboard.instance.isMetaPressed ||
         HardwareKeyboard.instance.isControlPressed) {
       return KeyEventResult.ignored;
@@ -245,104 +201,10 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
         color: canvas,
         child: Column(
           children: [
-            if (images.isNotEmpty) _toolbar(),
-            if (choosing)
-              const LinearProgressIndicator(minHeight: 2, color: _photoBlue),
-            if (error != null)
-              Container(
-                color: const Color(0x18ff9500),
-                padding: const EdgeInsets.only(left: 14, right: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        error!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    _button(
-                      '关闭提示',
-                      Icons.close,
-                      () => setState(() => error = null),
-                    ),
-                  ],
-                ),
-              ),
-            Expanded(
-              child: images.isEmpty
-                  ? _welcome()
-                  : grid
-                  ? _grid()
-                  : _detail(),
-            ),
+            _toolbar(),
+            Expanded(child: grid ? _grid() : _detail()),
           ],
         ),
-      ),
-    ),
-  );
-
-  Widget _welcome() => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Image.asset(
-            'assets/macos-icons/image-viewer.png',
-            height: 92,
-            width: 92,
-          ),
-          const SizedBox(height: 6),
-          const _UiLabel(
-            '浏览本机图片',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          const _UiLabel(
-            '也可在文件管理中双击服务器上的图片',
-            style: TextStyle(fontSize: 13, color: muted),
-          ),
-          const SizedBox(height: 22),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  side: BorderSide(
-                    color: Theme.of(context).dividerColor.withValues(alpha: .3),
-                  ),
-                  minimumSize: const Size(128, 36),
-                  foregroundColor: Theme.of(context).colorScheme.onSurface,
-                ),
-                onPressed: choosing ? null : () => _open(false),
-                icon: const Icon(Icons.photo_outlined, size: 17),
-                label: const _UiLabel('打开图片'),
-              ),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: _photoBlue,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  minimumSize: const Size(128, 36),
-                ),
-                onPressed: choosing ? null : () => _open(true),
-                icon: const Icon(Icons.folder_open_outlined, size: 17),
-                label: const _UiLabel('打开文件夹'),
-              ),
-            ],
-          ),
-        ],
       ),
     ),
   );
@@ -398,19 +260,6 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
         );
         return Row(
           children: [
-            if (standalone) ...[
-              _button(
-                '打开图片',
-                Icons.add_photo_alternate_outlined,
-                choosing ? null : () => _open(false),
-              ),
-              _button(
-                '打开文件夹',
-                Icons.folder_open_outlined,
-                choosing ? null : () => _open(true),
-              ),
-              const SizedBox(width: 6),
-            ],
             CupertinoSlidingSegmentedControl<bool>(
               groupValue: grid,
               thumbColor: dark ? const Color(0xff5a5a5e) : Colors.white,
@@ -429,7 +278,7 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    if (standalone && wide)
+                    if (standalone)
                       Flexible(
                         child: Padding(
                           padding: const EdgeInsets.only(right: 10),

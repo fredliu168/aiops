@@ -9,6 +9,34 @@ bool isGalleryImage(String name) {
       imageFileExtensions.contains(name.substring(dot + 1).toLowerCase());
 }
 
+bool _isGalleryRow(Map<String, dynamic> row) {
+  final name = row['name'];
+  return row['kind'] == 'file' &&
+      name is String &&
+      _validFileName(name) &&
+      isGalleryImage(name);
+}
+
+/// 两个入口共用同一套传输和校验。下载路径始终相对于服务器工作目录。
+List<GalleryImage> _serverImages(
+  ServerApi api,
+  String directory,
+  Iterable<Map<String, dynamic>> rows, {
+  String? displayDirectory,
+}) {
+  final prefix = displayDirectory ?? '/$directory';
+  return rows.where(_isGalleryRow).map((row) {
+    final name = row['name'] as String;
+    final target = directory.isEmpty ? name : '$directory/$name';
+    return GalleryImage(
+      name: name,
+      path: prefix.endsWith('/') ? '$prefix$name' : '$prefix/$name',
+      size: row['bytes'] as num?,
+      read: _FileTransfer.forDownload(api, target).readGalleryImage,
+    );
+  }).toList();
+}
+
 /// 路径只用于显示。读文件的方式由打开图片的窗口提供，不依赖文件管理的当前目录。
 class GalleryImage {
   GalleryImage({
@@ -18,39 +46,12 @@ class GalleryImage {
     this.size,
   });
 
-  factory GalleryImage.local(File file) => GalleryImage(
-    name: file.uri.pathSegments.last,
-    path: file.path,
-    read: () async {
-      final handle = await file.open();
-      try {
-        final length = await handle.length();
-        if (length > galleryImageLimit) throw StateError(_imageTooLarge);
-        return await handle.read(length);
-      } finally {
-        await handle.close();
-      }
-    },
-  );
-
   final String name, path;
   final num? size;
   final Future<Uint8List> Function() read;
 
   // 不用路径作缓存键，避免不同服务器或重新打开的同名文件共用旧图。
   final Object _id = Object();
-}
-
-/// 文件夹仅列出本层图片，不跟随符号链接，也不在列目录时读取图片内容。
-Future<List<GalleryImage>> galleryDirectory(Directory directory) async {
-  final images = <GalleryImage>[];
-  await for (final file in directory.list(followLinks: false)) {
-    if (file is File && isGalleryImage(file.uri.pathSegments.last)) {
-      images.add(GalleryImage.local(file));
-    }
-  }
-  images.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-  return images;
 }
 
 /// 同一扇窗的胶片带、网格和大图共用正在读取的文件。限制并发和原始字节缓存，

@@ -297,7 +297,6 @@ extension _DesktopLayout on _DesktopHomeState {
                 final enabled =
                     settings ||
                     section == 'servers' ||
-                    section == 'image-viewer' ||
                     section == 'system' ||
                     _activeServer != null;
                 return ReorderableDragStartListener(

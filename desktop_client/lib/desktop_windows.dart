@@ -68,9 +68,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
   void didUpdateWidget(_DesktopWindows oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.api != widget.api) {
-      windows.removeWhere(
-        (w) => w.section != 'servers' && w.section != 'image-viewer',
-      );
+      windows.removeWhere((w) => w.section != 'servers');
       open(widget.section);
     } else if (oldWidget.section != widget.section) {
       open(widget.section);

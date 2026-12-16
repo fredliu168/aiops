@@ -1,25 +1,148 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:file_picker_platform_interface/file_picker_platform_interface.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
-class _FolderPicker extends FilePickerPlatform {
-  _FolderPicker(this.directory);
-  final Directory directory;
+import 'support/desktop.dart';
+
+class _GalleryApi extends Fake implements ServerApi {
+  final pages = <Map<String, Object?>>[];
+  final downloads = <String>[];
+  String rootImage = 'cover.jpg';
+  FutureOr<Map<String, dynamic>> Function()? onAlbum;
+
   @override
-  Future<Uri?> pickDirectory({
-    String? dialogTitle,
-    String? initialDirectory,
-    AndroidOptions androidOptions = const AndroidOptions(),
-    WindowsOptions windowsOptions = const WindowsOptions(),
-    LinuxOptions linuxOptions = const LinuxOptions(),
-    WebOptions webOptions = const WebOptions(),
-  }) async => directory.uri;
+  Future<bool> checkHealth() async => true;
+
+  @override
+  void close() {}
+
+  @override
+  Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    if (op['op'] == 'transfer') {
+      downloads.add((op['file'] as Map)['path'] as String);
+      throw StateError('图片暂时无法读取');
+    }
+    if (op['op'] == 'home') {
+      return {'workspace': '', 'home_label': '/data', 'entries': []};
+    }
+    if (op['op'] != 'page') return <String, dynamic>{};
+    pages.add(op);
+    if (op['path'] == 'album') {
+      if (onAlbum != null) return onAlbum!();
+      return {
+        'entries': <Map<String, dynamic>>[
+          {'kind': 'file', 'name': 'b.jpg', 'bytes': 42},
+          {'kind': 'file', 'name': 'a.PNG', 'bytes': 42},
+        ],
+      };
+    }
+    if (op['after'] == null) {
+      return {
+        'entries': <Map<String, dynamic>>[
+          {'kind': 'dir', 'name': 'album'},
+          {'kind': 'dir', 'name': '..'},
+          {'kind': 'file', 'name': 'notes.txt'},
+        ],
+        'next': 'notes.txt',
+      };
+    }
+    return {
+      'entries': <Map<String, dynamic>>[
+        {'kind': 'file', 'name': rootImage, 'bytes': 42},
+        {'kind': 'file', 'name': '../bad.png', 'bytes': 42},
+        {'kind': 'link', 'name': 'link.jpg'},
+      ],
+    };
+  }
+}
+
+Future<_GalleryApi> _openServerGallery(
+  WidgetTester tester, {
+  required bool desktop,
+  _GalleryApi? other,
+}) async {
+  tester.view.physicalSize = const Size(1440, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  const profile = ServerProfile(
+    id: 'test',
+    name: '测试服务器',
+    origin: 'http://localhost',
+    rememberSecret: true,
+  );
+  const second = ServerProfile(
+    id: 'other',
+    name: '备用服务器',
+    origin: 'http://127.0.0.1:9091',
+    rememberSecret: true,
+  );
+  SharedPreferences.setMockInitialValues({
+    'xingxun.desktop.servers.v1': jsonEncode([
+      profile.toJson(),
+      if (other != null) second.toJson(),
+    ]),
+    'ui.desktop': desktop,
+  });
+  FlutterSecureStorage.setMockInitialValues({
+    'server-key-test': 'test',
+    if (other != null) 'server-key-other': 'other',
+  });
+  final api = _GalleryApi();
+  await tester.pumpWidget(
+    XingxunDesktopApp(
+      createApi: (server, _) => server.id == profile.id ? api : other!,
+    ),
+  );
+  await tester.pumpAndSettle();
+  final entry = desktop
+      ? find.byKey(const Key('dock-image-viewer'))
+      : find.text('图片浏览');
+  if (desktop) {
+    final icon = find.descendant(of: entry, matching: find.byType(IconButton));
+    expect(tester.widget<IconButton>(icon).onPressed, isNull);
+    await openServersFromDesktop(tester);
+  } else {
+    final button = find.ancestor(
+      of: entry,
+      matching: find.byWidgetPredicate((w) => w is TextButton),
+    );
+    expect(tester.widget<TextButton>(button).onPressed, isNull);
+  }
+  await tester.tap(find.text(profile.name).hitTestable());
+  await tester.pumpAndSettle();
+  expect(api.pages, isEmpty);
+  await tester.tap(entry);
+  await settle(tester);
+  final viewer = tester.widget<ServerGalleryPanel>(
+    find.byType(ServerGalleryPanel),
+  );
+  expect(viewer.api, same(api));
+  expect(viewer.serverName, profile.name);
+  expect(find.byKey(const Key('gallery-grid')), findsOneWidget);
+  for (final label in ['打开文件夹', '打开图片']) {
+    expect(find.text(label), findsNothing);
+    expect(find.byTooltip(label), findsNothing);
+  }
+  return api;
+}
+
+Future<void> _enterAlbum(WidgetTester tester, _GalleryApi api) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: ServerGalleryPanel(api: api, serverName: '测试服务器'),
+    ),
+  );
+  await settle(tester);
+  await tester.tap(find.byKey(const Key('gallery-folder-album')));
+  await tester.pump();
 }
 
 final bytes = File('assets/app_icon.png').readAsBytesSync();
@@ -58,81 +181,153 @@ Future<void> key(WidgetTester tester, LogicalKeyboardKey key) async {
 }
 
 void main() {
-  test('选择文件夹只读取本层图片，按名称排列并限制大小', () async {
-    final dir = Directory.systemTemp.createTempSync('image-browser');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    File('${dir.path}/c.PNG').writeAsBytesSync(bytes);
-    File('${dir.path}/B.jpg').writeAsBytesSync(bytes);
-    File('${dir.path}/test.txt').writeAsStringSync('text');
-    final large = File('${dir.path}/a.webp').openSync(mode: FileMode.write);
-    large.truncateSync(galleryImageLimit + 1);
-    large.closeSync();
-    Directory('${dir.path}/folder.png').createSync();
-    File('${dir.path}/folder.png/d.png').writeAsBytesSync(bytes);
-    final photos = await galleryDirectory(dir);
-    expect(photos.map((image) => image.name), ['a.webp', 'B.jpg', 'c.PNG']);
-    expect(await photos[1].read(), bytes);
-    await expectLater(photos.first.read(), throwsStateError);
-  });
-
-  testWidgets('离线时 Dock 可以打开图片浏览应用，支持最小化和恢复', (tester) async {
-    tester.view.physicalSize = const Size(1240, 840);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    SharedPreferences.setMockInitialValues({
-      'ui.desktop': true,
-      'ui.dockOrder': ['files', 'servers'],
-    });
-    await tester.pumpWidget(const XingxunDesktopApp());
-    await tester.pumpAndSettle();
-    final dock = find.byKey(const Key('dock-image-viewer'));
-    await tester.tap(dock);
-    await settle(tester);
+  testWidgets('连接后从 Dock 分页浏览服务器图片，切换目录后最小化再恢复', (tester) async {
+    final api = await _openServerGallery(tester, desktop: true);
+    expect(api.pages.map((p) => p['path']), ['.', '.']);
+    expect(api.pages.map((p) => p['after']), [null, 'notes.txt']);
+    expect(api.pages.map((p) => p['hide_hidden']), everyElement(true));
     final panel = find.byType(ImageBrowserPanel);
+    Iterable<String> names() => tester
+        .widget<ImageBrowserPanel>(panel)
+        .initialImages
+        .map((image) => image.name);
+    expect(names(), ['cover.jpg']);
+    expect(api.downloads, ['cover.jpg']);
+    expect(find.byKey(const Key('gallery-folder-..')), findsNothing);
+    await tester.tap(find.byKey(const Key('gallery-folder-album')));
+    await settle(tester);
+    expect(api.pages.last['path'], 'album');
+    expect(api.pages.last['after'], isNull);
+    expect(names(), ['a.PNG', 'b.jpg']);
+    expect(api.downloads, containsAll(['album/a.PNG', 'album/b.jpg']));
+
     final state = tester.state(panel);
-    expect(find.text('打开文件夹'), findsOneWidget);
-    expect(find.text('打开图片'), findsOneWidget);
-    await tester.tap(find.byTooltip('最小化'));
+    await tester.tap(find.byTooltip('最小化').hitTestable().last);
     await settle(tester);
     expect(panel, findsNothing);
-    await tester.tap(dock);
+    await tester.tap(find.byKey(const Key('dock-image-viewer')));
     await settle(tester);
     expect(tester.state(panel), same(state));
+    await tester.tap(find.byTooltip('上一级').hitTestable());
+    await settle(tester);
+    expect(api.pages.last['path'], '.');
+    expect(names(), ['cover.jpg']);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('未连接服务器时也可从侧栏打开本机文件夹并调整播放间隔', (tester) async {
-    final dir = Directory.systemTemp.createTempSync('photos');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    File('${dir.path}/a.png').writeAsBytesSync(bytes);
-    File('${dir.path}/b.png').writeAsBytesSync(bytes);
-    final original = FilePickerPlatform.instance;
-    FilePickerPlatform.instance = _FolderPicker(dir);
-    addTearDown(() => FilePickerPlatform.instance = original);
-    SharedPreferences.setMockInitialValues({'ui.desktop': false});
-    await tester.pumpWidget(const XingxunDesktopApp());
+  testWidgets('切换服务器后关闭旧图库，新窗口从新服务器的工作目录开始', (tester) async {
+    final other = _GalleryApi()..rootImage = 'new.png';
+    final first = await _openServerGallery(tester, desktop: true, other: other);
+    await tester.tap(find.byKey(const Key('gallery-folder-album')));
     await settle(tester);
-    await tester.tap(find.text('图片浏览'));
+    await tester.tap(find.byKey(const Key('dock-servers')));
     await settle(tester);
-    await tester.runAsync(() async {
-      await tester.tap(find.text('打开文件夹'));
-    });
-    for (
-      var i = 0;
-      i < 100 && find.byKey(const Key('gallery-grid')).evaluate().isEmpty;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
+    await tester.tap(find.text('备用服务器').hitTestable());
     await settle(tester);
-    expect(find.byKey(const Key('gallery-grid')), findsOneWidget);
+    expect(find.byType(ServerGalleryPanel, skipOffstage: false), findsNothing);
+    await tester.tap(find.byKey(const Key('dock-image-viewer')));
+    await settle(tester);
+    final viewer = tester.widget<ServerGalleryPanel>(
+      find.byType(ServerGalleryPanel),
+    );
+    expect(viewer.api, same(other));
+    expect(viewer.serverName, '备用服务器');
+    expect(other.pages.map((p) => p['path']), ['.', '.']);
+    expect(other.downloads, ['new.png']);
+    expect(first.pages.map((p) => p['path']), ['.', '.', 'album']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('连接后从侧栏打开服务器图库，刷新后查看更新的大图', (tester) async {
+    final api = await _openServerGallery(tester, desktop: false);
+    expect(api.downloads, ['cover.jpg']);
+    api.rootImage = 'changed.webp';
+    await tester.tap(find.byTooltip('刷新').hitTestable());
+    await settle(tester);
+    expect(api.pages.map((p) => p['after']), [
+      null,
+      'notes.txt',
+      null,
+      'notes.txt',
+    ]);
+    expect(api.downloads.last, 'changed.webp');
     await tester.tap(find.byTooltip('大图'));
     await settle(tester);
-    expect(find.text('a.png'), findsOneWidget);
+    expect(find.text('changed.webp'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('窄窗口打开空目录时清空旧图，切换隐藏项重新读取当前目录', (tester) async {
+    tester.view.physicalSize = const Size(440, 360);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _GalleryApi()..onAlbum = () => {'entries': []};
+    await _enterAlbum(tester, api);
+    await settle(tester);
+    expect(find.text('此目录没有图片'), findsOneWidget);
+    expect(find.byType(ImageBrowserPanel), findsNothing);
+    expect(api.pages.last['hide_hidden'], isTrue);
+    api.onAlbum = () => {
+      'entries': [
+        {'kind': 'file', 'name': '.hidden.png', 'bytes': 42},
+      ],
+    };
+    await tester.tap(find.byTooltip('显示隐藏项'));
+    await settle(tester);
+    expect(api.pages.last['hide_hidden'], isFalse);
+    expect(api.pages.last['path'], 'album');
+    expect(api.downloads.last, 'album/.hidden.png');
+    expect(find.text('此目录没有图片'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('服务器目录加载失败后原地重试', (tester) async {
+    final api = _GalleryApi()..onAlbum = () => throw StateError('连接中断');
+    await _enterAlbum(tester, api);
+    await settle(tester);
+    expect(find.text('无法读取服务器目录'), findsOneWidget);
+    expect(find.text('连接中断'), findsOneWidget);
+    expect(find.byType(ImageBrowserPanel), findsNothing);
+    api.onAlbum = null;
+    await tester.tap(find.text('重试'));
+    await settle(tester);
+    expect(api.pages.map((p) => p['path']), ['.', '.', 'album', 'album']);
+    expect(find.byKey(const Key('gallery-grid')), findsOneWidget);
+    expect(find.text('无法读取服务器目录'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('加载期间返回工作目录，迟到的子目录响应不会覆盖新内容', (tester) async {
+    final pending = Completer<Map<String, dynamic>>();
+    final api = _GalleryApi()..onAlbum = () => pending.future;
+    await _enterAlbum(tester, api);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.tap(find.text('工作目录'));
+    await settle(tester);
+    final panel = find.byType(ImageBrowserPanel);
+    final root = tester.state(panel);
+    pending.complete({
+      'entries': [
+        {'kind': 'file', 'name': 'late.png', 'bytes': 42},
+      ],
+      'next': 'late.png',
+    });
+    await settle(tester);
+    expect(api.pages.map((p) => p['path']), ['.', '.', 'album', '.', '.']);
+    expect(tester.state(panel), same(root));
+    expect(api.downloads, ['cover.jpg', 'cover.jpg']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('切换播放间隔后按新的时长自动翻页', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(home: ImageBrowserPanel(initialImages: album(2))),
+    );
+    await settle(tester);
+    await tester.tap(find.byTooltip('大图'));
+    await settle(tester);
+    expect(find.text('photo-0.png'), findsOneWidget);
     await tester.tap(find.byTooltip('播放幻灯片'));
     await settle(tester);
     await tester.tap(find.byTooltip('播放间隔'));
@@ -146,7 +341,7 @@ void main() {
     await settle(tester);
     expect(find.text('2 / 2'), findsOneWidget);
     await key(tester, LogicalKeyboardKey.escape);
-    expect(find.text('b.png'), findsOneWidget);
+    expect(find.text('photo-1.png'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
