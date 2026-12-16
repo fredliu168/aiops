@@ -525,6 +525,7 @@ const _englishLabels = <String, String>{
   '请输入有效端口': 'Enter a valid port',
 
   '星巡 AI 智能运维': 'Xingxun AI',
+  '应用菜单': 'Application menu',
   '系统设置': 'Settings',
   'AI 访问密钥（MCP）': 'AI access key (MCP)',
   '连接服务器后可配置 AI 访问密钥': 'Connect to a server to configure an AI access key',

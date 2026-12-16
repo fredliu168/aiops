@@ -73,6 +73,30 @@ Finder windowContent() => find.byWidgetPredicate(_isWindow);
 Finder allWindows() => find.byWidgetPredicate(_isWindow, skipOffstage: false);
 
 void main() {
+  testWidgets('桌面菜单栏仅显示应用图标，点击图标可进入设置', (tester) async {
+    await openDesktop(tester);
+    final menu = find.byTooltip('应用菜单');
+    expect(menu, findsOneWidget);
+    expect(find.text('星巡 AI 智能运维'), findsNothing);
+    expect(
+      find.descendant(
+        of: menu,
+        matching: find.image(const AssetImage('assets/app_icon.png')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: menu, matching: find.byIcon(Icons.arrow_drop_down)),
+      findsNothing,
+    );
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('系统设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('桌面与外观'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('鼠标移到交通灯上才显示 × − +', (tester) async {
     await openDesktop(tester);
     expect(windowContent(), findsWidgets);

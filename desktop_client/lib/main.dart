@@ -1065,6 +1065,40 @@ class _DesktopHomeState extends State<DesktopHome> {
     ),
   );
 
+  Widget _applicationMenu({double iconSize = 30}) {
+    const icon = AssetImage('assets/app_icon.png');
+    final label = _ui(context, '应用菜单');
+    return MacMenuButton<VoidCallback>(
+      tooltip: label,
+      entries: () => [
+        MacMenuEntry.item(
+          _ui(context, '我的服务器'),
+          onSelected: () => _openSection('servers'),
+        ),
+        MacMenuEntry.item(_ui(context, '系统设置'), onSelected: _openSettings),
+        const MacMenuEntry.divider(),
+        MacMenuEntry.item(
+          _ui(context, '关于'),
+          onSelected: () => showAboutDialog(
+            context: context,
+            applicationName: _ui(context, '星巡 AI 智能运维'),
+            applicationIcon: const Image(image: icon, width: 48, height: 48),
+          ),
+        ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        child: Image(
+          image: icon,
+          width: iconSize,
+          height: iconSize,
+          filterQuality: FilterQuality.medium,
+          semanticLabel: label,
+        ),
+      ),
+    );
+  }
+
   Widget _topBar() => Container(
     height: 76,
     padding: const EdgeInsets.symmetric(horizontal: 28),
@@ -1074,19 +1108,7 @@ class _DesktopHomeState extends State<DesktopHome> {
     ),
     child: Row(
       children: [
-        // 与 web 版一致的品牌标识（web/xingxun.svg 的光栅化版本）。
-        Image.asset(
-          'assets/xingxun.png',
-          width: 32,
-          height: 32,
-          filterQuality: FilterQuality.medium,
-          semanticLabel: '星巡 AI 智能运维',
-        ),
-        const SizedBox(width: 10),
-        const _UiLabel(
-          '星巡 AI 智能运维',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
-        ),
+        _applicationMenu(),
         const SizedBox(width: 24),
         Expanded(
           child: SingleChildScrollView(

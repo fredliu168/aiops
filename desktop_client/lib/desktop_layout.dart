@@ -61,9 +61,8 @@ extension _DesktopLayout on _DesktopHomeState {
   Widget _desktopMenuBar() {
     Widget menu(
       String label,
-      List<MacMenuEntry<VoidCallback>> Function() entries, {
-      bool bold = false,
-    }) {
+      List<MacMenuEntry<VoidCallback>> Function() entries,
+    ) {
       final item = MacMenuButton<VoidCallback>(
         entries: entries,
         onSelected: (action) => action(),
@@ -72,10 +71,7 @@ extension _DesktopLayout on _DesktopHomeState {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           child: Text(
             label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-            ),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
           ),
         ),
       );
@@ -111,26 +107,10 @@ extension _DesktopLayout on _DesktopHomeState {
         child: Container(
           height: 32,
           color: Theme.of(context).colorScheme.surface.withValues(alpha: .52),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Row(
             children: [
-              Image.asset('assets/xingxun.png', width: 19, height: 19),
-              menu(
-                _ui(context, '星巡 AI 智能运维'),
-                () => [
-                  item('我的服务器', () => _openSection('servers')),
-                  MacMenuEntry.divider(),
-                  item('系统设置', _openSettings),
-                  item(
-                    '关于',
-                    () => showAboutDialog(
-                      context: context,
-                      applicationName: _ui(context, '星巡 AI 智能运维'),
-                    ),
-                  ),
-                ],
-                bold: true,
-              ),
+              _applicationMenu(iconSize: 23),
               menu(_ui(context, '编辑'), () {
                 final focused = FocusManager.instance.primaryFocus?.context;
                 final copy = focused == null

@@ -19,7 +19,7 @@ class _Api extends Fake implements ServerApi {
 }
 
 void main() {
-  testWidgets('顶部栏使用与 web 版一致的品牌标识', (tester) async {
+  testWidgets('标准模式使用新版应用图标，点击可打开应用菜单', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -44,11 +44,18 @@ void main() {
       (w) =>
           w is Image &&
           w.image is AssetImage &&
-          (w.image as AssetImage).assetName == 'assets/xingxun.png',
+          (w.image as AssetImage).assetName == 'assets/app_icon.png',
     );
     expect(logo, findsOneWidget);
     // 之前的通用图标不应再出现在顶部栏。
     expect(find.byIcon(Icons.auto_awesome), findsNothing);
+    await tester.tap(logo);
+    await tester.pumpAndSettle();
+    expect(find.text('关于'), findsOneWidget);
+    await tester.tap(find.text('关于'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AboutDialog), findsOneWidget);
+    expect(logo, findsNWidgets(2));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
