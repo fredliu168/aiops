@@ -1242,7 +1242,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(width: 18),
-        const _MenuClock(),
+        const _SidebarCalendarClock(),
         const SizedBox(width: 20),
         if (_api != null) _accountButton(),
       ],

@@ -95,6 +95,7 @@ extension _DesktopLayout on _DesktopHomeState {
         title: const _UiLabel('使用帮助'),
         content: Text(
           '点击桌面上的「我的服务器」打开服务器列表。拖动服务器图标或日历可调整位置，右键桌面可还原图标位置。\n'
+          '点击日历卡片或顶栏时钟即可打开或恢复日历，查看日期时也能操作其他窗口。\n'
           '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小。点击桌面空白处最小化全部窗口，点击 Dock 图标恢复。\n'
           '单击选中，再单击一次改名。双击或回车打开。${modifier}C 复制到本机，${modifier}V 粘贴上传，Tab 补全路径。\n'
           '从「显示」更换壁纸和切换深浅色。在 Dock 的「系统配置」中可复制 MCP 地址和配置。'
@@ -167,7 +168,7 @@ extension _DesktopLayout on _DesktopHomeState {
                   for (final w
                       in _desktopWindows.currentState?.windows ??
                           <_DesktopWindow>[])
-                    item(_desktopWindowTitle(w.section), () {
+                    item(w.title, () {
                       _desktopWindows.currentState?.focus(w);
                     }),
                   for (final entry in _editorTitles.keys)
@@ -191,7 +192,9 @@ extension _DesktopLayout on _DesktopHomeState {
                 ),
               ),
               const SizedBox(width: 8),
-              const _MenuClock(),
+              _MenuClock(
+                onTap: () => _desktopWindows.currentState?.open('calendar'),
+              ),
             ],
           ),
         ),
@@ -207,19 +210,6 @@ extension _DesktopLayout on _DesktopHomeState {
     }
     _updateDesktop(() => _section = section);
   }
-
-  /// 窗口标题：Dock 应用用注册表里的名字，其它（如服务端）用固定名称。
-  String _desktopWindowTitle(String section) => _apps
-      .firstWhere(
-        (a) => a.section == section,
-        orElse: () => (
-          section: section,
-          title: section == 'servers' ? '我的服务器' : section,
-          icon: Icons.dns_outlined,
-          color: brandBlue,
-        ),
-      )
-      .title;
 
   Widget _desktopDock() => Padding(
     padding: const EdgeInsets.only(bottom: 12),
@@ -449,14 +439,15 @@ class _LocalClockState extends State<_LocalClock> with WidgetsBindingObserver {
 }
 
 class _MenuClock extends StatelessWidget {
-  const _MenuClock();
+  const _MenuClock({required this.onTap});
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) => Tooltip(
     message: _ui(context, '打开日历'),
     child: InkWell(
       key: const ValueKey('calendar-clock'),
-      onTap: () => _openCalendar(context),
+      onTap: onTap,
       borderRadius: BorderRadius.circular(6),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),

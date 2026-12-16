@@ -4,11 +4,16 @@ final _desktopOverlayKey = GlobalKey<OverlayState>();
 
 class _DesktopWindow {
   _DesktopWindow(this.id, this.section, this.rect);
-  final int id;
+  final String id;
   final String section;
   String? pageTitle;
   Rect rect;
   bool minimized = false, maximized = false;
+
+  bool get isCalendar => section == 'calendar';
+  String get title => isCalendar
+      ? '日历'
+      : _DesktopLayout._apps.firstWhere((a) => a.section == section).title;
 }
 
 class _DesktopWindows extends StatefulWidget {
@@ -68,7 +73,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
   void didUpdateWidget(_DesktopWindows oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.api != widget.api) {
-      windows.removeWhere((w) => w.section != 'servers');
+      windows.removeWhere((w) => w.section != 'servers' && !w.isCalendar);
       open(widget.section);
     } else if (oldWidget.section != widget.section) {
       open(widget.section);
@@ -79,15 +84,29 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     _activeEditor.value = null;
     setState(() {
       final existing = windows.where((w) => w.section == section).lastOrNull;
-      if (existing != null && !duplicate) {
+      if (existing != null && (!duplicate || existing.isCalendar)) {
         existing.minimized = false;
         windows.remove(existing);
         windows.add(existing);
+      } else if (section == 'calendar') {
+        // 日历由时钟和桌面卡片共用，不切换当前工作区。
+        final area = context.size!;
+        windows.add(
+          _DesktopWindow(
+            'calendar',
+            section,
+            Rect.fromCenter(
+              center: area.center(Offset.zero),
+              width: _calendarSize.width,
+              height: _calendarSize.height,
+            ),
+          ),
+        );
       } else {
         final offset = 24.0 + (windows.length % 5) * 28;
         windows.add(
           _DesktopWindow(
-            nextId++,
+            (nextId++).toString(),
             section,
             Rect.fromLTWH(offset, offset, 980, 620),
           ),
@@ -111,9 +130,13 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     });
   }
 
+  // 最小化保留窗口状态，键盘焦点和 Dock 都跟随最前面的可见窗口。
+  _DesktopWindow? get front =>
+      windows.reversed.where((w) => !w.minimized).firstOrNull;
+
   /// 把「谁在最前面」同步给浏览器（原生网页视图只在最前面时显示）。
   void _publishFront() {
-    final section = windows.where((w) => !w.minimized).lastOrNull?.section;
+    final section = front?.section;
     if (frontDesktopSection.value == section) return;
     // Dock 是窗口层的兄弟组件，等本帧布局完成后再通知它。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -182,11 +205,8 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     final rect = window.maximized
         ? Offset.zero & size
         : fitted(window.rect, size);
-    final title =
-        window.pageTitle ??
-        _DesktopLayout._apps
-            .firstWhere((a) => a.section == window.section)
-            .title;
+    final title = window.pageTitle ?? window.title;
+    final active = window == front;
 
     /// 最大化状态下开始拖动：先还原成普通窗口。
     ///
@@ -201,7 +221,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     }
 
     final panel = _DesktopWindowTitleScope(
-      active: !window.minimized && windows.last == window,
+      active: active,
       onTitleChanged: (title) {
         if (!mounted ||
             !windows.contains(window) ||
@@ -210,16 +230,20 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
         }
         setState(() => window.pageTitle = title);
       },
-      child: widget.builder(window.section),
+      child: window.isCalendar
+          ? _calendarContent()
+          : widget.builder(window.section),
     );
     final content = _MacWindowFrame(
-      key: ValueKey('desktop-window-${window.id}'),
+      key: window.isCalendar
+          ? _calendarKey
+          : ValueKey('desktop-window-${window.id}'),
       titleKey: ValueKey('window-title-${window.id}'),
       title: Text(_ui(context, title)),
       // The macOS compositor excludes foreground paint bounds from native
       // hit testing. A rounded border spans the entire embedded WebKit view.
       borderOnForeground: window.section != 'browser',
-      active: windows.last == window,
+      active: active,
       zoomed: window.maximized,
       onClose: () => setState(() => windows.remove(window)),
       onMinimize: () => setState(() => window.minimized = true),
@@ -231,26 +255,29 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       onMove: (delta) => setState(() {
         window.rect = fitted(window.rect.shift(delta), size);
       }),
-      trailing: IconButton(
-        tooltip: _ui(context, '新建窗口'),
-        icon: window.section == 'files'
-            ? Image.asset(
-                'assets/macos-icons/folder.png',
-                width: 20,
-                height: 20,
-              )
-            : Icon(
-                window.section == 'browser'
-                    ? Icons.open_in_new_rounded
-                    : Icons.add,
-                size: 17,
-              ),
-        onPressed: () => open(window.section, duplicate: true),
-      ),
+      trailing: window.isCalendar
+          ? null
+          : IconButton(
+              tooltip: _ui(context, '新建窗口'),
+              icon: window.section == 'files'
+                  ? Image.asset(
+                      'assets/macos-icons/folder.png',
+                      width: 20,
+                      height: 20,
+                    )
+                  : Icon(
+                      window.section == 'browser'
+                          ? Icons.open_in_new_rounded
+                          : Icons.add,
+                      size: 17,
+                    ),
+              onPressed: () => open(window.section, duplicate: true),
+            ),
       // These panels adapt to the window and own their scroll gestures.
       child:
           const {
             'browser',
+            'calendar',
             'files',
             'image-viewer',
             'playground',
@@ -281,7 +308,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       child: Offstage(
         offstage: window.minimized,
         child: ExcludeFocus(
-          excluding: window.minimized || windows.last != window,
+          excluding: !active,
           child: Listener(
             onPointerDown: (_) => focus(window),
             child: Stack(

@@ -27,18 +27,59 @@ const _weekdays = [
 String _weekday(DateTime date, bool en) =>
     en ? _weekdays[date.weekday - 1] : '星期${'一二三四五六日'[date.weekday - 1]}';
 
-void _openCalendar(BuildContext context) {
-  showMacDialog<void>(
-    context: context,
-    barrierColor: Colors.black.withValues(alpha: .06),
-    builder: (context) => _MacPanelWindow(
-      frameKey: const ValueKey('calendar-window'),
-      title: _ui(context, '日历'),
-      size: const Size(510, 566),
-      child: _LocalClock(
-        dateOnly: true,
-        builder: (today) => LunarCalendar(today: today),
+const _calendarSize = Size(510, 566);
+const _calendarKey = ValueKey('calendar-window');
+
+Widget _calendarContent() => _LocalClock(
+  dateOnly: true,
+  builder: (today) => LunarCalendar(today: today),
+);
+
+/// 侧栏模式没有桌面窗口管理器。让时钟持有浮窗，切换页面时保留日期，
+/// 切换布局时随时钟一起移除。窗口以外的点击直接交给下面的页面。
+class _SidebarCalendarClock extends StatefulWidget {
+  const _SidebarCalendarClock();
+
+  @override
+  State<_SidebarCalendarClock> createState() => _SidebarCalendarClockState();
+}
+
+class _SidebarCalendarClockState extends State<_SidebarCalendarClock> {
+  final portal = OverlayPortalController();
+  bool minimized = false, zoomed = false;
+
+  @override
+  Widget build(BuildContext context) => OverlayPortal(
+    controller: portal,
+    overlayChildBuilder: (context) => Offstage(
+      offstage: minimized,
+      child: ExcludeFocus(
+        excluding: minimized,
+        child: _MovableFileFrame(
+          large: zoomed,
+          maxWidth: _calendarSize.width,
+          maxHeight: _calendarSize.height,
+          builder: (move, _) => _MacWindowFrame(
+            key: _calendarKey,
+            title: const _UiLabel('日历'),
+            onClose: () {
+              zoomed = false;
+              portal.hide();
+            },
+            onMinimize: () => setState(() => minimized = true),
+            zoomed: zoomed,
+            onZoom: () => setState(() => zoomed = !zoomed),
+            onMove: move,
+            child: _calendarContent(),
+          ),
+        ),
       ),
+    ),
+    child: _MenuClock(
+      onTap: () {
+        if (minimized) setState(() => minimized = false);
+        portal.show();
+      },
     ),
   );
 }
@@ -89,7 +130,9 @@ class DesktopCalendarCard extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _openCalendar(context),
+          onTap: () => context
+              .findAncestorStateOfType<_DesktopWindowsState>()
+              ?.open('calendar'),
           child: SizedBox.fromSize(
             size: size,
             child: Padding(
