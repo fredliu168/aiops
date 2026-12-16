@@ -1,8 +1,9 @@
 part of 'main.dart';
 
-/// 播放时覆盖整个客户端。退出后将最后一张的序号交还原窗口。
+/// 播放时覆盖整个客户端。退出后按图片返回，即使后续分页改变了排序也能保留选择。
 class _ImageSlideshow extends StatefulWidget {
   const _ImageSlideshow({
+    required super.key,
     required this.images,
     required this.loader,
     required this.initialIndex,
@@ -20,6 +21,7 @@ class _ImageSlideshow extends StatefulWidget {
 
 class _ImageSlideshowState extends State<_ImageSlideshow>
     with WidgetsBindingObserver {
+  late List<GalleryImage> images = widget.images;
   late int index = widget.initialIndex;
   late int seconds = widget.interval;
   bool playing = true, ready = false, visible = true;
@@ -49,6 +51,19 @@ class _ImageSlideshowState extends State<_ImageSlideshow>
     }
   }
 
+  // 幻灯片在独立路由里，目录继续加载时保留当前帧和计时进度。
+  void updateAlbum(List<GalleryImage> album) {
+    final selected = identical(album, images)
+        ? index
+        : album.indexOf(images[index]);
+    if (selected < 0) return;
+    setState(() {
+      images = album;
+      index = selected;
+    });
+    if (advance == null && ready && playing && images.length > 1) _schedule();
+  }
+
   void _showControls() {
     if (!visible) setState(() => visible = true);
     hide?.cancel();
@@ -62,10 +77,10 @@ class _ImageSlideshowState extends State<_ImageSlideshow>
 
   void _schedule() {
     advance?.cancel();
-    if (!playing || !ready || widget.images.length < 2) return;
+    if (!playing || !ready || images.length < 2) return;
     advance = Timer(Duration(seconds: seconds), () => _step(1));
     // 只预取紧邻的一张，避免每次切换都要等网络和解码。
-    final next = widget.images[(index + 1) % widget.images.length];
+    final next = images[(index + 1) % images.length];
     final loader = widget.loader;
     loader.attach(next);
     unawaited(
@@ -78,11 +93,11 @@ class _ImageSlideshowState extends State<_ImageSlideshow>
   }
 
   void _step(int delta) {
-    if (widget.images.length < 2) return;
+    if (images.length < 2) return;
     advance?.cancel();
     setState(() {
       ready = false;
-      index = (index + delta) % widget.images.length;
+      index = (index + delta) % images.length;
     });
   }
 
@@ -95,7 +110,7 @@ class _ImageSlideshowState extends State<_ImageSlideshow>
   void _exit() {
     advance?.cancel();
     hide?.cancel();
-    Navigator.of(context).pop(index);
+    Navigator.of(context).pop(images[index]);
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
@@ -135,7 +150,7 @@ class _ImageSlideshowState extends State<_ImageSlideshow>
                 onTap: _toggle,
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 300),
-                  child: _slide(widget.images[index]),
+                  child: _slide(images[index]),
                 ),
               ),
               Align(
@@ -161,7 +176,7 @@ class _ImageSlideshowState extends State<_ImageSlideshow>
     image,
     onReady: () {
       // 淡出的旧图可能晚于新图完成加载。只有当前图的首帧可以启动计时。
-      if (widget.images[index] != image) return;
+      if (images[index] != image) return;
       ready = true;
       _schedule();
     },
@@ -176,7 +191,7 @@ class _ImageSlideshowState extends State<_ImageSlideshow>
           color: Colors.white,
           visualDensity: VisualDensity.compact,
         );
-    final multiple = widget.images.length > 1;
+    final multiple = images.length > 1;
     return Padding(
       padding: const EdgeInsets.only(bottom: 26, left: 10, right: 10),
       child: FittedBox(
@@ -193,7 +208,7 @@ class _ImageSlideshowState extends State<_ImageSlideshow>
             children: [
               const SizedBox(width: 6),
               Text(
-                '${index + 1} / ${widget.images.length}',
+                '${index + 1} / ${images.length}',
                 style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
               const SizedBox(width: 12),

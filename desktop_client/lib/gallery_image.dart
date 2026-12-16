@@ -28,11 +28,13 @@ List<GalleryImage> _serverImages(
   return rows.where(_isGalleryRow).map((row) {
     final name = row['name'] as String;
     final target = directory.isEmpty ? name : '$directory/$name';
+    // 大目录里绝大多数照片只会显示缩略图，首次查看原图时再创建传输对象。
+    late final transfer = _FileTransfer.forDownload(api, target);
     return GalleryImage(
       name: name,
       path: prefix.endsWith('/') ? '$prefix$name' : '$prefix/$name',
       size: row['bytes'] as num?,
-      read: _FileTransfer.forDownload(api, target).readGalleryImage,
+      read: () => transfer.readGalleryImage(),
     ).._thumbnail = () => _RemoteThumbnails.of(api).source(target, row);
   }).toList();
 }

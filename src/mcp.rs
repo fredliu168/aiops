@@ -779,6 +779,7 @@ fn execute_tool(app: &App, name: &str, args: &Value) -> io::Result<Value> {
                     path,
                     after,
                     hide_hidden,
+                    folder_preview: false,
                 },
             )
         }

@@ -233,8 +233,36 @@ Future<List<Map<String, dynamic>>> _directoryEntries(
   ValueChanged<Map<String, dynamic>>? onHome,
 }) async {
   final result = <Map<String, dynamic>>[];
-  final cursors = <String>{};
-  String? next;
+  await for (final page in _directoryPages(
+    api,
+    dir,
+    check: check,
+    hideHidden: hideHidden,
+    onHome: onHome,
+  )) {
+    result.addAll(page.entries);
+  }
+  return result;
+}
+
+/// 图库逐页展示，文件管理器的批量操作仍读取完整列表。
+typedef _DirectoryPage = ({
+  List<Map<String, dynamic>> entries,
+  List<String> folders,
+  String? next,
+});
+
+Stream<_DirectoryPage> _directoryPages(
+  ServerApi api,
+  String dir, {
+  required VoidCallback check,
+  required bool hideHidden,
+  ValueChanged<Map<String, dynamic>>? onHome,
+  bool previewFolders = false,
+  String? after,
+}) async* {
+  final cursors = <String>{?after};
+  String? next = after;
   do {
     check();
     final page = await api.call({
@@ -242,16 +270,23 @@ Future<List<Map<String, dynamic>>> _directoryEntries(
       'path': dir.isEmpty ? '.' : dir,
       'after': next,
       'hide_hidden': hideHidden,
+      if (previewFolders && next == null) 'folder_preview': true,
     });
     check();
     onHome?.call(page);
-    result.addAll((page['entries'] as List).cast<Map<String, dynamic>>());
     next = page['next'];
     if (next != null && !cursors.add(next)) {
       throw const FormatException('目录分页游标重复');
     }
+    final preview = page['folder_preview'];
+    yield (
+      entries: (page['entries'] as List).cast<Map<String, dynamic>>(),
+      folders: preview is List
+          ? preview.whereType<String>().toList()
+          : const <String>[],
+      next: next,
+    );
   } while (next != null);
-  return result;
 }
 
 class _FilesPanel extends StatefulWidget {
@@ -321,11 +356,13 @@ class _FilesPanelState extends State<_FilesPanel> {
     loadDragOutDir();
     loadLocalDir();
     FocusManager.instance.addEarlyKeyEventHandler(pathCompletionKey);
+    if (widget.insertPath == null) {
+      openDirectory('');
+      return;
+    }
     run(() async {
       await navigate('');
-      if (widget.insertPath != null &&
-          workspace != null &&
-          workspace!.isNotEmpty) {
+      if (workspace != null && workspace!.isNotEmpty) {
         await navigate(workspace!);
       }
     });
@@ -333,6 +370,7 @@ class _FilesPanelState extends State<_FilesPanel> {
 
   @override
   void dispose() {
+    _navigation?.request.cancel();
     _livePanels.remove(this);
     FocusManager.instance.removeEarlyKeyEventHandler(pathCompletionKey);
     _pasteFocus.dispose();
@@ -347,6 +385,9 @@ class _FilesPanelState extends State<_FilesPanel> {
   }
 
   String? pendingDirectory;
+  ({String path, _ImageRequest request})? _navigation;
+  bool get canNavigate => !busy || _navigation != null;
+  String get navigationPath => _navigation?.path ?? path;
 
   /// 当前目录是否可写：位于工作目录内时可编辑、拖放与右键操作。
   bool get writable => relative != null;
@@ -359,9 +400,23 @@ class _FilesPanelState extends State<_FilesPanel> {
   void openDirectory(String directory) {
     if (busy) {
       pendingDirectory = directory;
+      _navigation?.request.cancel();
       return;
     }
-    run(() => navigate(directory));
+    run(() => _browse(directory));
+  }
+
+  // 只有单纯的目录导航可中断。写入、搜索等操作中的 navigate 仍由 run 串行保护。
+  Future<void> _browse(String dir) async {
+    final request = _ImageRequest(timeoutMessage: '目录读取超时');
+    _navigation = (path: dir, request: request);
+    try {
+      await request.run(() => navigate(dir, request: request));
+    } catch (_) {
+      if (pendingDirectory == null && !cancelled) rethrow;
+    } finally {
+      _navigation = null;
+    }
   }
 
   Future<void> run(Future<void> Function() action) async {
@@ -476,18 +531,45 @@ class _FilesPanelState extends State<_FilesPanel> {
     if (!names.contains(selectionAnchor)) selectionAnchor = null;
   }
 
-  Future<void> navigate(String dir) async {
-    final list = await entries(dir, browse: true);
+  Future<void> navigate(String dir, {_ImageRequest? request}) async {
+    final api = widget.api;
+    void checkCurrent() {
+      check();
+      if (!identical(api, widget.api) ||
+          request != null &&
+              (_navigation?.request != request || pendingDirectory != null)) {
+        throw StateError('操作已取消');
+      }
+    }
+
+    // 列表和工作区标记一起提交，避免过期分页改变当前目录的写入范围。
+    String? root;
+    late String label;
+    Future<List<Map<String, dynamic>>> read(String directory) =>
+        _directoryEntries(
+          api,
+          directory,
+          check: checkCurrent,
+          hideHidden: !hidden,
+          onHome: (page) {
+            root = page['workspace'];
+            label = page['home_label'] ?? '主目录';
+          },
+        );
+
+    final list = await read(dir);
     final ancestors = <String, List<Map<String, dynamic>>>{};
     var parent = '';
     for (final segment in dir.split('/').where((s) => s.isNotEmpty)) {
       if (widget.insertPath == null && !tree.containsKey(parent)) {
-        ancestors[parent] = await entries(parent, browse: true);
+        ancestors[parent] = await read(parent);
       }
       parent = join(parent, segment);
     }
-    check();
+    checkCurrent();
     setState(() {
+      workspace = root;
+      home = label;
       tree.addAll(ancestors);
       tree[dir] = list;
       if (dir == path) {
@@ -1031,7 +1113,7 @@ class _FilesPanelState extends State<_FilesPanel> {
   /// 打开一个条目：目录进入、表格进表格编辑器、压缩包解压、其它走预览。
   Future<void> openEntry(Map<String, dynamic> row, String name) async {
     if (row['kind'] == 'dir') {
-      await navigate(join(path, name));
+      await _browse(join(path, name));
       return;
     }
     if (excelExtension.contains(extensionOf(name))) {
@@ -2310,8 +2392,8 @@ class _FilesPanelState extends State<_FilesPanel> {
   }
 
   void openParent() {
-    if (path.isNotEmpty) {
-      openDirectory((path.split('/')..removeLast()).join('/'));
+    if (navigationPath.isNotEmpty) {
+      openDirectory((navigationPath.split('/')..removeLast()).join('/'));
     }
   }
 
@@ -3069,9 +3151,10 @@ class _FilesPanelState extends State<_FilesPanel> {
     IconData icon,
     VoidCallback? action, {
     bool danger = false,
+    bool navigation = false,
   }) => IconButton(
     tooltip: _ui(context, label),
-    onPressed: busy ? null : action,
+    onPressed: busy && !(navigation && canNavigate) ? null : action,
     icon: Icon(icon, size: 17),
     color: danger
         ? const Color(0xffd74b48)
@@ -3314,7 +3397,9 @@ class _FilesPanelState extends State<_FilesPanel> {
     final writable = relative != null;
     final picked = rows.where((e) => selected.contains(e['name'])).toList();
     final eligible = selectableRows.toList();
-    final crumbs = path.isEmpty ? <String>[] : path.split('/');
+    final crumbs = navigationPath.isEmpty
+        ? <String>[]
+        : navigationPath.split('/');
     final sorted = widget.insertPath == null ? sortedRows : rows;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final colors = Theme.of(context).colorScheme;
@@ -3430,7 +3515,10 @@ class _FilesPanelState extends State<_FilesPanel> {
                 ),
               ),
               TextButton(
-                onPressed: () => setState(() => cancelled = true),
+                onPressed: () {
+                  setState(() => cancelled = true);
+                  _navigation?.request.cancel();
+                },
                 child: const _UiLabel('取消'),
               ),
             ],

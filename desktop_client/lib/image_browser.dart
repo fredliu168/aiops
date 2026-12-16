@@ -33,7 +33,8 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
     keepScrollOffset: false,
   );
   final loader = _GalleryLoader();
-  bool presenting = false;
+  GlobalKey<_ImageSlideshowState>? presentation;
+  bool get presenting => presentation != null;
   double tileSize = 166;
   int columns = 1;
   double rowExtent = 1;
@@ -48,6 +49,21 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
   void initState() {
     super.initState();
     if (index > 0) _reveal();
+  }
+
+  @override
+  void didUpdateWidget(ImageBrowserPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (presenting) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) presentation?.currentState?.updateAlbum(images);
+      });
+    }
+    // 目录追加分页时复用原列表，大小写导致跨页重排时按图片保留选中项和缩放。
+    if (identical(images, oldWidget.initialImages)) return;
+    final selected = images.indexOf(oldWidget.initialImages[index]);
+    index = selected < 0 ? widget.initialIndex : selected;
+    if (!grid) _reveal();
   }
 
   @override
@@ -121,7 +137,7 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
 
   Future<void> _play() async {
     if (presenting) return;
-    presenting = true;
+    final key = presentation = GlobalKey<_ImageSlideshowState>();
     // 侧栏模式下文件浮窗直接插在根 Overlay 中，会盖住 Navigator 的新页面。
     // 临时收起这些窗口，结束播放后恢复原有层次与选择。
     final hideWindows =
@@ -129,30 +145,35 @@ class _ImageBrowserPanelState extends State<ImageBrowserPanel> {
         _floatingEditors.isNotEmpty &&
         !_editorsHidden.value;
     if (hideWindows) _editorsHidden.value = true;
-    int? result;
+    GalleryImage? result;
+    final slides = images;
+    final start = index;
     try {
-      result = await Navigator.of(context, rootNavigator: true).push<int>(
-        PageRouteBuilder<int>(
-          fullscreenDialog: true,
-          transitionDuration: const Duration(milliseconds: 180),
-          reverseTransitionDuration: const Duration(milliseconds: 150),
-          transitionsBuilder: (_, animation, _, child) =>
-              FadeTransition(opacity: animation, child: child),
-          pageBuilder: (_, _, _) => _ImageSlideshow(
-            images: images,
-            initialIndex: index,
-            loader: loader,
-            interval: seconds,
-            onInterval: (value) => seconds = value,
-          ),
-        ),
-      );
+      result = await Navigator.of(context, rootNavigator: true)
+          .push<GalleryImage>(
+            PageRouteBuilder<GalleryImage>(
+              fullscreenDialog: true,
+              transitionDuration: const Duration(milliseconds: 180),
+              reverseTransitionDuration: const Duration(milliseconds: 150),
+              transitionsBuilder: (_, animation, _, child) =>
+                  FadeTransition(opacity: animation, child: child),
+              pageBuilder: (_, _, _) => _ImageSlideshow(
+                key: key,
+                images: slides,
+                initialIndex: start,
+                loader: loader,
+                interval: seconds,
+                onInterval: (value) => seconds = value,
+              ),
+            ),
+          );
     } finally {
-      presenting = false;
+      presentation = null;
       if (hideWindows) _showFloatingEditors();
     }
     if (!mounted) return;
-    _select(result ?? index);
+    final selected = result == null ? index : images.indexOf(result);
+    _select(selected < 0 ? index : selected);
     focus.requestFocus();
   }
 

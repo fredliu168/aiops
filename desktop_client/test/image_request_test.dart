@@ -70,6 +70,44 @@ class _Client extends Fake implements HttpClient {
 }
 
 void main() {
+  testWidgets('刷新和退出图库会中断目录连接，保留共用客户端', (tester) async {
+    final client = _Client();
+    final api = HttpOverrides.runZoned(
+      () => ServerApi(
+        const ServerProfile(
+          id: 'slow',
+          name: 'slow',
+          origin: 'http://localhost',
+        ),
+        '00' * 32,
+      ),
+      createHttpClient: (_) => client,
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ServerGalleryPanel(api: api, serverName: 'slow'),
+      ),
+    );
+    await tester.pump();
+    final first = client.requests.single;
+    await tester.tap(find.byTooltip('刷新'));
+    await tester.pump();
+    expect(first.aborted, isTrue);
+    expect(client.requests, hasLength(2));
+    final response = _Response();
+    client.requests.last.response.complete(response);
+    await tester.pump();
+    expect(response.body.hasListener, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(response.body.hasListener, isFalse);
+    expect(client.closed, isFalse);
+    unawaited(response.body.close());
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('等待响应超时中止请求，重试后收到数据延长等待，关闭预览取消响应流', (tester) async {
     final client = _Client();
     final api = HttpOverrides.runZoned(

@@ -40,7 +40,8 @@ extension _FinderSidebar on _FilesPanelState {
         _ui(context, label),
         icon,
         onTap,
-        active: directory == path,
+        active: directory == navigationPath,
+        navigation: directory != null,
       );
       return directory == null ? row : dropRow(directory, row);
     }
@@ -98,6 +99,7 @@ extension _FinderSidebar on _FilesPanelState {
     Widget icon,
     VoidCallback onTap, {
     required bool active,
+    bool navigation = false,
     Widget? disclosure,
     int depth = 0,
   }) {
@@ -112,7 +114,7 @@ extension _FinderSidebar on _FilesPanelState {
             : null,
       ),
       child: InkWell(
-        onTap: busy ? null : onTap,
+        onTap: busy && !(navigation && canNavigate) ? null : onTap,
         borderRadius: radius,
         child: Row(
           children: [
@@ -160,7 +162,8 @@ extension _FinderSidebar on _FilesPanelState {
           : entryIcon(label, 'dir', size: 20),
       () => openDirectory(dir),
       // 根目录和工作目录在上方快捷入口高亮。
-      active: dir == path && dir.isNotEmpty && dir != workspace,
+      active: dir == navigationPath && dir.isNotEmpty && dir != workspace,
+      navigation: true,
       depth: depth,
       disclosure: treeAction(
         open ? '折叠' : '展开',

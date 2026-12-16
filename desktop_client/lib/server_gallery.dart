@@ -16,13 +16,19 @@ class ServerGalleryPanel extends StatefulWidget {
 }
 
 class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
+  // 只保留当前路径上各级目录的子目录名，不把旧相册或图片数据留在侧栏。
+  final _children = <String, List<String>>{};
   List<String> path = const [];
-  List<String> folders = const [];
-  List<GalleryImage> images = const [];
-  int request = 0;
-  bool loading = true;
+  List<String> folders = [];
+  List<String> siblings = const [];
+  List<GalleryImage> images = [];
+  final _preview = <String>{};
+  String? _after;
+  _ImageRequest? _listing;
+  bool get loading => _listing != null;
   bool showHidden = false;
   String? error;
+  int album = 0;
 
   @override
   void initState() {
@@ -30,55 +36,177 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
     _open(const []);
   }
 
-  Future<void> _open(List<String> destination) async {
-    final id = ++request;
+  @override
+  void didUpdateWidget(ServerGalleryPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.api, oldWidget.api)) {
+      _children.clear();
+      showHidden = false;
+      _open(const []);
+    }
+  }
+
+  @override
+  void dispose() {
+    _listing?.cancel();
+    super.dispose();
+  }
+
+  void _open(List<String> destination) {
+    _listing?.cancel();
     final dir = destination.join('/');
     setState(() {
+      album++;
       path = destination;
-      loading = true;
+      _after = null;
+      _preview.clear();
+      _children.removeWhere(
+        (key, _) => key.isNotEmpty && !dir.startsWith('$key/'),
+      );
+      final parent = path.take(max(0, path.length - 1)).join('/');
+      siblings = path.isEmpty
+          ? const []
+          : (_children[parent] ?? const <String>[])
+                .where(
+                  (name) =>
+                      name != path.last &&
+                      (showHidden || !name.startsWith('.')),
+                )
+                .toList();
+      folders = [];
+      _children[dir] = folders;
+      images = [];
+    });
+    _load();
+  }
+
+  Future<void> _load() async {
+    final request = _ImageRequest(timeoutMessage: '目录读取超时');
+    final dir = path.join('/');
+    setState(() {
       error = null;
-      folders = const [];
-      images = const [];
+      _listing = request;
     });
 
     void check() {
-      if (!mounted || request != id) throw StateError('操作已取消');
+      if (!mounted || _listing != request) throw StateError('操作已取消');
     }
 
     try {
-      final entries = await _directoryEntries(
-        widget.api,
-        dir,
-        hideHidden: !showHidden,
-        check: check,
-      );
-      check();
-      final children = <String>[];
-      for (final row in entries) {
-        final name = row['name'];
-        if (row['kind'] == 'dir' && name is String && _validFileName(name)) {
-          children.add(name);
+      await request.run(() async {
+        await for (final page in _directoryPages(
+          widget.api,
+          dir,
+          hideHidden: !showHidden,
+          check: check,
+          previewFolders: true,
+          after: _after,
+        )) {
+          check();
+          final photos = _serverImages(widget.api, dir, page.entries);
+          final children = <String>[];
+          // 新服务器在首批结果里附带子目录名，旧服务器仍按页发现目录。
+          for (final name in page.folders) {
+            if (_validFileName(name) &&
+                (showHidden || !name.startsWith('.')) &&
+                _preview.add(name)) {
+              children.add(name);
+            }
+          }
+          for (final row in page.entries) {
+            final name = row['name'];
+            if (row['kind'] == 'dir' &&
+                name is String &&
+                _validFileName(name) &&
+                !_preview.remove(name)) {
+              children.add(name);
+            }
+          }
+          _after = page.next;
+          if (children.isEmpty && photos.isEmpty) continue;
+          setState(() {
+            folders = _mergePage(folders, children, (name) => name);
+            _children[dir] = folders;
+            images = _mergePage(images, photos, (photo) => photo.name);
+          });
         }
-      }
-      int byName(String a, String b) {
-        final order = a.toLowerCase().compareTo(b.toLowerCase());
-        return order == 0 ? a.compareTo(b) : order;
-      }
-
-      final photos = _serverImages(widget.api, dir, entries)
-        ..sort((a, b) => byName(a.name, b.name));
-      setState(() {
-        folders = children..sort(byName);
-        images = photos;
-        loading = false;
       });
     } catch (e) {
-      if (!mounted || request != id) return;
-      setState(() {
-        loading = false;
-        error = e.toString().replaceFirst('Bad state: ', '');
-      });
+      if (!mounted || _listing != request) return;
+      error = e.toString().replaceFirst('Bad state: ', '');
+    } finally {
+      if (mounted && _listing == request) setState(() => _listing = null);
     }
+  }
+
+  // 服务器按原始文件名分页，图库忽略大小写。通常只需追加，跨页乱序才归并。
+  List<T> _mergePage<T>(
+    List<T> current,
+    List<T> page,
+    String Function(T) name,
+  ) {
+    if (page.isEmpty) return current;
+    int compare(T a, T b) {
+      final left = name(a), right = name(b);
+      final byName = left.toLowerCase().compareTo(right.toLowerCase());
+      return byName == 0 ? left.compareTo(right) : byName;
+    }
+
+    page.sort(compare);
+    if (current.isEmpty || compare(current.last, page.first) <= 0) {
+      return current..addAll(page);
+    }
+    final merged = <T>[];
+    var i = 0;
+    for (final entry in page) {
+      while (i < current.length && compare(current[i], entry) <= 0) {
+        merged.add(current[i++]);
+      }
+      merged.add(entry);
+    }
+    return merged..addAll(current.skip(i));
+  }
+
+  Future<void> _goToFolder() async {
+    final form = GlobalKey<FormState>();
+    var value = '/${path.join('/')}';
+    List<String> segments() =>
+        value.split('/').where((s) => s.isNotEmpty).toList();
+    final destination = await showMacDialog<List<String>>(
+      context: context,
+      builder: (ctx) {
+        void submit() {
+          if (form.currentState!.validate()) Navigator.pop(ctx, segments());
+        }
+
+        return MacDialog(
+          title: const _UiLabel('转到目录'),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              key: const Key('gallery-location'),
+              autofocus: true,
+              initialValue: value,
+              decoration: InputDecoration(labelText: _ui(ctx, '工作目录')),
+              onChanged: (text) => value = text,
+              onFieldSubmitted: (_) => submit(),
+              validator: (_) =>
+                  value.isNotEmpty && segments().every(_validFileName)
+                  ? null
+                  : _ui(ctx, '请输入工作目录内的路径'),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const _UiLabel('取消'),
+            ),
+            FilledButton(onPressed: submit, child: const _UiLabel('前往')),
+          ],
+        );
+      },
+    );
+    if (mounted && destination != null) _open(destination);
   }
 
   @override
@@ -97,7 +225,7 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
                 return Flex(
                   direction: narrow ? Axis.vertical : Axis.horizontal,
                   children: [
-                    if (folders.isNotEmpty)
+                    if (folders.isNotEmpty || siblings.isNotEmpty)
                       SizedBox(
                         width: narrow ? null : 184,
                         height: narrow ? 44 : null,
@@ -112,8 +240,33 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
                                 : Axis.vertical,
                             padding: const EdgeInsets.all(5),
                             itemExtent: narrow ? 142 : 34,
-                            itemCount: folders.length,
-                            itemBuilder: (_, index) => _folder(folders[index]),
+                            itemCount:
+                                folders.length +
+                                (siblings.isEmpty ? 0 : 1 + siblings.length),
+                            itemBuilder: (_, index) {
+                              if (index < folders.length) {
+                                return _folder(folders[index]);
+                              }
+                              if (index == folders.length) {
+                                return const Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Padding(
+                                    padding: EdgeInsets.only(left: 10),
+                                    child: _UiLabel(
+                                      '同级目录',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: muted,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }
+                              return _folder(
+                                siblings[index - folders.length - 1],
+                                sibling: true,
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -193,6 +346,11 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
           ),
         ),
         IconButton(
+          tooltip: _ui(context, '转到目录'),
+          onPressed: _goToFolder,
+          icon: const Icon(Icons.drive_file_move_outline, size: 19),
+        ),
+        IconButton(
           tooltip: _ui(context, '显示隐藏项'),
           isSelected: showHidden,
           onPressed: () {
@@ -215,11 +373,11 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
     ),
   );
 
-  Widget _folder(String name) => Tooltip(
+  Widget _folder(String name, {bool sibling = false}) => Tooltip(
     message: name,
     child: InkWell(
-      key: ValueKey('gallery-folder-$name'),
-      onTap: () => _open([...path, name]),
+      key: ValueKey(sibling ? 'gallery-sibling-$name' : 'gallery-folder-$name'),
+      onTap: () => _open([...path.take(path.length - (sibling ? 1 : 0)), name]),
       borderRadius: BorderRadius.circular(6),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -242,10 +400,34 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
   );
 
   Widget _content() {
-    if (loading) return const Center(child: CircularProgressIndicator());
     if (images.isNotEmpty) {
-      return ImageBrowserPanel(key: ObjectKey(images), initialImages: images);
+      return Column(
+        children: [
+          Expanded(
+            child: ImageBrowserPanel(
+              key: ValueKey(album),
+              initialImages: images,
+            ),
+          ),
+          if (loading) const LinearProgressIndicator(minHeight: 2),
+          if (error != null)
+            Row(
+              children: [
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _ui(context, error!),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                TextButton(onPressed: _load, child: const _UiLabel('重试')),
+              ],
+            ),
+        ],
+      );
     }
+    if (loading) return const Center(child: CircularProgressIndicator());
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(12),
@@ -265,14 +447,11 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
             ),
             if (error != null) ...[
               Text(
-                error!,
+                _ui(context, error!),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 12),
               ),
-              TextButton(
-                onPressed: () => _open(path),
-                child: const _UiLabel('重试'),
-              ),
+              TextButton(onPressed: _load, child: const _UiLabel('重试')),
             ] else if (folders.isNotEmpty)
               const _UiLabel(
                 '选择子目录查看图片',

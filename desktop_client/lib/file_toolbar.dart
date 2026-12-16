@@ -37,9 +37,9 @@ extension _FinderToolbar on _FilesPanelState {
                 color: Theme.of(context).hintColor,
               ),
             TextButton(
-              onPressed: busy
-                  ? null
-                  : () => openDirectory(crumbs.take(i).join('/')),
+              onPressed: canNavigate
+                  ? () => openDirectory(crumbs.take(i).join('/'))
+                  : null,
               style: TextButton.styleFrom(
                 minimumSize: const Size(0, 28),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -185,7 +185,7 @@ extension _FinderToolbar on _FilesPanelState {
                 child: _field(
                   location,
                   '转到目录',
-                  () => navigate(resolvePath(location.text)),
+                  () => _browse(resolvePath(location.text)),
                   focus: locationFocus,
                   action: '转到目录',
                 ),
@@ -405,8 +405,13 @@ extension _FinderToolbar on _FilesPanelState {
                 Icons.vertical_split_outlined,
                 () => updateFiles(() => showTree = !treeVisible),
               ),
-            if (path.isNotEmpty && (width >= 385 || picked.isEmpty))
-              tool('上一级', Icons.arrow_upward_rounded, openParent),
+            if (navigationPath.isNotEmpty && (width >= 385 || picked.isEmpty))
+              tool(
+                '上一级',
+                Icons.arrow_upward_rounded,
+                openParent,
+                navigation: true,
+              ),
             tool('刷新', Icons.refresh_rounded, () => openDirectory(path)),
             if (showFileColumns(width))
               tool(

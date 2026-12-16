@@ -161,6 +161,7 @@ async fn call(
                                 path,
                                 after,
                                 hide_hidden,
+                                folder_preview: false,
                             },
                         )?;
                         page["home_label"] = json!(worker.home_label);
@@ -279,6 +280,8 @@ enum Operation {
     Page {
         #[serde(default)]
         hide_hidden: bool,
+        #[serde(default)]
+        folder_preview: bool,
         path: String,
         after: Option<String>,
     },
@@ -713,27 +716,67 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
             Ok(json!({"offset":next}))
         }
         Operation::Page { .. } | Operation::List { .. } => {
-            let mut entries = std::collections::BTreeMap::new();
-            let paging = matches!(op, Operation::Page { .. });
+            const PAGE_SIZE: usize = 100;
+            let mut names = std::collections::BTreeSet::new();
+            let mut folders = std::collections::BTreeSet::new();
+            let (paging, after, hide_hidden, preview) = match &op {
+                Operation::Page {
+                    after,
+                    hide_hidden,
+                    folder_preview,
+                    ..
+                } => (
+                    true,
+                    after.as_ref(),
+                    *hide_hidden,
+                    *folder_preview && after.is_none(),
+                ),
+                _ => (false, None, false, false),
+            };
+            // read_dir is unordered. Select a page plus one lookahead name
+            // before stat and JSON encoding, so later pages pay those costs once.
             for item in root.read_dir(path)? {
                 let item = item?;
                 let name = item
                     .file_name()
                     .into_string()
                     .map_err(|_| io::Error::other("文件名不是 UTF-8"))?;
-                if (matches!(
-                    &op,
-                    Operation::Page {
-                        hide_hidden: true,
-                        ..
-                    }
-                ) && name.starts_with('.'))
+                if (hide_hidden && name.starts_with('.'))
                     || name.starts_with(".api-part-")
                     || name.starts_with(".api-ssh")
-                    || matches!(&op,Operation::Page {after:Some(cursor),..} if &name<=cursor)
+                    || after.is_some_and(|cursor| &name <= cursor)
                 {
                     continue;
                 }
+                // Let the gallery navigate even when every folder sorts after
+                // thousands of files. file_type does not follow symlinks.
+                if preview && item.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    folders.insert(name.clone());
+                    if folders.len() > PAGE_SIZE {
+                        folders.pop_last();
+                    }
+                }
+                if paging
+                    && names.len() > PAGE_SIZE
+                    && names.last().is_some_and(|last| last <= &name)
+                {
+                    continue;
+                }
+                names.insert(name);
+                if paging && names.len() > PAGE_SIZE + 1 {
+                    names.pop_last();
+                }
+                if !paging && names.len() > 4096 {
+                    return Err(io::Error::other("请使用分页接口"));
+                }
+            }
+            let more = paging && names.len() > PAGE_SIZE;
+            if more {
+                names.pop_last();
+            }
+            let next = more.then(|| names.last().unwrap().clone());
+            let mut rows = Vec::with_capacity(names.len());
+            for name in names {
                 let m = root.symlink_metadata(path.join(&name))?;
                 let modified = m
                     .modified()?
@@ -759,24 +802,17 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
                 {
                     entry["modified_ns"] = json!(ns);
                 }
-                entries.insert(name, entry);
-                if paging && entries.len() > 101 {
-                    entries.pop_last();
-                }
-                if !paging && entries.len() > 4096 {
-                    return Err(io::Error::other("请使用分页接口"));
-                }
+                rows.push(entry);
             }
-            let more = paging && entries.len() > 100;
-            if more {
-                entries.pop_last();
-            }
-            let next = more.then(|| entries.last_key_value().unwrap().0.clone());
-            let rows: Vec<_> = entries.into_values().collect();
             if paging {
-                Ok(json!({"entries":rows,"next":next}))
+                let mut result = json!({"next": next});
+                result["entries"] = Value::Array(rows);
+                if preview {
+                    result["folder_preview"] = json!(folders);
+                }
+                Ok(result)
             } else {
-                Ok(json!(rows))
+                Ok(Value::Array(rows))
             }
         }
         Operation::Mkdir { .. } => {
@@ -1640,4 +1676,114 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Client API listening on {}", listener.local_addr()?);
     axum::serve(listener, api).await?;
     Ok(())
+}
+
+#[cfg(test)]
+fn directory_test_app() -> App {
+    let home_path = env::temp_dir().join(format!("directory-pages-{}", random_id()));
+    fs::create_dir(&home_path).unwrap();
+    let root = Dir::open_ambient_dir(&home_path, cap_std::ambient_authority()).unwrap();
+    App {
+        db: sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap(),
+        secret: [0; 32],
+        transfers: Mutex::default(),
+        home: root.try_clone().unwrap(),
+        home_path,
+        workspace: None,
+        home_label: String::new(),
+        challenges: Mutex::default(),
+        tickets: Mutex::default(),
+        live_terminals: Mutex::default(),
+        root,
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn directory_pages_are_ordered_exclusive_and_match_list_metadata() {
+    let app = directory_test_app();
+    let root = &app.root;
+    for i in (0..198).rev() {
+        root.write(format!("photo-{i:03}.jpg"), b"abc").unwrap();
+    }
+    root.create_dir("album").unwrap();
+    root.symlink("photo-000.jpg", "z-link").unwrap();
+    for name in [".hidden.jpg", ".api-part-1", ".api-ssh"] {
+        root.create(name).unwrap();
+    }
+    let page = |after: Option<&str>, hide_hidden| {
+        execute(
+            &app,
+            root,
+            Operation::Page {
+                path: ".".into(),
+                after: after.map(str::to_owned),
+                hide_hidden,
+                folder_preview: false,
+            },
+        )
+        .unwrap()
+    };
+
+    let first = page(None, true);
+    assert_eq!(first["next"], "photo-098.jpg");
+    let last = page(first["next"].as_str(), true);
+    assert!(last["next"].is_null());
+    let mut rows = Vec::new();
+    for batch in [&first, &last] {
+        let entries = batch["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 100);
+        rows.extend_from_slice(entries);
+    }
+    assert_eq!(rows[0]["kind"], "dir");
+    for (i, row) in rows[1..199].iter().enumerate() {
+        assert_eq!(row["name"], format!("photo-{i:03}.jpg"));
+        assert_eq!(row["kind"], "file");
+        assert_eq!(row["bytes"], 3);
+        assert!(row["modified_ns"].is_u64());
+        assert_eq!(row["permissions"].as_str().unwrap().len(), 9);
+    }
+    assert_eq!(rows[199]["kind"], "other");
+    assert_eq!(
+        page(Some("z-link"), true),
+        json!({"entries": [], "next": null})
+    );
+    assert_eq!(page(None, false)["entries"][0]["name"], ".hidden.jpg");
+    let all = execute(&app, root, Operation::List { path: ".".into() }).unwrap();
+    assert_eq!(all[0]["name"], ".hidden.jpg");
+    assert_eq!(all.as_array().unwrap()[1..], rows);
+    app.root.remove_open_dir_all().unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn first_page_previews_later_folders_without_changing_the_file_cursor() {
+    let app = directory_test_app();
+    let root = &app.root;
+    for i in 0..201 {
+        root.create(format!("photo-{i:03}.jpg")).unwrap();
+    }
+    for i in (0..105).rev() {
+        root.create_dir(format!("z-album-{i:03}")).unwrap();
+    }
+    root.symlink("z-album-000", "alias").unwrap();
+    for name in [".hidden", ".api-part-1", ".api-ssh"] {
+        root.create_dir(name).unwrap();
+    }
+    let page = |request| execute(&app, root, serde_json::from_value(request).unwrap()).unwrap();
+    let mut request = json!({"op": "page", "path": ".", "hide_hidden": true});
+    let normal = page(request.clone());
+    assert!(normal.get("folder_preview").is_none());
+    request["folder_preview"] = json!(true);
+    let first = page(request.clone());
+    assert_eq!(first["entries"], normal["entries"]);
+    assert_eq!(first["next"], normal["next"]);
+    let expected: Vec<_> = (0..100).map(|i| format!("z-album-{i:03}")).collect();
+    assert_eq!(first["folder_preview"], json!(expected));
+    request["after"] = first["next"].clone();
+    assert!(page(request.clone()).get("folder_preview").is_none());
+    request["after"] = Value::Null;
+    request["hide_hidden"] = json!(false);
+    assert_eq!(page(request)["folder_preview"][0], ".hidden");
+    app.root.remove_open_dir_all().unwrap();
 }
