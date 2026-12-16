@@ -1,15 +1,35 @@
 part of 'main.dart';
 
+/// 文件管理已加载的目录快照。目录相对工作区，图片保持文件列表的排序。
+class GalleryAlbum {
+  const GalleryAlbum({
+    required this.images,
+    required this.index,
+    required this.startInGrid,
+    required this.directory,
+    required this.folders,
+    required this.showHidden,
+  });
+
+  final List<GalleryImage> images;
+  final int index;
+  final bool startInGrid, showHidden;
+  final String directory;
+  final List<String> folders;
+}
+
 /// 从当前连接的工作目录进入，目录和下载均使用相同的相对路径。
 class ServerGalleryPanel extends StatefulWidget {
   const ServerGalleryPanel({
     super.key,
     required this.api,
     required this.serverName,
+    this.initialAlbum,
   });
 
   final ServerApi api;
   final String serverName;
+  final GalleryAlbum? initialAlbum;
 
   @override
   State<ServerGalleryPanel> createState() => _ServerGalleryPanelState();
@@ -29,21 +49,30 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
   bool showHidden = false;
   String? error;
   int album = 0;
+  int initialIndex = 0;
+  bool startInGrid = true;
 
   @override
   void initState() {
     super.initState();
-    _open(const []);
+    _start();
   }
 
   @override
   void didUpdateWidget(ServerGalleryPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(widget.api, oldWidget.api)) {
-      _children.clear();
-      showHidden = false;
-      _open(const []);
+    if (!identical(widget.api, oldWidget.api) ||
+        widget.initialAlbum != oldWidget.initialAlbum) {
+      _start();
     }
+  }
+
+  void _start() {
+    _children.clear();
+    final initial = widget.initialAlbum;
+    showHidden = initial?.showHidden ?? false;
+    final dir = initial?.directory ?? '';
+    _open(dir.isEmpty ? const [] : dir.split('/'), initial: initial);
   }
 
   @override
@@ -52,11 +81,15 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
     super.dispose();
   }
 
-  void _open(List<String> destination) {
+  void _open(List<String> destination, {GalleryAlbum? initial}) {
     _listing?.cancel();
     final dir = destination.join('/');
     setState(() {
       album++;
+      _listing = null;
+      error = null;
+      initialIndex = initial?.index ?? 0;
+      startInGrid = initial?.startInGrid ?? true;
       path = destination;
       _after = null;
       _preview.clear();
@@ -73,11 +106,11 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
                       (showHidden || !name.startsWith('.')),
                 )
                 .toList();
-      folders = [];
+      folders = initial?.folders ?? [];
       _children[dir] = folders;
-      images = [];
+      images = initial?.images ?? [];
     });
-    _load();
+    if (initial == null) _load();
   }
 
   Future<void> _load() async {
@@ -407,6 +440,8 @@ class _ServerGalleryPanelState extends State<ServerGalleryPanel> {
             child: ImageBrowserPanel(
               key: ValueKey(album),
               initialImages: images,
+              initialIndex: initialIndex,
+              startInGrid: startInGrid,
             ),
           ),
           if (loading) const LinearProgressIndicator(minHeight: 2),

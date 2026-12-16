@@ -2833,10 +2833,11 @@ class _FilesPanelState extends State<_FilesPanel> {
   void browseImages({String? start}) {
     final base = relative;
     if (base == null) return;
+    final entries = sortedRows;
     final images = _serverImages(
       widget.api,
       base,
-      sortedRows,
+      entries,
       displayDirectory: home == '/' ? '/$path' : join(home, path),
     );
     if (images.isEmpty) return;
@@ -2847,6 +2848,13 @@ class _FilesPanelState extends State<_FilesPanel> {
       images: images,
       initialIndex: index,
       startInGrid: start == null,
+      directory: base,
+      showHidden: hidden,
+      folders: [
+        for (final row in entries)
+          if (row case {'kind': 'dir', 'name': String name})
+            if (_validFileName(name) && (hidden || !name.startsWith('.'))) name,
+      ],
     );
   }
 

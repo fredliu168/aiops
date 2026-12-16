@@ -23,6 +23,7 @@ class _GalleryApi extends ServerApi {
       );
 
   final downloads = <String>[];
+  final pages = <String>[];
   bool online = false;
 
   @override
@@ -40,6 +41,15 @@ class _GalleryApi extends ServerApi {
       downloads.add(file['path'] as String);
       if (!online) throw StateError('连接已断开');
       return {'token': 'gallery'};
+    }
+    if (op['op'] == 'page') {
+      pages.add(op['path'] as String);
+      return {
+        'entries': [
+          if (op['path'] == 'album/folder.png')
+            {'kind': 'file', 'name': 'nested.jpg', 'bytes': 42},
+        ],
+      };
     }
     if (op['op'] != 'home') return <String, dynamic>{};
     return {
@@ -109,7 +119,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.descendant(
-        of: find.byKey(const ValueKey('file-window-title')),
+        of: find.byType(ImageBrowserPanel),
         matching: find.text('a.PNG'),
       ),
       findsOneWidget,
@@ -124,6 +134,55 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('gallery-grid')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('文件管理复用已最小化的 Dock 图库，切换图片和网格后仍可浏览相对目录', (tester) async {
+    final api = _GalleryApi();
+    addTearDown(api.shutdown);
+    await _openAlbum(tester, api);
+    await tester.tap(find.byKey(const Key('dock-image-viewer')));
+    await tester.pumpAndSettle();
+    final gallery = find.byType(ServerGalleryPanel, skipOffstage: false);
+    final state = tester.state(gallery);
+    await tester.tap(find.byTooltip('最小化').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(find.byType(ServerGalleryPanel), findsNothing);
+
+    for (final name in ['b.jpg', 'c.webp']) {
+      await tester.tap(find.byKey(const Key('dock-files')));
+      await tester.pumpAndSettle();
+      await openRow(tester, find.widgetWithText(ListTile, name));
+      await tester.pumpAndSettle();
+      expect(frontDesktopSection.value, 'image-viewer');
+      expect(tester.state(gallery), same(state));
+      expect(find.byType(FileImageWindow), findsNothing);
+      expect(find.byKey(const Key('gallery-strip')), findsOneWidget);
+      expect(
+        find.descendant(of: gallery, matching: find.text(name)),
+        findsOneWidget,
+      );
+    }
+
+    await tester.tap(find.byKey(const Key('dock-files')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('浏览图片'));
+    await tester.pumpAndSettle();
+    expect(tester.state(gallery), same(state));
+    expect(find.byKey(const Key('gallery-grid')), findsOneWidget);
+    expect(
+      find.image(const AssetImage('assets/macos-icons/image-viewer.png')),
+      findsOneWidget,
+    );
+    expect(api.pages, ['.'], reason: '文件管理已有当前目录，不重复请求');
+    await tester.tap(find.byKey(const Key('gallery-folder-folder.png')));
+    await tester.pumpAndSettle();
+    expect(find.text('nested.jpg'), findsWidgets);
+    await tester.tap(
+      find.descendant(of: gallery, matching: find.byTooltip('上一级')),
+    );
+    await tester.pumpAndSettle();
+    expect(api.pages, ['.', 'album/folder.png', 'album']);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -176,7 +235,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(filesWindows(), findsNothing);
-    expect(find.byType(FileImageWindow), findsOneWidget);
+    expect(find.byType(ServerGalleryPanel), findsOneWidget);
     api.online = true;
     api.downloads.clear();
     await tester.runAsync(() async {

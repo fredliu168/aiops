@@ -11,7 +11,7 @@ void main() {
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',
   );
 
-  testWidgets('桌面图片窗口能单独最小化，Dock 恢复时保留原有状态', (tester) async {
+  testWidgets('桌面打开图片复用图片浏览，始终只有一个 Dock 图标，最小化恢复保留状态', (tester) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -22,58 +22,61 @@ void main() {
     final context = tester.element(
       find.byKey(const ValueKey('desktop-surface')),
     );
-    for (final name in ['first.png', 'second.png']) {
-      openImageFileWindow(context, name: name, path: '/$name', bytes: bytes);
-      await tester.pump(const Duration(milliseconds: 300));
-    }
-    final second = find.byWidgetPredicate(
-      (w) => w is FileImageWindow && w.name == 'second.png',
-    );
-    final dots = find.byWidgetPredicate((widget) {
-      final key = widget.key;
-      return key is ValueKey<String> &&
-          key.value.startsWith('dock-editor-indicator-');
-    });
-    void expectWhiteDots(int count) {
-      expect(dots, findsNWidgets(count));
-      for (final dot in tester.widgetList<Container>(dots)) {
-        expect((dot.decoration as BoxDecoration).color, Colors.white);
-      }
+    final dock = find.byKey(const ValueKey('dock-image-viewer'));
+    final browser = find.byType(ImageBrowserPanel);
+    final frame = find.byKey(const ValueKey('desktop-window-0'));
+    Color? indicator() {
+      final dot = tester.widget<Container>(
+        find.byKey(const ValueKey('dock-indicator-image-viewer')),
+      );
+      return (dot.decoration as BoxDecoration).color;
     }
 
-    expectWhiteDots(2);
-    final state = tester.state(second);
-    final frame = find.descendant(
-      of: second,
-      matching: find.byKey(const ValueKey('file-window-frame')),
-    );
+    for (final name in ['first.png', 'second.png']) {
+      openImageFileWindow(
+        name == 'first.png' ? context : tester.element(dock),
+        name: name,
+        path: '/$name',
+        bytes: bytes,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(frame, findsOneWidget);
+      expect(browser, findsOneWidget);
+      expect(find.text(name), findsOneWidget);
+      expect(frontDesktopSection.value, 'image-viewer');
+      expect(find.byType(FileImageWindow, skipOffstage: false), findsNothing);
+      expect(find.byTooltip(name), findsNothing);
+      expect(
+        find.image(const AssetImage('assets/macos-icons/image-viewer.png')),
+        findsOneWidget,
+      );
+      expect(indicator(), Colors.white);
+    }
+    final state = tester.state(browser);
     final initial = tester.getRect(frame);
-    await tester.tap(
-      find.descendant(of: second, matching: find.byTooltip('最小化')),
-    );
+    await tester.tap(find.byTooltip('最小化'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 130));
     expect(tester.getRect(frame).width, inExclusiveRange(0, initial.width));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(second, findsNothing);
-    expectWhiteDots(2);
-    expect(find.byType(FileImageWindow), findsOneWidget);
-    await tester.tap(find.byTooltip('second.png'));
+    expect(browser, findsNothing);
+    expect(indicator(), Colors.white);
+    await tester.tap(dock);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.state(second), same(state));
+    expect(tester.state(browser), same(state));
     expect(tester.getRect(frame), initial);
-    expect(find.byType(FileImageWindow), findsNWidgets(2));
-    for (var i = 0; i < 2; i++) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump(const Duration(milliseconds: 300));
-      expectWhiteDots(1 - i);
-    }
-    expect(find.byType(FileImageWindow), findsNothing);
+    expect(find.text('second.png'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(browser, findsNothing);
+    expect(dock, findsOneWidget);
+    expect(indicator(), Colors.transparent);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('图片可多开、拖动移动、调整大小并独立关闭', (tester) async {
+  testWidgets('没有 Dock 时图片浮窗可多开、拖动、调整大小并独立关闭', (tester) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

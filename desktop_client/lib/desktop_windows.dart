@@ -6,6 +6,7 @@ class _DesktopWindow {
   _DesktopWindow(this.id, this.section, this.rect);
   final String id;
   final String section;
+  GalleryAlbum? gallery;
   String? pageTitle;
   Rect rect;
   bool minimized = false, maximized = false;
@@ -29,7 +30,7 @@ class _DesktopWindows extends StatefulWidget {
   });
   final String section;
   final ServerApi? api;
-  final Widget Function(String) builder;
+  final Widget Function(_DesktopWindow) builder;
   final VoidCallback onOpenServers;
   final ValueNotifier<Set<String>> openSections;
   @override
@@ -112,7 +113,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     return group;
   }
 
-  void open(String section, {bool duplicate = false}) {
+  void open(String section, {bool duplicate = false, GalleryAlbum? gallery}) {
     _activeEditor.value = null;
     final restored = _unhide(section);
     setState(() {
@@ -145,6 +146,8 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
           ),
         );
       }
+      // 只在打开新内容时替换相册。点击 Dock 恢复时保留当前目录和选择。
+      if (gallery != null) windows.last.gallery = gallery;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || windows.isEmpty) return;
@@ -276,9 +279,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
         }
         setState(() => window.pageTitle = title);
       },
-      child: window.isCalendar
-          ? _calendarContent()
-          : widget.builder(window.section),
+      child: window.isCalendar ? _calendarContent() : widget.builder(window),
     );
     final content = _MacWindowFrame(
       key: window.isCalendar
@@ -301,7 +302,9 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       onMove: (delta) => setState(() {
         window.rect = fitted(window.rect.shift(delta), size);
       }),
-      trailing: window.isCalendar
+      trailing:
+          window.isCalendar ||
+              (window.section == 'image-viewer' && widget.api == null)
           ? null
           : IconButton(
               tooltip: _ui(context, '新建窗口'),

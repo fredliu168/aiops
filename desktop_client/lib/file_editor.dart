@@ -748,23 +748,24 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
   );
 }
 
-/// 图片使用非模态浮层，可与文件管理、编辑器及其他图片同时显示。
+/// 直接打开内存图片时也使用同一个图片浏览入口。
 void openImageFileWindow(
   BuildContext context, {
   required String name,
   required String path,
   required Uint8List bytes,
 }) {
-  _openFloatingEditor(
+  openGalleryWindow(
     context,
-    (_, close) => FileImageWindow(
-      name: name,
-      path: path,
-      bytes: bytes,
-      onClose: () => close(),
-    ),
-    title: name,
-    iconAsset: 'assets/macos-icons/image-viewer.png',
+    images: [
+      GalleryImage(
+        name: name,
+        path: path,
+        size: bytes.length,
+        read: () async => bytes,
+      ),
+    ],
+    initialIndex: 0,
   );
 }
 
@@ -773,8 +774,29 @@ void openGalleryWindow(
   required List<GalleryImage> images,
   required int initialIndex,
   bool startInGrid = false,
+  String directory = '',
+  List<String> folders = const [],
+  bool showHidden = false,
 }) {
   if (images.isEmpty) return;
+  // 从桌面 Overlay 定位窗口管理器，菜单和弹层的 context 可能在窗口树外。
+  final desktop = _desktopOverlayKey.currentContext
+      ?.findAncestorStateOfType<_DesktopWindowsState>();
+  if (desktop != null) {
+    desktop.open(
+      'image-viewer',
+      gallery: GalleryAlbum(
+        images: images,
+        index: initialIndex,
+        startInGrid: startInGrid,
+        directory: directory,
+        folders: folders,
+        showHidden: showHidden,
+      ),
+    );
+    return;
+  }
+  // 侧栏布局没有 Dock，继续使用可独立移动的图片浮窗。
   final first = images[initialIndex];
   _openFloatingEditor(
     context,

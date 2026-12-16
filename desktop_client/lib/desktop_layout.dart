@@ -491,6 +491,8 @@ extension _DesktopLayout on _DesktopHomeState {
                     settings ||
                     section == 'servers' ||
                     section == 'system' ||
+                    (section == 'image-viewer' &&
+                        _openSections.value.contains(section)) ||
                     _activeServer != null;
                 final VoidCallback? open = !enabled
                     ? null

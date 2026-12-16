@@ -924,20 +924,33 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     );
   }
 
-  Widget _serverGallery(ServerApi api) {
+  Widget _serverGallery(ServerApi api, {GalleryAlbum? gallery}) {
     final server = _activeServer!;
     return ServerGalleryPanel(
       key: ObjectKey(api),
       api: api,
+      initialAlbum: gallery,
       serverName: server.name.isEmpty ? server.origin : server.name,
     );
   }
 
-  Widget _desktopPanel(String section) {
+  Widget _desktopPanel(_DesktopWindow window) {
+    final section = window.section;
     final api = _api;
     if (section == 'system') return _systemPanel();
+    if (section == 'image-viewer') {
+      final gallery = window.gallery;
+      if (api != null) return _serverGallery(api, gallery: gallery);
+      if (gallery != null) {
+        return ImageBrowserPanel(
+          key: ObjectKey(gallery),
+          initialImages: gallery.images,
+          initialIndex: gallery.index,
+          startInGrid: gallery.startInGrid,
+        );
+      }
+    }
     if (section == 'servers' || api == null) return _serverPage();
-    if (section == 'image-viewer') return _serverGallery(api);
     return Padding(
       padding:
           const {'shell', 'files', 'overview', 'playground'}.contains(section)

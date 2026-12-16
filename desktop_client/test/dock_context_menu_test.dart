@@ -100,8 +100,10 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Dock 隐藏图片保留窗口状态，退出只移除所选图片', (tester) async {
+  testWidgets('Dock 隐藏图片浏览保留选择，退出关闭窗口并保留常驻图标', (tester) async {
     await _launch(tester);
+    await tester.tap(servers);
+    await _animate(tester);
     final bytes = base64Decode(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',
     );
@@ -112,29 +114,26 @@ void main() {
       openImageFileWindow(context, name: name, path: '/$name', bytes: bytes);
       await _animate(tester);
     }
-    Finder image(String name) => find.byWidgetPredicate(
-      (widget) => widget is FileImageWindow && widget.name == name,
-    );
-    final first = image('one.png');
-    final second = image('two.png');
-    final firstState = tester.state(first);
-    final secondState = tester.state(second);
-    final icon = find.byTooltip('one.png');
-
+    final browser = find.byType(ImageBrowserPanel);
+    final state = tester.state(browser);
+    final icon = find.byKey(const ValueKey('dock-image-viewer'));
+    expect(find.byTooltip('one.png'), findsNothing);
+    expect(find.byTooltip('two.png'), findsNothing);
     await _choose(tester, icon, '隐藏');
-    expect(first, findsNothing);
-    expect(tester.state(second), same(secondState));
+    expect(browser, findsNothing);
+    expect(_dot(tester, 'image-viewer'), Colors.white);
+    expect(frontDesktopSection.value, 'servers');
     await tester.tap(icon);
     await _animate(tester);
-    expect(tester.state(first), same(firstState));
+    expect(tester.state(browser), same(state));
+    expect(find.text('two.png'), findsOneWidget);
 
     await _choose(tester, icon, '退出');
-    expect(icon, findsNothing);
-    expect(firstState.mounted, isFalse);
-    expect(tester.state(second), same(secondState));
-    expect(find.byTooltip('two.png'), findsOneWidget);
-    await _choose(tester, find.byTooltip('two.png'), '退出');
-    expect(find.byType(FileImageWindow), findsNothing);
+    expect(icon, findsOneWidget);
+    expect(state.mounted, isFalse);
+    expect(_dot(tester, 'image-viewer'), Colors.transparent);
+    expect(_dot(tester, 'servers'), Colors.white);
+    expect(frontDesktopSection.value, 'servers');
     await tester.pumpWidget(const SizedBox());
   });
 }
