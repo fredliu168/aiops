@@ -8,7 +8,7 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart'
-    show Factory, defaultTargetPlatform, visibleForTesting;
+    show Factory, SynchronousFuture, defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/gestures.dart'
     show
         HitTestResult,
@@ -69,6 +69,7 @@ import 'network_monitor.dart';
 part 'file_editor.dart';
 part 'files_panel.dart';
 part 'file_list.dart';
+part 'file_thumbnails.dart';
 part 'file_sidebar.dart';
 part 'file_toolbar.dart';
 part 'docker_panel.dart';

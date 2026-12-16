@@ -205,6 +205,7 @@ class _FilesPanelState extends State<_FilesPanel> {
 
   /// 当前 zone 里正在执行的传输任务（没有就是普通操作）。
   FileTransferTask? get task => _zoneTask;
+  final thumbnails = _FileThumbnails();
   final tree = <String, List<Map<String, dynamic>>>{};
   final expanded = <String>{''};
   final selected = <String>{};
@@ -2355,7 +2356,7 @@ class _FilesPanelState extends State<_FilesPanel> {
                   children: [
                     Expanded(
                       child: Center(
-                        child: entryIcon(name, row['kind'], size: 56),
+                        child: fileIcon(row, path, size: 56, grid: true),
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -2900,7 +2901,7 @@ class _FilesPanelState extends State<_FilesPanel> {
         : RegExp(RegExp.escape(text), caseSensitive: false);
     final start = resolvePath(searchBase.text);
     final pending = [start];
-    final found = <String>[];
+    final found = <({String parent, Map<String, dynamic> row})>[];
     var skipped = 0, visited = 0;
     final timer = Stopwatch()..start();
     var limited = false;
@@ -2912,7 +2913,9 @@ class _FilesPanelState extends State<_FilesPanel> {
         for (final item in await entries(dir, browse: true)) {
           final name = item['name'] as String, full = join(dir, name);
           if (item['kind'] == 'dir') pending.add(full);
-          if (item['kind'] == 'file' && pattern.hasMatch(name)) found.add(full);
+          if (item['kind'] == 'file' && pattern.hasMatch(name)) {
+            found.add((parent: dir, row: item));
+          }
           visited++;
           if (found.length >= 200 ||
               visited >= 20000 ||
@@ -2941,10 +2944,11 @@ class _FilesPanelState extends State<_FilesPanel> {
             children: [
               if (limited) const _UiLabel('已达到搜索上限，可缩小搜索范围'),
               if (skipped > 0) Text('跳过 $skipped 个无法读取的目录'),
-              for (final file in found)
+              for (final item in found)
                 ListTile(
-                  title: Text('/$file'),
-                  onTap: () => Navigator.pop(ctx, file),
+                  leading: fileIcon(item.row, item.parent, size: 32),
+                  title: Text('/${join(item.parent, item.row['name'])}'),
+                  onTap: () => Navigator.pop(ctx, item.parent),
                 ),
             ],
           ),
@@ -2958,7 +2962,7 @@ class _FilesPanelState extends State<_FilesPanel> {
       ),
     );
     if (result != null) {
-      await navigate((result.split('/')..removeLast()).join('/'));
+      await navigate(result);
     }
   }
 
@@ -3131,7 +3135,7 @@ class _FilesPanelState extends State<_FilesPanel> {
                           : () => run(() => act(dir ? 'enter' : 'preview')),
                       child: Row(
                         children: [
-                          entryIcon(name, row['kind'], open: open),
+                          fileIcon(row, parent, size: 24),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(

@@ -170,7 +170,7 @@ extension _FinderList on _FilesPanelState {
         child: Row(
           children: [
             if (!wide) const SizedBox(width: 6),
-            entryIcon(name, row['kind'], size: _icon),
+            fileIcon(row, path, size: _icon),
             const SizedBox(width: _gap),
             Expanded(
               child: wide

@@ -38,19 +38,21 @@ class _LocalEntry {
     this.name,
     this.path, {
     required this.isDirectory,
+    required this.isFile,
     this.size = 0,
     this.modified,
   });
 
   final String name;
   final String path;
-  final bool isDirectory;
+  final bool isDirectory, isFile;
   final int size;
   final DateTime? modified;
 }
 
 class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
   late String path = widget.initialDirectory;
+  final thumbnails = _FileThumbnails();
   List<_LocalEntry> entries = [];
   final selected = <String>{};
   String? error;
@@ -79,6 +81,7 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
             name,
             item.path,
             isDirectory: stat.type == FileSystemEntityType.directory,
+            isFile: item is File && stat.type == FileSystemEntityType.file,
             size: stat.size,
             modified: stat.modified,
           ),
@@ -270,6 +273,27 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
     ),
   );
 
+  Widget _localIcon(_LocalEntry entry) {
+    final fallback = Icon(
+      entry.isDirectory
+          ? Icons.folder_outlined
+          : Icons.insert_drive_file_outlined,
+      size: 17,
+      color: entry.isDirectory ? const Color(0xFF4B93F0) : muted,
+    );
+    if (!entry.isFile || !_canPreviewImage(entry.name, entry.size)) {
+      return fallback;
+    }
+    return thumbnails.icon(
+      entry: entry,
+      identity: entry,
+      name: entry.name,
+      read: (_) => _readLocalThumbnail(entry),
+      size: 34,
+      fallback: fallback,
+    );
+  }
+
   Widget _list(bool dark) => Container(
     decoration: BoxDecoration(
       border: Border.all(
@@ -301,13 +325,7 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
                 dense: true,
                 selected: picked,
                 selectedTileColor: paleBlue,
-                leading: Icon(
-                  entry.isDirectory
-                      ? Icons.folder_outlined
-                      : Icons.insert_drive_file_outlined,
-                  size: 17,
-                  color: entry.isDirectory ? const Color(0xFF4B93F0) : muted,
-                ),
+                leading: _localIcon(entry),
                 title: Text(
                   entry.name,
                   maxLines: 1,

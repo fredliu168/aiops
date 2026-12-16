@@ -1,0 +1,239 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:xingxun_desktop/main.dart';
+
+import 'files_cross_window_test.dart' show CrossWindowApi, boot, filesWindows;
+
+class _ThumbnailApi extends CrossWindowApi {
+  _ThumbnailApi(this.png, {this.mixed = false});
+
+  final List<int> png;
+  final bool mixed;
+  final reads = <String>[];
+  int modified = 1;
+
+  @override
+  Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    if (op['op'] == 'read' || op['op'] == 'range') {
+      final path = op['path'] as String;
+      reads.add(path);
+      return {
+        'data': base64Encode(path == 'album/broken.jpg' ? [1, 2, 3] : png),
+      };
+    }
+    if (op['op'] != 'home') return super.call(op, prefix: prefix);
+    return {
+      'workspace': 'work',
+      'home_label': '/data',
+      'entries': <Map<String, dynamic>>[
+        if (op['path'] == '.') ...[
+          {'kind': 'dir', 'name': 'work'},
+          {'kind': 'file', 'name': 'outside.png', 'bytes': png.length},
+        ] else if (op['path'] == 'work')
+          {'kind': 'dir', 'name': 'album'}
+        else ...[
+          {
+            'kind': 'file',
+            'name': 'photo.PNG',
+            'bytes': png.length,
+            'modified': modified,
+          },
+          if (mixed) ...[
+            {'kind': 'file', 'name': 'broken.jpg', 'bytes': 3},
+            {'kind': 'dir', 'name': 'folder.png'},
+            {'kind': 'link', 'name': 'link.png', 'bytes': 14},
+            {
+              'kind': 'file',
+              'name': 'large.png',
+              'bytes': 16 * 1024 * 1024 + 1,
+            },
+            {'kind': 'file', 'name': 'notes.txt', 'bytes': 20},
+            {'kind': 'file', 'name': '../bad.png', 'bytes': 20},
+          ],
+        ],
+      ],
+    };
+  }
+}
+
+class _PendingImagesApi extends CrossWindowApi {
+  final reads = <String>[];
+  final resume = Completer<void>();
+
+  @override
+  Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    if (op['op'] == 'home' && op['path'] == '.') {
+      return {
+        'workspace': '',
+        'home_label': '/data',
+        'entries': <Map<String, dynamic>>[
+          {'kind': 'dir', 'name': 'beta'},
+          for (int i = 0; i < 100; i++)
+            {'kind': 'file', 'name': 'image$i.png', 'bytes': 12},
+        ],
+      };
+    }
+    if (op['op'] == 'read') {
+      reads.add(op['path'] as String);
+      await resume.future;
+      throw StateError('连接中断');
+    }
+    return super.call(op, prefix: prefix);
+  }
+}
+
+Finder _thumbnail(String name) => find.byKey(ValueKey('file-thumbnail-$name'));
+
+// 文件系统和引擎解码在测试时钟之外运行。要等到图片真正显示，排除占位图。
+Future<void> _expectDecoded(WidgetTester tester, String name) async {
+  final image = _thumbnail(name);
+  final raw = find.descendant(of: image, matching: find.byType(RawImage));
+  final placeholder = find.descendant(of: image, matching: find.byType(Image));
+  for (var i = 0; i < 100; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    if (raw.evaluate().isNotEmpty &&
+        placeholder.evaluate().isEmpty &&
+        tester.widget<RawImage>(raw).image != null) {
+      return;
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  fail('未显示 $name 的缩略图');
+}
+
+List<int> _png() => File('assets/macos-icons/pdf.png').readAsBytesSync();
+
+Future<void> _openAlbum(WidgetTester tester, _ThumbnailApi api) async {
+  await boot(tester, api);
+  expect(find.text('outside.png'), findsOneWidget);
+  expect(_thumbnail('outside.png'), findsNothing);
+  expect(api.reads, isEmpty);
+  for (final name in ['work', 'album']) {
+    await tester.tap(
+      find.descendant(
+        of: find.widgetWithText(ListTile, name),
+        matching: find.byTooltip('打开'),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+  await _expectDecoded(tester, 'photo.PNG');
+}
+
+void main() {
+  final platforms = TargetPlatformVariant({
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+  });
+
+  testWidgets('远程缩略图在选择和切换视图时复用，刷新后读取变更的图片', (tester) async {
+    final api = _ThumbnailApi(_png());
+    await _openAlbum(tester, api);
+    expect(api.reads, ['album/photo.PNG']);
+    await tester.tap(_thumbnail('photo.PNG'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 项'), findsOneWidget);
+    await tester.tap(find.byTooltip('图标视图'));
+    await tester.pumpAndSettle();
+    await _expectDecoded(tester, 'photo.PNG');
+    expect(
+      find.ancestor(
+        of: _thumbnail('photo.PNG'),
+        matching: find.byType(GridView),
+      ),
+      findsOneWidget,
+    );
+    expect(api.reads, ['album/photo.PNG']);
+    api.modified++;
+    await tester.tap(
+      find.descendant(of: filesWindows(), matching: find.byTooltip('刷新')),
+    );
+    await tester.pumpAndSettle();
+    await _expectDecoded(tester, 'photo.PNG');
+    expect(api.reads, ['album/photo.PNG', 'album/photo.PNG']);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: platforms);
+
+  testWidgets('损坏图片回退文件图标，跳过目录、链接、无效路径和超大图片', (tester) async {
+    final api = _ThumbnailApi(_png(), mixed: true);
+    await _openAlbum(tester, api);
+    expect(api.reads, unorderedEquals(['album/photo.PNG', 'album/broken.jpg']));
+    for (final name in [
+      'folder.png',
+      'link.png',
+      'large.png',
+      'notes.txt',
+      '../bad.png',
+    ]) {
+      expect(find.widgetWithText(ListTile, name), findsOneWidget);
+      expect(_thumbnail(name), findsNothing);
+    }
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'broken.jpg'),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Image &&
+              w.image == const AssetImage('assets/macos-icons/image.png'),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: platforms);
+
+  testWidgets('快速滚动和切换目录时限制并发，丢弃未开始的图片请求', (tester) async {
+    final api = _PendingImagesApi();
+    await boot(tester, api);
+    expect(api.reads, hasLength(2));
+    // 鼠标拖动文件会触发拖出下载，直接滚动列表模拟快速翻页。
+    final scrollable = Scrollable.of(tester.element(_thumbnail('image0.png')));
+    scrollable.position.jumpTo(1500);
+    await tester.pumpAndSettle();
+    expect(_thumbnail('image0.png'), findsNothing);
+    expect(api.reads, hasLength(2));
+    await tester.tap(find.text('beta').first);
+    await tester.pumpAndSettle();
+    expect(find.text('b.txt'), findsOneWidget);
+    api.resume.complete();
+    await tester.pumpAndSettle();
+    expect(api.reads, hasLength(2));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('本地面板展示图片缩略图并保留单击选中', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('local-thumbnails-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/image.png').writeAsBytesSync(_png());
+    Directory('${dir.path}/folder.png').createSync();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LocalBrowserPanel(
+            initialDirectory: dir.path,
+            remoteCount: 0,
+            onDirectoryChanged: (_) {},
+            onUpload: (_) async {},
+            onDownloadHere: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await _expectDecoded(tester, 'image.png');
+    expect(_thumbnail('folder.png'), findsNothing);
+    await tester.tap(_thumbnail('image.png'));
+    await tester.pump();
+    expect(find.text('已选 1 项'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: platforms);
+}
