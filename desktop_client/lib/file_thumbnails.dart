@@ -132,7 +132,13 @@ class _FileThumbnails {
     }
     try {
       if (!source.active()) throw StateError('已取消');
-      final bytes = await source.read(source.active);
+      final task = source.task = _ImageRequest();
+      final Uint8List bytes;
+      try {
+        bytes = await task.run(() => source.read(source.active));
+      } finally {
+        source.task = null;
+      }
       if (!source.active()) throw StateError('已取消');
       final codec = await decode(
         await ui.ImmutableBuffer.fromUint8List(bytes),
@@ -166,6 +172,7 @@ class _ThumbnailSource {
   final Object identity;
   final Future<Uint8List> Function(bool Function()) read;
   final Object id = Object();
+  _ImageRequest? task;
   int users = 0;
   bool active() => users > 0;
 }
@@ -213,7 +220,7 @@ class _FileThumbnailState extends State<_FileThumbnail> {
 
   @override
   void dispose() {
-    widget.source.users--;
+    if (--widget.source.users == 0) widget.source.task?.cancel();
     super.dispose();
   }
 

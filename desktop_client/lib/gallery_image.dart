@@ -63,6 +63,7 @@ class _GalleryLoader {
   final _waiting = <GalleryImage, Completer<Uint8List>>{};
   final _priority = <GalleryImage>{};
   final _visible = <GalleryImage, int>{};
+  final _requests = <GalleryImage, _ImageRequest>{};
   int _used = 0, _running = 0;
 
   void attach(GalleryImage image) =>
@@ -71,6 +72,7 @@ class _GalleryLoader {
     final count = _visible[image]! - 1;
     if (count == 0) {
       _visible.remove(image);
+      _requests[image]?.cancel();
     } else {
       _visible[image] = count;
     }
@@ -113,7 +115,13 @@ class _GalleryLoader {
 
   Future<Uint8List> _read(GalleryImage image) async {
     if (!_visible.containsKey(image)) throw StateError('已取消');
-    final bytes = await image.read();
+    final request = _requests[image] = _ImageRequest();
+    final Uint8List bytes;
+    try {
+      bytes = await request.run(image.read);
+    } finally {
+      _requests.remove(image);
+    }
     if (bytes.length > galleryImageLimit) throw StateError(_imageTooLarge);
     if (bytes.length <= _budget) {
       while (_used + bytes.length > _budget || _bytes.length >= 32) {

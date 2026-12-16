@@ -114,7 +114,10 @@ class _FileTransfer {
     for (var attempt = 0; attempt < 2; attempt++) {
       token ??=
           (await api.call({'op': 'transfer', 'file': file}))['token'] as String;
-      final req = await api._http.postUrl(api._endpoint('/v1/data'));
+      final req = await _ImageRequest.post(
+        api._http,
+        api._endpoint('/v1/data'),
+      );
       req.followRedirects = false;
       req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       req.headers.set('X-Offset', offset.toString());
@@ -124,12 +127,12 @@ class _FileTransfer {
       if (body != null) req.add(body);
       final res = await req.close();
       if (res.statusCode == 401 && attempt == 0) {
-        await res.drain<void>();
+        await _ImageRequest.body(res).drain<void>();
         token = null;
         continue;
       }
       final buffer = BytesBuilder(copy: false);
-      await for (final bytes in res) {
+      await for (final bytes in _ImageRequest.body(res)) {
         buffer.add(bytes);
         if (buffer.length > chunk) {
           throw const FormatException('文件分块超限');

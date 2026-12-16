@@ -77,8 +77,19 @@ class _PendingImagesApi extends CrossWindowApi {
         ],
       };
     }
+    if (op['op'] == 'home' && op['path'] == 'beta') {
+      return {
+        'workspace': '',
+        'home_label': '/data',
+        'entries': <Map<String, dynamic>>[
+          {'kind': 'file', 'name': 'current.png', 'bytes': _png().length},
+        ],
+      };
+    }
     if (op['op'] == 'read') {
       reads.add(op['path'] as String);
+      if (op['path'] == 'beta/current.png')
+        return {'data': base64Encode(_png())};
       await resume.future;
       throw StateError('连接中断');
     }
@@ -199,15 +210,29 @@ void main() {
     scrollable.position.jumpTo(1500);
     await tester.pumpAndSettle();
     expect(_thumbnail('image0.png'), findsNothing);
-    expect(api.reads, hasLength(2));
+    expect(api.reads, hasLength(4));
     await tester.tap(find.text('beta').first);
     await tester.pumpAndSettle();
-    expect(find.text('b.txt'), findsOneWidget);
+    await _expectDecoded(tester, 'current.png');
+    expect(api.reads.last, 'beta/current.png');
     api.resume.complete();
     await tester.pumpAndSettle();
-    expect(api.reads, hasLength(2));
+    expect(api.reads, hasLength(5));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('读取无进展超时后释放并发名额，允许后续图片开始加载', (tester) async {
+    final api = _PendingImagesApi();
+    await boot(tester, api);
+    expect(api.reads, hasLength(2));
+    await tester.pump(const Duration(seconds: 21));
+    await tester.pumpAndSettle();
+    expect(api.reads, hasLength(4));
+    await tester.pumpWidget(const SizedBox());
+    api.resume.complete();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('本地面板展示图片缩略图并保留单击选中', (tester) async {

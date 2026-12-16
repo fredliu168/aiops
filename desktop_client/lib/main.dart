@@ -79,6 +79,7 @@ part 'image_slideshow.dart';
 part 'files_panel.dart';
 part 'file_list.dart';
 part 'file_thumbnails.dart';
+part 'image_request.dart';
 part 'file_sidebar.dart';
 part 'file_toolbar.dart';
 part 'docker_panel.dart';
@@ -366,11 +367,11 @@ class ServerApi {
     String path, {
     Map<String, Object?>? body,
   }) async {
-    final request = await _http.postUrl(_endpoint(path));
+    final request = await _ImageRequest.post(_http, _endpoint(path));
     request.headers.contentType = ContentType.json;
     if (body != null) request.add(utf8.encode(jsonEncode(body)));
     final response = await request.close();
-    final bytes = await response.fold<BytesBuilder>(
+    final bytes = await _ImageRequest.body(response).fold<BytesBuilder>(
       BytesBuilder(),
       (buffer, part) => buffer..add(part),
     );
