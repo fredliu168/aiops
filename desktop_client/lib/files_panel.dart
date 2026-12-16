@@ -2519,6 +2519,7 @@ class _FilesPanelState extends State<_FilesPanel> {
   ///
   /// 只在列表子树内生效，文本框里的复制粘贴不受影响。
   KeyEventResult handleListKey(FocusNode node, KeyEvent event) {
+    if (_quickLookFiles(event)) return KeyEventResult.handled;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final keyboard = HardwareKeyboard.instance;
     // 不接管正在编辑的路径、搜索词或文件名。

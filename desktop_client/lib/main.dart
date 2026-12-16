@@ -78,6 +78,7 @@ part 'server_gallery.dart';
 part 'image_slideshow.dart';
 part 'files_panel.dart';
 part 'file_list.dart';
+part 'file_quick_look.dart';
 part 'file_thumbnails.dart';
 part 'image_request.dart';
 part 'file_sidebar.dart';

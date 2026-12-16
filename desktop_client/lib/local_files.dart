@@ -215,7 +215,7 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
                   ),
                 ),
               ),
-            Expanded(child: _list(dark)),
+            Expanded(child: _localQuickLook(_list(dark))),
             _actions(dark),
           ],
         ),
@@ -365,7 +365,20 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
               : '已选 ${selected.length} 项',
           style: const TextStyle(fontSize: 12, color: muted),
         ),
-        const Spacer(),
+        if (selected.length == 1 && isGalleryImage(selected.single))
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(
+                _english(context) ? 'Space to preview' : '空格键快速预览',
+                style: const TextStyle(fontSize: 11, color: muted),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+        else
+          const Spacer(),
         TextButton.icon(
           onPressed: selected.isEmpty ? null : copyToClipboard,
           icon: const Icon(Icons.copy_all_outlined, size: 15),

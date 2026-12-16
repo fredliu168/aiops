@@ -382,6 +382,19 @@ extension _FinderToolbar on _FilesPanelState {
                       () => run(() => remove(picked)),
                       danger: true,
                     ),
+                    if (width >= 630 &&
+                        !busy &&
+                        relative != null &&
+                        picked.length == 1 &&
+                        _isGalleryRow(picked.single))
+                      Flexible(
+                        child: Text(
+                          en ? 'Space to preview' : '空格键快速预览',
+                          style: style,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                   ],
                 ],
               ),
