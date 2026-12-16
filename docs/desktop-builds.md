@@ -1,10 +1,12 @@
 # macOS / Windows 自动构建与发布
 
-推送 `main`、推送 `v*` 标签或在 GitHub Actions 手动执行 **Desktop builds and releases**，
+推送 `main` 或 `codex/image-browser`、推送 `v*` 标签或在 GitHub Actions 手动执行 **Desktop builds and releases**，
 会分别在 macOS 与 Windows runner 运行客户端测试并构建 Release。
 Pull Request 也执行相同检查。Flutter 固定为已在本机验证的 3.50.2，升级时应一并验证依赖锁文件。
 
-推送 `main`（或在 `main` 手动执行工作流）后，只有两个平台的测试、构建与打包全部成功，才会自动发布 [GitHub Release](https://github.com/fredliu168/aiops/releases)。PR 与 `v*` 标签触发的构建仅保存 Artifacts，不自动发布。
+推送 `main`（或在 `main` 手动执行工作流）后，只有两个平台的测试、构建与打包全部成功，才会自动发布 [GitHub Release](https://github.com/fredliu168/aiops/releases)。`codex/image-browser`、PR 与 `v*` 标签触发的构建仅保存 Artifacts。
+
+在 `codex/image-browser` 上修改服务端代码、依赖、Docker 构建文件或服务端工作流时，[Linux 镜像工作流](https://github.com/fredliu168/aiops/actions/workflows/server-image.yml) 也会构建同一提交。下载对应提交的 `xingxun-server-linux-amd64-<SHA>` 产物并解压，校验 SHA-256 后可用 `docker load -i xingxun-aiops-linux-amd64.tar.gz` 导入镜像。镜像标签是完整提交 SHA。只有 `v1.1` 分支的构建会更新 `server-v1.1` 发布资产。
 
 每次自动发布使用唯一标签 `desktop-main-<运行编号>-<提交短 SHA>`，指向本次实际构建提交，并设置为 Latest。发布资产先写入草稿，全部上传成功后再公开；重新运行同一次构建会补全草稿，已公开版本保持不变。仅发布任务获得 `contents: write`，构建任务维持只读权限。
 

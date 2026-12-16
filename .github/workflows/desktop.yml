@@ -2,7 +2,7 @@ name: Desktop builds and releases
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/image-browser]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
