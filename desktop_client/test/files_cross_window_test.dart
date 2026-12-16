@@ -209,9 +209,11 @@ void main() {
     final first = ids[0] < ids[1] ? ids[0] : ids[1];
     final second = ids[0] < ids[1] ? ids[1] : ids[0];
 
-    // 新窗口默认是图标视图，切到列表视图后目录行才是可放置的目标。
-    await tester.tap(inWindow(second, find.byTooltip('列表视图')));
-    await tester.pumpAndSettle();
+    // 新窗口默认用列表，目录行可直接接收拖放。
+    expect(
+      inWindow(second, find.widgetWithText(ListTile, 'beta')),
+      findsOneWidget,
+    );
 
     // 第二个窗口进入 beta 目录：看到 inner 目录行。
     await openRow(

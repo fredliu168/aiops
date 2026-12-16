@@ -63,6 +63,9 @@ import 'network_monitor.dart';
 
 part 'file_editor.dart';
 part 'files_panel.dart';
+part 'file_list.dart';
+part 'file_sidebar.dart';
+part 'file_toolbar.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'settings.dart';
@@ -1056,7 +1059,9 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     if (section == 'system') return _systemPanel();
     if (section == 'servers' || api == null) return _serverPage();
     return Padding(
-      padding: section == 'shell' ? EdgeInsets.zero : const EdgeInsets.all(8),
+      padding: section == 'shell' || section == 'files'
+          ? EdgeInsets.zero
+          : const EdgeInsets.all(8),
       child: switch (section) {
         'files' => _FilesPanel(api: api, notify: _message),
         'docker' => DockerPanel(api: api, notify: _message),

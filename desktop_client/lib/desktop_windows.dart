@@ -275,11 +275,13 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       }),
       trailing: IconButton(
         tooltip: _ui(context, '新建窗口'),
-        icon: const Icon(Icons.add, size: 17),
+        icon: window.section == 'files'
+            ? Image.asset('assets/macos-icons/folder.png', width: 20, height: 20)
+            : const Icon(Icons.add, size: 17),
         onPressed: () => open(window.section, duplicate: true),
       ),
-      // The native browser handles its own scrolling and selection gestures.
-      child: window.section == 'browser'
+      // These panels adapt to the window and own their scroll gestures.
+      child: window.section == 'browser' || window.section == 'files'
           ? panel
           : LayoutBuilder(
               builder: (_, c) => SingleChildScrollView(
