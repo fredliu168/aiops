@@ -42,12 +42,7 @@ extension _FinderList on _FilesPanelState {
             eligible.isNotEmpty && selected.length == eligible.length,
             busy || !writable || eligible.isEmpty
                 ? null
-                : (checked) => updateFiles(() {
-                    selected.clear();
-                    if (checked == true) {
-                      selected.addAll(eligible.map((e) => e['name'] as String));
-                    }
-                  }),
+                : (checked) => selectAllFiles(checked == true),
           ),
           const SizedBox(width: _icon + _gap),
           Expanded(
@@ -129,7 +124,9 @@ extension _FinderList on _FilesPanelState {
             fontFamily: defaultTargetPlatform == TargetPlatform.macOS
                 ? '.SF UI Text'
                 : null,
-            fontFamilyFallback: const ['sans-serif'],
+            fontFamilyFallback: defaultTargetPlatform == TargetPlatform.macOS
+                ? const ['sans-serif']
+                : null,
             fontSize: 13,
             height: 1.3,
             letterSpacing: 0,

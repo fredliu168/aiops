@@ -21,6 +21,10 @@ def main():
                      'data/flutter_assets/assets/neopanic-wallpaper.svg',
                      'data/flutter_assets/assets/golden-gate-photo.png',
                      'data/flutter_assets/assets/macos-icons/system.png',
+                     'data/flutter_assets/assets/macos-icons/files.png',
+                     'data/flutter_assets/assets/macos-icons/folder.png',
+                     'data/flutter_assets/assets/macos-icons/servers.png',
+                     'data/flutter_assets/assets/macos-icons/file.png',
                      'msvcp140.dll', 'vcruntime140.dll']:
         component = app / relative
         if not component.is_file() or not component.stat().st_size:

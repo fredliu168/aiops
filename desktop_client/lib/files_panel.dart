@@ -220,7 +220,10 @@ class _FilesPanelState extends State<_FilesPanel> {
   List<Map<String, dynamic>> get rows => tree[path] ?? [];
   String join(String parent, String child) =>
       parent.isEmpty ? child : '$parent/$child';
-  String basename(String p) => p.split(Platform.pathSeparator).last;
+  // Uri.directory() 保留尾部分隔符，上传文件夹时仍需使用最后一级目录名。
+  String basename(String local) =>
+      File(local).uri.pathSegments
+          .lastWhere((segment) => segment.isNotEmpty, orElse: () => '');
   String? get relative => relativeToWorkspace(path);
   String? relativeToWorkspace(String path) {
     final root = workspace;
@@ -1005,8 +1008,7 @@ class _FilesPanelState extends State<_FilesPanel> {
           (entry.target as RenderMetaData).metaData == 'file-entry',
     );
     if (onRow) return;
-    final keyboard = HardwareKeyboard.instance;
-    final extend = keyboard.isMetaPressed || keyboard.isShiftPressed;
+    final extend = modifyingSelection;
     setState(() {
       marqueeActive = true;
       marqueeFrom = event.position;
@@ -1914,22 +1916,25 @@ class _FilesPanelState extends State<_FilesPanel> {
   );
 
   Future<void> pickUpload(bool folder) async {
-    if (busy) return;
+    // 调用方的 run 只覆盖系统选择器，选完文件后在后台传输。
+    if (!writable) return;
+    final List<String> paths;
     if (folder) {
       final dir = await FilePicker.pickDirectory();
       if (dir == null || !mounted) return;
-      final path = localPathFrom(dir);
-      await startTransfer('上传', basename(path), () => uploadPaths([path]));
+      paths = [localPathFrom(dir)];
     } else {
       final files = await FilePicker.pickFiles();
       if (!mounted || files.isEmpty) return;
-      final paths = files.map((f) => f.path!).toList();
-      await startTransfer(
+      paths = files.map((f) => f.path ?? localPathFrom(f.uri)).toList();
+    }
+    unawaited(
+      startTransfer(
         '上传',
         paths.length == 1 ? basename(paths.first) : '${paths.length} 个文件',
         () => uploadPaths(paths),
-      );
-    }
+      ),
+    );
   }
 
   Future<void> readChunks(
@@ -2040,8 +2045,9 @@ class _FilesPanelState extends State<_FilesPanel> {
     final base = relative;
     if (base == null) throw StateError('当前目录不可复制');
     final root = await getApplicationCacheDirectory();
-    final folder = await Directory('${root.path}/clipboard')
-        .create(recursive: true);
+    final folder = await Directory(
+      '${root.path}${Platform.pathSeparator}clipboard',
+    ).create(recursive: true);
     final staged = await folder.createTemp('files-');
     var published = false;
     try {
@@ -2050,11 +2056,19 @@ class _FilesPanelState extends State<_FilesPanel> {
       }
       check();
       final paths = [
-        for (final item in items) '${staged.path}/${item['name']}',
+        for (final item in items)
+          '${staged.path}${Platform.pathSeparator}${item['name']}',
       ];
       if (!await Pasteboard.writeFiles(paths)) throw StateError('写入系统文件剪贴板失败');
       published = true;
-      if (mounted) widget.notify('已下载并复制 ${items.length} 项，可在 Finder 中粘贴');
+      if (mounted) {
+        final target = switch (defaultTargetPlatform) {
+          TargetPlatform.windows => '文件资源管理器',
+          TargetPlatform.macOS => 'Finder',
+          _ => '本机文件管理器',
+        };
+        widget.notify('已下载并复制 ${items.length} 项，可在 $target 中粘贴');
+      }
     } finally {
       if (!published) await staged.delete(recursive: true);
     }
@@ -2193,6 +2207,26 @@ class _FilesPanelState extends State<_FilesPanel> {
       HardwareKeyboard.instance.isMetaPressed ||
       HardwareKeyboard.instance.isControlPressed ||
       HardwareKeyboard.instance.isShiftPressed;
+
+  Iterable<Map<String, dynamic>> get selectableRows =>
+      rows.where((row) => row['kind'] == 'file' || row['kind'] == 'dir');
+
+  void selectAllFiles(bool all) {
+    if (busy || !writable) return;
+    setState(() {
+      selectionAnchor = null;
+      selected.clear();
+      if (all) {
+        selected.addAll(selectableRows.map((row) => row['name'] as String));
+      }
+    });
+  }
+
+  void openParent() {
+    if (path.isNotEmpty) {
+      openDirectory((path.split('/')..removeLast()).join('/'));
+    }
+  }
 
   /// 选中一个条目；[toggle] 是复选框的勾选语义，Shift 点击按区间选择。
   void selectEntry(String name, {bool toggle = false}) {
@@ -2400,6 +2434,34 @@ class _FilesPanelState extends State<_FilesPanel> {
   KeyEventResult handleListKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final keyboard = HardwareKeyboard.instance;
+    // 不接管正在编辑的路径、搜索词或文件名。
+    if (defaultTargetPlatform == TargetPlatform.windows &&
+        !busy &&
+        renaming == null &&
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>() ==
+            null) {
+      final action = switch ((
+        event.logicalKey,
+        keyboard.isControlPressed,
+        keyboard.isAltPressed,
+      )) {
+        (LogicalKeyboardKey.arrowUp, false, true) => openParent,
+        (LogicalKeyboardKey.keyA, true, false) when writable =>
+          () => selectAllFiles(true),
+        (LogicalKeyboardKey.f2, false, false)
+            when writable && selected.length == 1 =>
+          () => startRename(selected.single),
+        (LogicalKeyboardKey.f5, false, false) => () => openDirectory(path),
+        _ => null,
+      };
+      if (action != null &&
+          !keyboard.isMetaPressed &&
+          !keyboard.isShiftPressed) {
+        action();
+        return KeyEventResult.handled;
+      }
+    }
     if (keyboard.isAltPressed) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.escape && activeInput != null) {
       _showInput(null);
@@ -3130,9 +3192,7 @@ class _FilesPanelState extends State<_FilesPanel> {
   Widget build(BuildContext context) {
     final writable = relative != null;
     final picked = rows.where((e) => selected.contains(e['name'])).toList();
-    final eligible = rows
-        .where((e) => ['file', 'dir'].contains(e['kind']))
-        .toList();
+    final eligible = selectableRows.toList();
     final crumbs = path.isEmpty ? <String>[] : path.split('/');
     final sorted = widget.insertPath == null ? sortedRows : rows;
     final dark = Theme.of(context).brightness == Brightness.dark;

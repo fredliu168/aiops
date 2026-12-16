@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -46,7 +47,15 @@ class _CopyApi extends ServerApi {
 }
 
 void main() {
-  testWidgets('Command C 下载选中文件后写入本地文件剪贴板', (tester) async {
+  final platforms = TargetPlatformVariant({
+    TargetPlatform.windows,
+    TargetPlatform.macOS,
+  });
+  testWidgets('Ctrl+C 或 Command+C 下载选中文件后写入本地文件剪贴板', (tester) async {
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    final modifier = windows
+        ? LogicalKeyboardKey.controlLeft
+        : LogicalKeyboardKey.metaLeft;
     late HttpServer server;
     late Directory cache;
     late _CopyApi api;
@@ -100,14 +109,15 @@ void main() {
     await tester.pump();
     expect(find.text('已选 1 项'), findsOneWidget);
     await tester.runAsync(() async {
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(modifier);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyUpEvent(modifier);
       final paths = await published.future.timeout(const Duration(seconds: 5));
-      expect(paths.single, endsWith('/readme.txt'));
+      expect(paths.single, endsWith('${Platform.pathSeparator}readme.txt'));
       expect(await File(paths.single).readAsString(), 'hello');
     });
     await tester.pumpAndSettle();
+    expect(find.textContaining(windows ? '文件资源管理器' : 'Finder'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: platforms);
 }

@@ -5,6 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'files_cross_window_test.dart' show boot, filesWindows, windowId;
 
 void main() {
+  final platforms = TargetPlatformVariant({
+    TargetPlatform.windows,
+    TargetPlatform.macOS,
+  });
   testWidgets('紧凑窗口保留路径、搜索、侧栏导航和排序', (tester) async {
     await boot(tester);
     final handle = find.byKey(
@@ -49,7 +53,7 @@ void main() {
     expect(find.text('3 个项目'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: platforms);
 
   testWidgets('箭头进入目录，切换视图和缩到最小窗口保留选中状态', (tester) async {
     await boot(tester);
@@ -81,5 +85,5 @@ void main() {
     expect(find.text('已选 1 项'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: platforms);
 }

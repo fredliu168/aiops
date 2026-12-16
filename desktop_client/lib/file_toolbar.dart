@@ -301,13 +301,7 @@ extension _FinderToolbar on _FilesPanelState {
         MacMenuEntry.item(
           all ? '取消全选' : '全选',
           enabled: writable && eligible.isNotEmpty,
-          onSelected: () => updateFiles(() {
-            selected.clear();
-            selectionAnchor = null;
-            if (!all) {
-              selected.addAll(eligible.map((row) => row['name'] as String));
-            }
-          }),
+          onSelected: () => selectAllFiles(!all),
         ),
         MacMenuEntry.item(
           '显示隐藏项',
@@ -397,11 +391,7 @@ extension _FinderToolbar on _FilesPanelState {
                 () => updateFiles(() => showTree = !treeVisible),
               ),
             if (path.isNotEmpty && (width >= 385 || picked.isEmpty))
-              tool(
-                '上一级',
-                Icons.arrow_upward_rounded,
-                () => openDirectory((path.split('/')..removeLast()).join('/')),
-              ),
+              tool('上一级', Icons.arrow_upward_rounded, openParent),
             tool('刷新', Icons.refresh_rounded, () => openDirectory(path)),
             if (showFileColumns(width))
               tool(

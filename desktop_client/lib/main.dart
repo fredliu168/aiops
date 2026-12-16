@@ -1054,6 +1054,25 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     );
   }
 
+  Widget _fileManager(ServerApi api) {
+    final files = _FilesPanel(api: api, notify: _message);
+    if (defaultTargetPlatform != TargetPlatform.windows) return files;
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        textTheme: theme.textTheme.apply(
+          fontFamily: 'Segoe UI',
+          fontFamilyFallback: const [
+            'Microsoft YaHei UI',
+            'Microsoft YaHei',
+            'sans-serif',
+          ],
+        ),
+      ),
+      child: files,
+    );
+  }
+
   Widget _desktopPanel(String section) {
     final api = _api;
     if (section == 'system') return _systemPanel();
@@ -1063,7 +1082,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
           ? EdgeInsets.zero
           : const EdgeInsets.all(8),
       child: switch (section) {
-        'files' => _FilesPanel(api: api, notify: _message),
+        'files' => _fileManager(api),
         'docker' => DockerPanel(api: api, notify: _message),
         'nginx' => _NginxPanel(api: api),
         'playground' => PlaygroundPanel(api: api, notify: _message),
@@ -1602,7 +1621,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                   ),
                 if (_section != 'shell' && _section != 'playground')
                   switch (_section) {
-                    'files' => _FilesPanel(api: _api!, notify: _message),
+                    'files' => _fileManager(_api!),
                     'nginx' => _NginxPanel(key: ObjectKey(_api), api: _api!),
                     'system' => _systemPanel(),
                     'browser' => BrowserPanel(api: _api!),
