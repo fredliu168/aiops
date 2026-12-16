@@ -103,6 +103,7 @@ part 'desktop_surface.dart';
 part 'nginx_panel.dart';
 part 'shell_panel.dart';
 part 'playground_panel.dart';
+part 'monitor_panel.dart';
 part 'network_panel.dart';
 part 'archive_panel.dart';
 part 'excel_panel.dart';
@@ -938,7 +939,8 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     if (section == 'servers' || api == null) return _serverPage();
     if (section == 'image-viewer') return _serverGallery(api);
     return Padding(
-      padding: const {'shell', 'files', 'playground'}.contains(section)
+      padding:
+          const {'shell', 'files', 'overview', 'playground'}.contains(section)
           ? EdgeInsets.zero
           : const EdgeInsets.all(8),
       child: switch (section) {
@@ -954,6 +956,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         ),
         'browser' => BrowserPanel(api: api),
         _ => _OverviewPanel(
+          key: ObjectKey(api),
           api: api,
           data: _status ?? {},
           onRefresh: _refreshStatus,
@@ -1285,43 +1288,18 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         30,
-        banner ? 28 : (_section == 'playground' ? 8 : 16),
+        _section == 'playground' ? 8 : 16,
         30,
         20,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (banner) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const _UiLabel(
-                        'Monitor',
-                        style: TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      Text(
-                        '${_activeServer?.name.isNotEmpty == true ? _activeServer!.name : _activeServer?.origin ?? ''} · 本地客户端加密连接',
-                        style: const TextStyle(color: muted),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: () => setState(() => _section = 'servers'),
-                  icon: const Icon(Icons.arrow_back),
-                  label: const _UiLabel('返回服务器'),
-                ),
-              ],
+          if (banner)
+            _MonitorBanner(
+              server: _activeServer!,
+              onBack: () => setState(() => _section = 'servers'),
             ),
-            const SizedBox(height: 20),
-          ],
           Expanded(
             child: Stack(
               key: ObjectKey(_api),
@@ -1361,6 +1339,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                     'browser' => BrowserPanel(api: _api!),
                     'docker' => DockerPanel(api: _api!, notify: _message),
                     _ => _OverviewPanel(
+                      key: ValueKey(_api),
                       api: _api!,
                       data: _status ?? const {},
                       onRefresh: _refreshStatus,
@@ -1371,182 +1350,6 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _OverviewPanel extends StatelessWidget {
-  final ServerApi api;
-  const _OverviewPanel({
-    required this.api,
-    required this.data,
-    required this.onRefresh,
-  });
-  final Map<String, dynamic> data;
-  final VoidCallback onRefresh;
-
-  String _bytes(dynamic value) {
-    final number = value is num ? value.toDouble() : double.tryParse('$value');
-    if (number == null || number <= 0) return '—';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    var index = 0;
-    var size = number;
-    while (size >= 1024 && index < units.length - 1) {
-      size /= 1024;
-      index++;
-    }
-    return '${size.toStringAsFixed(size >= 10 ? 0 : 1)} ${units[index]}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final memory = data['memory'] as num?;
-    final available = data['available'] as num?;
-    final disk = data['disk'] as num?;
-    final diskUsed = data['diskUsed'] as num?;
-    final loads = data['load'] as List<dynamic>? ?? const [];
-    final seconds = double.tryParse('${data['uptime'] ?? 0}')?.floor() ?? 0;
-    final uptime =
-        '${seconds ~/ 86400} 天 ${(seconds % 86400) ~/ 3600} 小时 ${(seconds % 3600) ~/ 60} 分';
-    return RefreshIndicator(
-      onRefresh: () async => onRefresh(),
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: _infoCard(
-                  '主机名称',
-                  '${data['host'] ?? '—'}',
-                  Icons.dns_outlined,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _infoCard(
-                  '系统内核',
-                  '${data['kernel'] ?? '—'}',
-                  Icons.memory_outlined,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _infoCard('运行时间', uptime, Icons.schedule_outlined),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _panel(
-                  '系统负载',
-                  _LoadPanel(key: ObjectKey(api), api: api, initial: loads),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: _panel(
-                  '资源使用',
-                  Column(
-                    children: [
-                      _resource(
-                        '内存',
-                        memory == null || available == null
-                            ? null
-                            : memory - available,
-                        memory,
-                      ),
-                      const SizedBox(height: 22),
-                      _resource('磁盘', diskUsed, disk),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          _NetworkPanel(key: ObjectKey(api), api: api),
-        ],
-      ),
-    );
-  }
-
-  Widget _infoCard(String title, String value, IconData icon) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(18),
-      child: Row(
-        children: [
-          Icon(icon, color: brandBlue, size: 25),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _UiLabel(
-                  title,
-                  style: const TextStyle(color: muted, fontSize: 12),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _panel(String title, Widget child) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-          ),
-          const SizedBox(height: 16),
-          child,
-        ],
-      ),
-    ),
-  );
-
-  Widget _resource(String title, num? used, num? total) {
-    final ratio = used == null || total == null || total <= 0
-        ? null
-        : (used / total).clamp(0, 1).toDouble();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(child: _UiLabel(title)),
-            Text(
-              used == null || total == null
-                  ? '—'
-                  : '${_bytes(used)} / ${_bytes(total)}',
-              style: const TextStyle(color: muted, fontSize: 12),
-            ),
-          ],
-        ),
-        const SizedBox(height: 9),
-        LinearProgressIndicator(
-          value: ratio,
-          minHeight: 8,
-          borderRadius: BorderRadius.circular(9),
-          color: title == '磁盘' ? const Color(0xFF287E81) : brandBlue,
-        ),
-      ],
     );
   }
 }

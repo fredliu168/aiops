@@ -326,6 +326,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
             'calendar',
             'files',
             'image-viewer',
+            'overview',
             'playground',
           }.contains(window.section)
           ? panel

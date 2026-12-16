@@ -102,249 +102,148 @@ class _LoadPanelState extends State<_LoadPanel> {
     }
   }
 
-  double get _currentOne => _one.isEmpty ? 0 : _one.last;
-  double get _currentFive => _five.isEmpty ? 0 : _five.last;
-  double get _currentFifteen => _fifteen.isEmpty ? 0 : _fifteen.last;
-
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text(
-              '核心 ${_cores > 0 ? _cores : '—'}',
-              style: const TextStyle(color: muted, fontSize: 11),
-            ),
-            if (_total > 0) ...[
-              const SizedBox(width: 12),
-              Text(
-                '运行队列 $_running/$_total',
-                style: const TextStyle(color: muted, fontSize: 11),
-              ),
-            ],
-            const Spacer(),
-            if (_updatedAt != null)
-              Text(
-                _time(_updatedAt!),
-                style: const TextStyle(color: muted, fontSize: 11),
-              ),
-            IconButton(
-              tooltip: _ui(context,'立即刷新'),
-              onPressed: _loading ? null : _sample,
-              icon: const Icon(Icons.refresh, size: 16),
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        _loadBar('1 分钟', _currentOne, brandBlue),
-        const SizedBox(height: 10),
-        _loadBar('5 分钟', _currentFive, const Color(0xFFE8A33D)),
-        const SizedBox(height: 10),
-        _loadBar('15 分钟', _currentFifteen, const Color(0xFF24A443)),
-        const SizedBox(height: 14),
-        _chart(),
-        if (_note.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: _CopyableText(
-              _note,
-              style: const TextStyle(color: Color(0xFFB4462F), fontSize: 11),
+    final colors = Theme.of(context).colorScheme;
+    final english = _english(context);
+    final secondary = TextStyle(color: colors.onSurfaceVariant, fontSize: 11);
+    final cores = _cores > 0 ? '$_cores' : '—';
+    final peak = [..._one, ..._five, ..._fifteen].fold<double>(.5, max);
+    final showLimit = _cores > 0 && _cores <= peak * 2.5;
+    final limit = showLimit ? _cores.toDouble() : 0.0;
+    final seconds = _historyLength * _interval.inSeconds;
+    return _MonitorCard(
+      title: '系统负载',
+      icon: Icons.monitor_heart_outlined,
+      detail: Row(
+        children: [
+          Flexible(
+            child: Text(
+              english ? '$cores cores' : '核心 $cores',
+              style: secondary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-      ],
+          if (_total > 0) ...[
+            const SizedBox(width: 10),
+            Flexible(
+              flex: 2,
+              child: Text(
+                english
+                    ? 'Running $_running/$_total'
+                    : '运行队列 $_running/$_total',
+                style: secondary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ],
+      ),
+      updatedAt: _updatedAt,
+      onRefresh: _loading ? null : _sample,
+      child: Column(
+        children: [
+          _MonitorSplit(
+            minWidth: 436,
+            fraction: .475,
+            chart: _MonitorChart(
+              caption: english ? 'Last $seconds s' : '最近 $seconds 秒趋势',
+              legend: _cores == 0
+                  ? ''
+                  : english
+                  ? '$_cores cores'
+                  : showLimit
+                  ? '虚线为 $_cores 核上限'
+                  : '$_cores 核上限',
+              series: [
+                (_fifteen, colors.monitorTeal),
+                (_five, colors.monitorOrange),
+                (_one, colors.primary),
+              ],
+              // Keep overload peaks visible above the reference line.
+              maximum: max(peak, limit) * 1.12,
+              reference: limit,
+            ),
+            values: Column(
+              children: [
+                _loadBar(1, _one.lastOrNull, colors.primary),
+                _loadBar(5, _five.lastOrNull, colors.monitorOrange),
+                _loadBar(15, _fifteen.lastOrNull, colors.monitorTeal),
+              ],
+            ),
+          ),
+          if (_note.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: _CopyableText(
+                _note,
+                style: TextStyle(color: colors.monitorRed, fontSize: 11),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
-  String _time(DateTime value) =>
-      '${value.hour.toString().padLeft(2, '0')}:'
-      '${value.minute.toString().padLeft(2, '0')}:'
-      '${value.second.toString().padLeft(2, '0')}';
-
-  Widget _loadBar(String label, double value, Color color) {
-    final ratio = _cores > 0 ? value / _cores : null;
+  Widget _loadBar(int minutes, double? value, Color color) {
+    final colors = Theme.of(context).colorScheme;
+    final ratio = _cores > 0 && value != null ? value / _cores : null;
     final over = ratio != null && ratio >= 1;
-    return Row(
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 6),
-        SizedBox(
-          width: 52,
-          child: Text(
-            label,
-            style: const TextStyle(color: muted, fontSize: 12),
+    return SizedBox(
+      height: 31,
+      child: Row(
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            child: const SizedBox.square(dimension: 7),
           ),
-        ),
-        SizedBox(
-          width: 46,
-          child: Text(
-            formatLoad(value),
-            textAlign: TextAlign.right,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              fontFeatures: [ui.FontFeature.tabularFigures()],
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 52,
+            child: Text(
+              _english(context) ? '$minutes min' : '$minutes 分钟',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
             ),
           ),
-        ),
-        SizedBox(
-          width: 52,
-          child: Text(
-            formatLoadPercent(value, _cores),
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              fontSize: 11,
-              color: over ? const Color(0xFFD64545) : muted,
-              fontWeight: over ? FontWeight.w700 : FontWeight.w400,
-              fontFeatures: const [ui.FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: LinearProgressIndicator(
-              value: ratio?.clamp(0.0, 1.0),
-              minHeight: 8,
-              color: over ? const Color(0xFFD64545) : color,
-              backgroundColor: const Color(0xFFE9EEF7),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _chart() {
-    var peak = 0.5;
-    for (final value in [..._one, ..._five, ..._fifteen]) {
-      if (value > peak) peak = value;
-    }
-    final reference = _cores > 0 ? _cores.toDouble() : 0.0;
-    // 上限远高于当前负载时按数据缩放，让趋势可读；接近上限时把上限画进图里。
-    final showReference = reference > 0 && reference <= peak * 2.5;
-    final maximum = (showReference ? reference : peak) * 1.15;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text(
-              '最近 ${_historyLength * _interval.inSeconds} 秒趋势',
-              style: const TextStyle(color: muted, fontSize: 11),
-            ),
-            const Spacer(),
-            if (reference > 0)
-              Text(
-                showReference ? '虚线为 $_cores 核上限' : '$_cores 核上限',
-                style: const TextStyle(color: muted, fontSize: 11),
+          SizedBox(
+            width: 42,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                value == null ? '—' : formatLoad(value),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        SizedBox(
-          height: 86,
-          width: double.infinity,
-          child: CustomPaint(
-            painter: _LoadSparkline(
-              one: List.of(_one),
-              five: List.of(_five),
-              fifteen: List.of(_fifteen),
-              maximum: maximum <= 0 ? 1 : maximum,
-              reference: showReference ? reference : 0,
             ),
           ),
-        ),
-      ],
+          const SizedBox(width: 10),
+          Expanded(
+            child: _monitorBar(colors, ratio, over ? colors.monitorRed : color),
+          ),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: 42,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                value == null ? '—' : formatLoadPercent(value, _cores),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: over ? colors.monitorRed : colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
-}
-
-/// 1 / 5 / 15 分钟负载的趋势折线图。
-class _LoadSparkline extends CustomPainter {
-  _LoadSparkline({
-    required this.one,
-    required this.five,
-    required this.fifteen,
-    required this.maximum,
-    required this.reference,
-  });
-
-  final List<double> one;
-  final List<double> five;
-  final List<double> fifteen;
-  final double maximum;
-
-  /// 核心数对应的负载值；大于 0 时画一条上限参考线。
-  final double reference;
-
-  @override
-  void paint(ui.Canvas canvas, ui.Size size) {
-    final grid = ui.Paint()
-      ..color = const Color(0xFFE6EBF4)
-      ..strokeWidth = 1;
-    for (var i = 1; i < 4; i++) {
-      final y = size.height * i / 4;
-      canvas.drawLine(ui.Offset(0, y), ui.Offset(size.width, y), grid);
-    }
-    if (reference > 0 && reference <= maximum) {
-      final y = size.height - reference / maximum * size.height;
-      final dashed = ui.Paint()
-        ..color = const Color(0xFFD64545).withValues(alpha: 0.55)
-        ..strokeWidth = 1;
-      for (var x = 0.0; x < size.width; x += 8) {
-        final end = x + 4 > size.width ? size.width : x + 4;
-        canvas.drawLine(ui.Offset(x, y), ui.Offset(end, y), dashed);
-      }
-    }
-    _line(canvas, size, fifteen, const Color(0xFF24A443));
-    _line(canvas, size, five, const Color(0xFFE8A33D));
-    _line(canvas, size, one, brandBlue);
-  }
-
-  void _line(
-    ui.Canvas canvas,
-    ui.Size size,
-    List<double> values,
-    ui.Color color,
-  ) {
-    if (values.length < 2) return;
-    final step = size.width / (values.length - 1);
-    final path = ui.Path();
-    for (var i = 0; i < values.length; i++) {
-      final ratio = (values[i] / maximum).clamp(0.0, 1.0);
-      final point = ui.Offset(i * step, size.height - ratio * size.height);
-      if (i == 0) {
-        path.moveTo(point.dx, point.dy);
-      } else {
-        path.lineTo(point.dx, point.dy);
-      }
-    }
-    canvas.drawPath(
-      path,
-      ui.Paint()
-        ..color = color
-        ..style = ui.PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..strokeJoin = ui.StrokeJoin.round
-        ..strokeCap = ui.StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _LoadSparkline oldDelegate) =>
-      oldDelegate.one != one ||
-      oldDelegate.five != five ||
-      oldDelegate.fifteen != fifteen ||
-      oldDelegate.maximum != maximum ||
-      oldDelegate.reference != reference;
 }
