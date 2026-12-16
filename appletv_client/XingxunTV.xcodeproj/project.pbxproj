@@ -1,0 +1,534 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		053B6A54178D08B5F55A9B96 /* TVServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF427A71D4D3358AAC5BD1CD /* TVServerTests.swift */; };
+		0F49541AABCD5C32C6DB84ED /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CAC32D987BC1E13D40C5AE2 /* PlayerScreen.swift */; };
+		1452EF7E21C86E9C208049B8 /* MovieScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72E9CF67AB6485AD2422C97 /* MovieScanner.swift */; };
+		186A21C365D5AF7EDB8ABE64 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F22E92BBA545922F352B7DA /* SettingsScreen.swift */; };
+		2608BC3131CD753637215CB3 /* MovieAsset.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E1BD80EB81DE4BA8A342CF /* MovieAsset.swift */; };
+		3D5FB121DD1BA8C6DC848FB3 /* Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 345404C88E20C1A0036430BE /* Connection.swift */; };
+		478B847CA86C2056B5F08D75 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A3612CEA3A72D661C36380D1 /* Assets.xcassets */; };
+		4915A183A718B95329F1786E /* TVServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947971900DF2096EF6960E15 /* TVServer.swift */; };
+		5EC1FE5C63F4FB9C49A39105 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF190A63919B375CCA41396 /* Library.swift */; };
+		5F80628E6A2F254CEE38090C /* MovieNFO.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7BA484BA2C5588787970DA /* MovieNFO.swift */; };
+		620A8EC16A90BE5D349E00D5 /* MovieName.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59FA7D64F2A6009B83E177E1 /* MovieName.swift */; };
+		6B4E275A5771C98E77D708BA /* ArtworkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 995FDFE295B77174383A1640 /* ArtworkStore.swift */; };
+		7282DD4978403150B6A6C8D1 /* MovieMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D2B966A1F802F623EF8C0E5 /* MovieMetadata.swift */; };
+		A28AE85C2F0D184286AB659F /* PlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05D205B582DF5707D5CE1D6 /* PlaybackTests.swift */; };
+		A47EB81EF937EB3290A6D935 /* CinemaHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9BE196A62905C1ADF836DDB /* CinemaHome.swift */; };
+		BBF91D7C8706ECA0FDA3C71A /* MovieGenres.swift in Sources */ = {isa = PBXBuildFile; fileRef = 999014535291F5340D76DB64 /* MovieGenres.swift */; };
+		BC2E098B5792C37B7B6ABEF6 /* Contracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCEF93D86DDF5965F692B08 /* Contracts.swift */; };
+		BE3A16116D2E7A7087429F54 /* CatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AFC039229DA67F2F00C2F3B /* CatalogTests.swift */; };
+		EF8D455069526500FE97F16F /* LibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D05CAA6606A6D7232A80D88 /* LibraryTests.swift */; };
+		FA1B23AF7B440CC8F7DFD9CF /* CinemaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7CFDC574F6E165ADFFD622 /* CinemaApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		3BFF7490DA7989341A9DD142 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A825A0A37C49C41EDB10524E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 13DFC48B1ACA6684FC5CAF07;
+			remoteInfo = XingxunTV;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0B7BA484BA2C5588787970DA /* MovieNFO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieNFO.swift; sourceTree = "<group>"; };
+		0DF190A63919B375CCA41396 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
+		27EAFE48770E13C09C9B49CB /* XingxunTVTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = XingxunTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		2F22E92BBA545922F352B7DA /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
+		345404C88E20C1A0036430BE /* Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connection.swift; sourceTree = "<group>"; };
+		4D05CAA6606A6D7232A80D88 /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
+		59FA7D64F2A6009B83E177E1 /* MovieName.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieName.swift; sourceTree = "<group>"; };
+		5CAC32D987BC1E13D40C5AE2 /* PlayerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreen.swift; sourceTree = "<group>"; };
+		6D2B966A1F802F623EF8C0E5 /* MovieMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieMetadata.swift; sourceTree = "<group>"; };
+		947971900DF2096EF6960E15 /* TVServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVServer.swift; sourceTree = "<group>"; };
+		995FDFE295B77174383A1640 /* ArtworkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkStore.swift; sourceTree = "<group>"; };
+		999014535291F5340D76DB64 /* MovieGenres.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieGenres.swift; sourceTree = "<group>"; };
+		9AFC039229DA67F2F00C2F3B /* CatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogTests.swift; sourceTree = "<group>"; };
+		9C930012E364C3159FEC4802 /* XingxunTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XingxunTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A3612CEA3A72D661C36380D1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BE7CFDC574F6E165ADFFD622 /* CinemaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaApp.swift; sourceTree = "<group>"; };
+		C05D205B582DF5707D5CE1D6 /* PlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackTests.swift; sourceTree = "<group>"; };
+		C9BE196A62905C1ADF836DDB /* CinemaHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaHome.swift; sourceTree = "<group>"; };
+		D6E1BD80EB81DE4BA8A342CF /* MovieAsset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieAsset.swift; sourceTree = "<group>"; };
+		EF427A71D4D3358AAC5BD1CD /* TVServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVServerTests.swift; sourceTree = "<group>"; };
+		F72E9CF67AB6485AD2422C97 /* MovieScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieScanner.swift; sourceTree = "<group>"; };
+		FDCEF93D86DDF5965F692B08 /* Contracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Contracts.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		193035430A809C2E3FCF29BE = {
+			isa = PBXGroup;
+			children = (
+				3A96876B7360513A438A52CE /* Resources */,
+				91D6AFF6E9DC0A99742AFD8C /* Sources */,
+				CCEA63F6EB428C5D636D5172 /* Tests */,
+				F567177973C82FD969C19C98 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		1E39E496FA30694926A6135F /* Catalog */ = {
+			isa = PBXGroup;
+			children = (
+				999014535291F5340D76DB64 /* MovieGenres.swift */,
+				59FA7D64F2A6009B83E177E1 /* MovieName.swift */,
+				0B7BA484BA2C5588787970DA /* MovieNFO.swift */,
+				F72E9CF67AB6485AD2422C97 /* MovieScanner.swift */,
+			);
+			path = Catalog;
+			sourceTree = "<group>";
+		};
+		27E81F32E36145FA8CE44781 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				995FDFE295B77174383A1640 /* ArtworkStore.swift */,
+				BE7CFDC574F6E165ADFFD622 /* CinemaApp.swift */,
+				C9BE196A62905C1ADF836DDB /* CinemaHome.swift */,
+				0DF190A63919B375CCA41396 /* Library.swift */,
+				5CAC32D987BC1E13D40C5AE2 /* PlayerScreen.swift */,
+				2F22E92BBA545922F352B7DA /* SettingsScreen.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		2FED5AC7F098913F124ED773 /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				345404C88E20C1A0036430BE /* Connection.swift */,
+				FDCEF93D86DDF5965F692B08 /* Contracts.swift */,
+				6D2B966A1F802F623EF8C0E5 /* MovieMetadata.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+		3A96876B7360513A438A52CE /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A3612CEA3A72D661C36380D1 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		4B66F502EE50469D3CF84D0C /* Playback */ = {
+			isa = PBXGroup;
+			children = (
+				D6E1BD80EB81DE4BA8A342CF /* MovieAsset.swift */,
+			);
+			path = Playback;
+			sourceTree = "<group>";
+		};
+		5CA662E67663FA8BFD59BDE8 /* Network */ = {
+			isa = PBXGroup;
+			children = (
+				947971900DF2096EF6960E15 /* TVServer.swift */,
+			);
+			path = Network;
+			sourceTree = "<group>";
+		};
+		91D6AFF6E9DC0A99742AFD8C /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				27E81F32E36145FA8CE44781 /* App */,
+				1E39E496FA30694926A6135F /* Catalog */,
+				2FED5AC7F098913F124ED773 /* Model */,
+				5CA662E67663FA8BFD59BDE8 /* Network */,
+				4B66F502EE50469D3CF84D0C /* Playback */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		CCEA63F6EB428C5D636D5172 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				9AFC039229DA67F2F00C2F3B /* CatalogTests.swift */,
+				4D05CAA6606A6D7232A80D88 /* LibraryTests.swift */,
+				C05D205B582DF5707D5CE1D6 /* PlaybackTests.swift */,
+				EF427A71D4D3358AAC5BD1CD /* TVServerTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		F567177973C82FD969C19C98 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				9C930012E364C3159FEC4802 /* XingxunTV.app */,
+				27EAFE48770E13C09C9B49CB /* XingxunTVTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		136AF61A0990A5E65B6D332B /* XingxunTVTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4CB63DF5783342D6162A2F97 /* Build configuration list for PBXNativeTarget "XingxunTVTests" */;
+			buildPhases = (
+				E01B6CE5773E616CABF375E8 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				9AE1E1FE4F5A24F0C9E05F8F /* PBXTargetDependency */,
+			);
+			name = XingxunTVTests;
+			packageProductDependencies = (
+			);
+			productName = XingxunTVTests;
+			productReference = 27EAFE48770E13C09C9B49CB /* XingxunTVTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		13DFC48B1ACA6684FC5CAF07 /* XingxunTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9725070556087B2CA082F812 /* Build configuration list for PBXNativeTarget "XingxunTV" */;
+			buildPhases = (
+				898B22243676DF0617A5F073 /* Sources */,
+				670A0C032EA52F403720E124 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = XingxunTV;
+			packageProductDependencies = (
+			);
+			productName = XingxunTV;
+			productReference = 9C930012E364C3159FEC4802 /* XingxunTV.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A825A0A37C49C41EDB10524E /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					136AF61A0990A5E65B6D332B = {
+						ProvisioningStyle = Automatic;
+					};
+					13DFC48B1ACA6684FC5CAF07 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 3FA9C06321287513D5D4748E /* Build configuration list for PBXProject "XingxunTV" */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 193035430A809C2E3FCF29BE;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = F567177973C82FD969C19C98 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				13DFC48B1ACA6684FC5CAF07 /* XingxunTV */,
+				136AF61A0990A5E65B6D332B /* XingxunTVTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		670A0C032EA52F403720E124 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				478B847CA86C2056B5F08D75 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		898B22243676DF0617A5F073 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6B4E275A5771C98E77D708BA /* ArtworkStore.swift in Sources */,
+				FA1B23AF7B440CC8F7DFD9CF /* CinemaApp.swift in Sources */,
+				A47EB81EF937EB3290A6D935 /* CinemaHome.swift in Sources */,
+				3D5FB121DD1BA8C6DC848FB3 /* Connection.swift in Sources */,
+				BC2E098B5792C37B7B6ABEF6 /* Contracts.swift in Sources */,
+				5EC1FE5C63F4FB9C49A39105 /* Library.swift in Sources */,
+				2608BC3131CD753637215CB3 /* MovieAsset.swift in Sources */,
+				BBF91D7C8706ECA0FDA3C71A /* MovieGenres.swift in Sources */,
+				7282DD4978403150B6A6C8D1 /* MovieMetadata.swift in Sources */,
+				5F80628E6A2F254CEE38090C /* MovieNFO.swift in Sources */,
+				620A8EC16A90BE5D349E00D5 /* MovieName.swift in Sources */,
+				1452EF7E21C86E9C208049B8 /* MovieScanner.swift in Sources */,
+				0F49541AABCD5C32C6DB84ED /* PlayerScreen.swift in Sources */,
+				186A21C365D5AF7EDB8ABE64 /* SettingsScreen.swift in Sources */,
+				4915A183A718B95329F1786E /* TVServer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E01B6CE5773E616CABF375E8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BE3A16116D2E7A7087429F54 /* CatalogTests.swift in Sources */,
+				EF8D455069526500FE97F16F /* LibraryTests.swift in Sources */,
+				A28AE85C2F0D184286AB659F /* PlaybackTests.swift in Sources */,
+				053B6A54178D08B5F55A9B96 /* TVServerTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		9AE1E1FE4F5A24F0C9E05F8F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 13DFC48B1ACA6684FC5CAF07 /* XingxunTV */;
+			targetProxy = 3BFF7490DA7989341A9DD142 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0B5542B78AD85F5ECFC0773A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xingxun.cinema.tv.tests;
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/XingxunTV.app/XingxunTV";
+			};
+			name = Release;
+		};
+		2EE426D4D774CBEDAE811752 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Release;
+		};
+		6305095A7B987D0D67A08E87 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xingxun.cinema.tv.tests;
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/XingxunTV.app/XingxunTV";
+			};
+			name = Debug;
+		};
+		74BACF427C74BAC6CCC62932 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Debug;
+		};
+		D1B1082EB68FA1EBBBB07B8A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "星巡影院";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你的局域网星巡服务器，浏览和播放影片。";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xingxun.cinema.tv;
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Debug;
+		};
+		F973051ED43AF0A8C449F422 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "星巡影院";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你的局域网星巡服务器，浏览和播放影片。";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xingxun.cinema.tv;
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3FA9C06321287513D5D4748E /* Build configuration list for PBXProject "XingxunTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				74BACF427C74BAC6CCC62932 /* Debug */,
+				2EE426D4D774CBEDAE811752 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4CB63DF5783342D6162A2F97 /* Build configuration list for PBXNativeTarget "XingxunTVTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6305095A7B987D0D67A08E87 /* Debug */,
+				0B5542B78AD85F5ECFC0773A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9725070556087B2CA082F812 /* Build configuration list for PBXNativeTarget "XingxunTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D1B1082EB68FA1EBBBB07B8A /* Debug */,
+				F973051ED43AF0A8C449F422 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A825A0A37C49C41EDB10524E /* Project object */;
+}

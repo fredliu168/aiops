@@ -1,0 +1,189 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import XingxunTV
+
+final class TVServerTests: XCTestCase {
+    private let key = String(repeating: "ab", count: 32)
+
+    private func server(_ host: String = "library.invalid") throws -> TVServer {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LibraryProtocol.self]
+        let endpoint = URL(string: "https://\(host)/prefix/")!
+        return try TVServer(endpoint: endpoint, key: key, configuration: config)
+    }
+
+    func testAddressAndKeyValidation() throws {
+        for address in ["http://example.com", "ftp://example.com", "https://name:pass@example.com",
+                        "https://example.com/?key=value", "https://example.com/#fragment"] {
+            XCTAssertThrowsError(try TVServer(endpoint: XCTUnwrap(URL(string: address)), key: key))
+        }
+        let endpoint = try XCTUnwrap(URL(string: "http://127.0.0.1:8010"))
+        XCTAssertNoThrow(try TVServer(endpoint: endpoint, key: "\n\(key.uppercased())\n"))
+        XCTAssertThrowsError(try TVServer(endpoint: endpoint, key: String(key.dropLast())))
+        XCTAssertThrowsError(try TVServer(endpoint: endpoint, key: String(repeating: "z", count: 64)))
+    }
+
+    func testEmptyPathUsesWorkspaceRootAndPreservesCursor() async throws {
+        let page = try await server().page(path: "", after: "第一部")
+        XCTAssertEqual(page.entries.first?.name, "第二部.mp4")
+        XCTAssertEqual(page.next, "第二部.mp4")
+    }
+
+    func testInvalidReplyAuthenticationIsRejected() async throws {
+        for host in ["challenge.invalid", "ciphertext.invalid"] {
+            do {
+                _ = try await server(host).page(path: "", after: "第一部")
+                XCTFail("Should not accept a mismatched or modified envelope")
+            } catch {
+                XCTAssertFalse(error.localizedDescription.contains(key))
+            }
+        }
+    }
+
+    func testSidecarsAndThumbnailsUseTheEncryptedAPI() async throws {
+        let source = try server()
+        let nfo = try await source.smallFile(path: "movie.nfo", limit: 1024)
+        XCTAssertEqual(nfo, Data("<movie/>".utf8))
+        let image = try await source.thumbnail(path: "cover.png")
+        XCTAssertEqual(image, Data([0x89, 0x50, 0x4e, 0x47]))
+        do {
+            _ = try await source.smallFile(path: "movie.nfo", limit: 3)
+            XCTFail("Should enforce the requested size limit")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("文件过大"))
+        }
+    }
+
+    func testLargeSeekAndFileConsistency() async throws {
+        let file = try await server().stream(path: "movie.mp4")
+        XCTAssertEqual(file.total, 13_809_745_920)
+        let tail = try await file.read(offset: file.total - 4)
+        XCTAssertEqual(tail, Data([1, 2, 3, 4]))
+        let eof = try await file.read(offset: file.total)
+        XCTAssertTrue(eof.isEmpty)
+        // The fixture returns a changed version, a short block and a changed total.
+        for offset in [file.total - 3, file.total - 2, file.total - 1, -1, file.total + 1] {
+            do {
+                _ = try await file.read(offset: offset)
+                XCTFail("Unexpectedly returned bytes for offset \(offset)")
+            } catch {
+                XCTAssertFalse(error.localizedDescription.isEmpty)
+            }
+        }
+    }
+}
+
+// A local encrypted peer, independent of the production Codable models.
+private final class LibraryProtocol: URLProtocol, @unchecked Sendable {
+    private let challenge = String(repeating: "a", count: 64)
+    private let ticket = String(repeating: "b", count: 64)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        do {
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(request.httpMethod, "POST")
+            var headers = ["Content-Type": "application/json"]
+            let data: Data
+            switch url.path {
+            case "/prefix/v1/challenge":
+                data = try JSONSerialization.data(withJSONObject: ["challenge": challenge])
+            case "/prefix/v1/call":
+                data = try respond(to: command(), host: url.host)
+            case "/prefix/v1/data":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + ticket)
+                let total: Int64 = 13_809_745_920
+                let start = try XCTUnwrap(request.value(forHTTPHeaderField: "X-Offset").flatMap(Int64.init))
+                let remaining = total - start
+                headers["X-Total"] = String(remaining == 1 ? total + 1 : total)
+                headers["X-Version"] = remaining == 3 ? "changed" : "initial"
+                if request.value(forHTTPHeaderField: "X-Probe") == "1" {
+                    XCTAssertEqual(start, 0)
+                    data = Data()
+                } else {
+                    switch remaining {
+                    case 4: data = Data([1, 2, 3, 4])
+                    case 3: data = Data([2, 3, 4])
+                    case 2: data = Data([3])
+                    case 1: data = Data([4, 5])
+                    default: throw URLError(.badURL)
+                    }
+                }
+            default: throw URLError(.badURL)
+            }
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: headers
+            ))
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    private func key(_ direction: String) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: Data(repeating: 0xab, count: 32)),
+            salt: Data(challenge.utf8), info: Data("api-ssh/v1/\(direction)".utf8), outputByteCount: 32
+        )
+    }
+
+    private func command() throws -> [String: Any] {
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 512)
+            while true {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                if n <= 0 { break }
+                body.append(contentsOf: buffer.prefix(n))
+            }
+        }
+        let envelope = try JSONDecoder().decode([String: String].self, from: body)
+        XCTAssertEqual(envelope["challenge"], challenge)
+        let nonce = try XCTUnwrap(Data(base64Encoded: envelope["iv"] ?? ""))
+        let value = try XCTUnwrap(Data(base64Encoded: envelope["data"] ?? ""))
+        let box = try AES.GCM.SealedBox(combined: nonce + value)
+        let plain = try AES.GCM.open(box, using: key("request"))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: plain) as? [String: Any])
+    }
+
+    private func respond(to operation: [String: Any], host: String?) throws -> Data {
+        let result: [String: Any]
+        switch operation["op"] as? String {
+        case "read":
+            XCTAssertEqual(operation["path"] as? String, "movie.nfo")
+            result = ["data": Data("<movie/>".utf8).base64EncodedString()]
+        case "thumbnail":
+            XCTAssertEqual(operation["path"] as? String, "cover.png")
+            result = ["data": Data([0x89, 0x50, 0x4e, 0x47]).base64EncodedString()]
+        case "transfer":
+            let file = try XCTUnwrap(operation["file"] as? [String: Any])
+            XCTAssertEqual(file["direction"] as? String, "download")
+            XCTAssertEqual(file["path"] as? String, "movie.mp4")
+            XCTAssertEqual(file["stream"] as? Bool, true)
+            result = ["token": ticket]
+        default:
+            XCTAssertEqual(operation["op"] as? String, "page")
+            XCTAssertEqual(operation["hide_hidden"] as? Bool, true)
+            XCTAssertEqual(operation["path"] as? String, ".")
+            XCTAssertEqual(operation["after"] as? String, "第一部")
+            result = ["next": "第二部.mp4", "entries": [["name": "第二部.mp4", "kind": "file"]]]
+        }
+        let plain = try JSONSerialization.data(withJSONObject: ["ok": result])
+        let box = try AES.GCM.seal(plain, using: key("response"))
+        var encrypted = box.ciphertext + box.tag
+        if host == "ciphertext.invalid" { encrypted[encrypted.startIndex] ^= 1 }
+        return try JSONSerialization.data(withJSONObject: [
+            "challenge": host == "challenge.invalid" ? String(repeating: "c", count: 64) : challenge,
+            "iv": Data(box.nonce).base64EncodedString(),
+            "data": encrypted.base64EncodedString(),
+        ])
+    }
+}

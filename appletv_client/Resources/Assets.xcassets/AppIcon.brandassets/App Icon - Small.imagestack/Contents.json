@@ -1,0 +1,17 @@
+{
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "layers": [
+    {
+      "filename": "Orbit.imagestacklayer"
+    },
+    {
+      "filename": "Play.imagestacklayer"
+    },
+    {
+      "filename": "Sky.imagestacklayer"
+    }
+  ]
+}

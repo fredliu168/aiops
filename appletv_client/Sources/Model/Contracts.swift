@@ -1,0 +1,46 @@
+import Foundation
+
+struct FileEntry: Codable, Sendable {
+    let name: String
+    let kind: String
+    var bytes: Int64? = nil
+    var modified: Int64? = nil
+}
+
+struct FilePage: Codable, Sendable {
+    let entries: [FileEntry]
+    var next: String? = nil
+}
+
+protocol LibrarySource: Sendable {
+    func page(path: String, after: String?) async throws -> FilePage
+    func smallFile(path: String, limit: Int) async throws -> Data
+    func thumbnail(path: String) async throws -> Data
+}
+
+protocol MovieStream: Sendable {
+    var total: Int64 { get }
+    /// Return the next min(4 MiB, total - offset) bytes.
+    func read(offset: Int64) async throws -> Data
+}
+
+struct TVMovie: Identifiable, Hashable, Codable, Sendable {
+    let path: String
+    var title: String
+    var year: Int? = nil
+    var genres: [String] = []
+    var overview = ""
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
+    var bytes: Int64 = 0
+    var modified: Int64 = 0
+    var seriesTitle: String? = nil
+    var remotePoster: URL? = nil
+    var remoteBackdrop: URL? = nil
+    var id: String { path }
+}
+
+struct ScanResult: Sendable {
+    var movies: [TVMovie]
+    var skippedFolders: Int = 0
+}

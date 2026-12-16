@@ -1,0 +1,44 @@
+name: XingxunTV
+options:
+  deploymentTarget:
+    tvOS: "17.0"
+  developmentLanguage: zh-Hans
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  XingxunTV:
+    type: application
+    platform: tvOS
+    sources: [Sources, Resources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xingxun.cinema.tv
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 星巡影院
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接你的局域网星巡服务器，浏览和播放影片。
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  XingxunTVTests:
+    type: bundle.unit-test
+    platform: tvOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xingxun.cinema.tv.tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: XingxunTV
+schemes:
+  XingxunTV:
+    build:
+      targets:
+        XingxunTV: all
+    test:
+      targets: [XingxunTVTests]
