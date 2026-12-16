@@ -7,10 +7,46 @@ class PortsPanel extends StatefulWidget {
   State<PortsPanel> createState() => _PortsPanelState();
 }
 
+// A UFW rule applies to the protocol and port across all local addresses.
+class _ListeningPort {
+  _ListeningPort(this.protocol, this.number);
+
+  final String protocol;
+  final int number;
+  final addresses = <String>{};
+  final processes = <String>{};
+
+  static List<_ListeningPort> parse(String output) {
+    final rows = <(String, int), _ListeningPort>{};
+    final endpoint = RegExp(r'^(.+):([0-9]{1,5})$');
+    final process = RegExp(r'"([^"]+)"');
+    for (final line in output.split('\n')) {
+      final fields = line.trim().split(RegExp(r'\s+'));
+      if (fields.length < 6) continue;
+      final protocol = switch (fields.first) {
+        'tcp' || 'tcp6' => 'tcp',
+        'udp' || 'udp6' => 'udp',
+        _ => null,
+      };
+      final match = endpoint.firstMatch(fields[4]);
+      if (protocol == null || match == null) continue;
+      final number = int.parse(match[2]!);
+      if (number < 1 || number > 65535) continue;
+      final key = (protocol, number);
+      final row = rows.putIfAbsent(key, () => _ListeningPort(protocol, number));
+      row.addresses.add(match[1]!);
+      row.processes.addAll(process.allMatches(line).map((m) => m[1]!));
+    }
+    return rows.values.toList();
+  }
+}
+
 class _PortsPanelState extends State<PortsPanel> {
   final ports = TextEditingController(), source = TextEditingController();
   final ssh = TextEditingController(text: '22');
-  String protocol = 'tcp', rules = '', listeners = '', message = '';
+  String protocol = 'tcp', rules = '', message = '';
+  List<_ListeningPort> listeners = [];
+  final directRules = <(String, int), Set<String>>{};
   bool busy = false, active = false;
   String sshInfo = '';
   final units = <String, Map<String, String>>{};
@@ -82,12 +118,13 @@ fi''';
       units.clear();
       sshInfo = '';
       rules = '';
-      listeners = '';
+      listeners = [];
+      directRules.clear();
     });
     final errors = <String>[];
     try {
       final output = await host('ss -lntup');
-      if (mounted) setState(() => listeners = output);
+      if (mounted) setState(() => listeners = _ListeningPort.parse(output));
     } catch (e) {
       errors.add('监听端口读取失败：$e');
     }
@@ -97,6 +134,18 @@ fi''';
         setState(() {
           rules = output;
           active = output.split('\n').first.trim() == 'Status: active';
+          // Only label explicit, unrestricted rules. A listener is not proof
+          // that a port is reachable, and a range or CIDR may only cover part.
+          final rule = RegExp(
+            r'^\s*\[\s*\d+\]\s+(\d+)/(tcp|udp)(?:\s+\(v6\))?\s+'
+            r'(ALLOW|DENY|REJECT)\s+IN\s+Anywhere(?:\s+\(v6\))?\s*(?:#.*)?$',
+          );
+          for (final line in output.split('\n')) {
+            final match = rule.firstMatch(line);
+            if (match == null) continue;
+            final key = (match[2]!, int.parse(match[1]!));
+            directRules.putIfAbsent(key, () => {}).add(match[3]!);
+          }
         });
       }
     } catch (e) {
@@ -174,21 +223,53 @@ fi''';
     return '${ip.address}/$bits';
   }
 
-  Future<void> change(bool allow, {bool sshRule = false}) async {
-    final target = sshRule
-        ? port(ssh.text.trim()).toString()
-        : portRange(ports.text);
-    final from = sshRule ? 'any' : address(source.text);
-    final proto = sshRule ? 'tcp' : protocol;
-    final action = allow ? '允许' : '拒绝';
-    final description =
-        '$action来自 ${from == 'any' ? '任意地址' : from} 的 ${proto.toUpperCase()} $target 入站连接。';
+  Future<void> change(
+    bool allow, {
+    bool sshRule = false,
+    _ListeningPort? listener,
+  }) async {
+    if (!active) return;
+    final api = widget.api;
+    final target =
+        listener?.number.toString() ??
+        (sshRule ? port(ssh.text.trim()).toString() : portRange(ports.text));
+    final from = sshRule || listener != null ? 'any' : address(source.text);
+    final proto = listener?.protocol ?? (sshRule ? 'tcp' : protocol);
+    final isSsh =
+        sshRule ||
+        (proto == 'tcp' &&
+            (target == '22' ||
+                target == ssh.text.trim() ||
+                (listener?.processes.contains('sshd') ?? false)));
+    final en = _english(context);
+    final endpoint = '${proto.toUpperCase()} $target';
+    final title = listener == null && !sshRule
+        ? (en ? 'Apply inbound rule?' : '应用入站规则？')
+        : en
+        ? "${allow ? 'Open' : 'Close'} ${isSsh ? 'SSH ' : ''}port $target?"
+        : "${allow ? '开启' : '关闭'}${isSsh ? ' SSH ' : ''}端口 $target？";
+    final description = en
+        ? "${allow ? 'Allow' : 'Block'} incoming $endpoint traffic from ${from == 'any' ? 'any source' : from} on all local addresses."
+        : "${allow ? '允许' : '拒绝'}来自${from == 'any' ? '任意地址' : from} 的 $endpoint 入站连接，适用于所有本地地址。";
     final confirmed = await showMacDialog<bool>(
       context: context,
       builder: (ctx) => MacDialog(
-        title: Text(sshRule ? '${allow ? '开放' : '关闭'} SSH 端口？' : '应用入站规则？'),
+        title: Text(title),
         content: Text(
-          '$description\n规则将置于 UFW 入站规则首位。${sshRule && !allow ? '\n关闭后将阻止新的 SSH 连接。' : ''}',
+          [
+            description,
+            en
+                ? 'UFW will prepend a new rule or update a matching rule in place.'
+                : '新规则将置于 UFW 入站规则首位，已有同条件规则将原位更新。',
+            if (!allow && isSsh)
+              en
+                  ? 'This may block new SSH connections. Check that you have another way in.'
+                  : '关闭后可能阻止新的 SSH 连接，请先确认有其他登录方式。',
+            if (!allow && !isSsh && listener != null)
+              en
+                  ? 'If this is your management port, you may lose access.'
+                  : '如果这是当前管理端口，关闭后可能无法重新连接。',
+          ].join('\n'),
         ),
         actions: [
           TextButton(
@@ -202,12 +283,37 @@ fi''';
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    final output = await host(
-      'ufw prepend ${allow ? 'allow' : 'deny'} in proto $proto from $from to any port $target',
-    );
+    if (confirmed != true || !mounted || widget.api != api) return;
+    final rule =
+        "${allow ? 'allow' : 'deny'} in proto $proto from $from to any port $target";
+    var output = await host('ufw prepend $rule');
+    // UFW can skip a prepend even for the opposite action. An unpositioned
+    // rule updates the same match in place without deleting it first.
+    if (!mounted || widget.api != api) return;
+    if (output.contains('Skipping inserting existing rule')) {
+      output = await host('ufw $rule');
+    }
+    if (!mounted || widget.api != api) return;
     await refresh();
-    if (mounted) setState(() => message = output);
+    if (!mounted) return;
+    if (listener != null) {
+      final expected = allow ? 'ALLOW' : 'DENY';
+      final actions = directRules[(proto, listener.number)];
+      if (!active ||
+          actions == null ||
+          actions.length != 1 ||
+          !actions.contains(expected)) {
+        throw StateError(
+          en
+              ? 'Could not confirm the $endpoint rule. Check UFW inbound rules.\n$output'
+              : '未能确认 $endpoint 的规则，请检查 UFW 入站规则。\n$output',
+        );
+      }
+      output = en
+          ? "UFW · $endpoint · ${allow ? 'Allow' : 'Deny'}"
+          : "UFW · $endpoint · ${allow ? '已放行' : '已阻止'}";
+    }
+    setState(() => message = output);
   }
 
   String get serviceState {
@@ -263,68 +369,152 @@ fi''';
   }
 
   Widget listenerTable() {
-    final rows = <List<String>>[];
-    for (final line in listeners.split('\n')) {
-      final fields = line.trim().split(RegExp(r'\s+'));
-      if (fields.length < 6 ||
-          !['tcp', 'udp', 'tcp6', 'udp6'].contains(fields.first)) {
-        continue;
-      }
-      final endpoint = fields[4], split = endpoint.lastIndexOf(':');
-      final processes = RegExp(r'"([^"]+)"')
-          .allMatches(line)
-          .map((m) => m[1]!)
-          .toSet();
-      rows.add([
-        fields.first.toUpperCase(),
-        split < 0 ? '—' : endpoint.substring(split + 1),
-        split < 0 ? endpoint : endpoint.substring(0, split),
-        processes.isEmpty ? '—' : processes.join('、'),
-      ]);
+    final en = _english(context);
+    if (listeners.isEmpty) {
+      return Text(en ? 'No listening ports' : '暂无监听端口');
     }
-    if (rows.isEmpty) return Text(listeners.isEmpty ? '暂未取得监听信息' : '无监听端口');
-    Widget row(List<String> cells, {bool header = false}) => Container(
-      padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 10),
-      decoration: BoxDecoration(
-        color: header
-            ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .055)
-            : null,
-        border: Border(
-          bottom: BorderSide(color: Theme.of(context).dividerColor),
+    final colors = Theme.of(context).colorScheme;
+    final enabled = active && !busy;
+    Widget action(_ListeningPort listener, bool allow) {
+      final label = allow ? (en ? 'Open' : '开启') : _ui(context, '关闭');
+      return Expanded(
+        child: TextButton(
+          key: ValueKey(
+            'port-${allow ? 'open' : 'close'}-${listener.protocol}-${listener.number}',
+          ),
+          style: TextButton.styleFrom(
+            foregroundColor: allow ? colors.primary : colors.error,
+            minimumSize: const Size(44, 28),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            textStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0,
+            ),
+          ),
+          onPressed: enabled
+              ? () => run(() => change(allow, listener: listener))
+              : null,
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < cells.length; i++)
-            Expanded(
-              flex: i < 2 ? 1 : 3,
-              child: Tooltip(
-                message: cells[i],
-                child: Text(
-                  cells[i],
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: header ? FontWeight.bold : FontWeight.normal,
-                  ),
-                ),
+      );
+    }
+
+    String ruleLabel(_ListeningPort listener) {
+      final actions = directRules[(listener.protocol, listener.number)];
+      if (actions == null) return '—';
+      if (actions.length > 1) return en ? 'Mixed' : '混合';
+      return actions.single == 'ALLOW'
+          ? (en ? 'Allow' : '放行')
+          : (en ? 'Block' : '阻止');
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 520;
+        Widget cell(String value, {int flex = 1}) => Expanded(
+          flex: flex,
+          child: Tooltip(
+            message: value,
+            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        );
+        Widget row(_ListeningPort? listener) {
+          final header = listener == null;
+          final protocol =
+              listener?.protocol.toUpperCase() ?? _ui(context, '协议');
+          final number = listener?.number.toString() ?? _ui(context, '端口');
+          final addresses =
+              listener?.addresses.join(', ') ?? _ui(context, '本地地址');
+          final processes = header
+              ? _ui(context, '进程')
+              : listener.processes.isEmpty
+              ? '—'
+              : listener.processes.join(', ');
+          return Container(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+            decoration: BoxDecoration(
+              color: header ? colors.onSurface.withValues(alpha: .055) : null,
+              border: Border(
+                bottom: BorderSide(color: Theme.of(context).dividerColor),
               ),
             ),
-        ],
-      ),
-    );
-    return Column(
-      children: [
-        row(['协议', '端口', '本地地址', '进程'], header: true),
-        SizedBox(
-          height: min(250.0, rows.length * 36.0),
-          child: ListView.builder(
-            primary: false,
-            itemCount: rows.length,
-            itemBuilder: (_, i) => row(rows[i]),
-          ),
-        ),
-      ],
+            child: DefaultTextStyle.merge(
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: header ? FontWeight.w600 : FontWeight.normal,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (compact)
+                        cell('$protocol $number', flex: 2)
+                      else ...[
+                        cell(protocol),
+                        cell(number),
+                        cell(addresses, flex: 2),
+                        cell(processes, flex: 2),
+                      ],
+                      cell(header ? 'UFW' : ruleLabel(listener)),
+                      SizedBox(
+                        width: en ? 108 : 94,
+                        child: header
+                            ? Center(child: Text(_ui(context, '操作')))
+                            : Row(
+                                children: [
+                                  action(listener, true),
+                                  action(listener, false),
+                                ],
+                              ),
+                      ),
+                    ],
+                  ),
+                  if (compact && !header)
+                    Tooltip(
+                      message: '$addresses · $processes',
+                      child: Text(
+                        '$addresses · $processes',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: colors.onSurfaceVariant),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              active
+                  ? (en
+                        ? 'UFW shows exact rules for any source. These controls change inbound rules only.'
+                        : 'UFW 列仅显示不限来源的单端口规则。开启或关闭只影响入站规则，不会启停进程。')
+                  : (en
+                        ? 'Port controls require an active UFW firewall.'
+                        : 'UFW 未启用或不可用，暂时无法开关端口。'),
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 8),
+            row(null),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 250),
+              child: ListView.builder(
+                primary: false,
+                shrinkWrap: true,
+                itemCount: listeners.length,
+                itemBuilder: (_, i) => row(listeners[i]),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
