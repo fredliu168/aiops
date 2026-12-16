@@ -8,6 +8,7 @@ const mediaTypes = {
   'mp4': 'video/mp4',
   'mov': 'video/quicktime',
   'm4v': 'video/x-m4v',
+  'mkv': 'video/x-matroska',
   'mp3': 'audio/mpeg',
   'wav': 'audio/wav',
   'flac': 'audio/flac',
@@ -15,6 +16,9 @@ const mediaTypes = {
   'm4a': 'audio/mp4',
   'aiff': 'audio/aiff',
 };
+
+/// AVPlayer can't open Matroska itself, even to determine its duration.
+typedef HlsSource = ({int durationMs, int shortSide});
 
 /// Serve AVPlayer's overlapping byte ranges directly from the incoming
 /// download. Keep only four blocks (16 MiB with the current transfer API).
@@ -26,6 +30,7 @@ class MediaStreamServer {
     this._blockSize,
     this._read,
     this._video,
+    this.hlsSource,
   );
 
   final HttpServer _server;
@@ -33,6 +38,7 @@ class MediaStreamServer {
   final int _total, _blockSize;
   final Stream<List<int>> Function(int) _read;
   final _VideoSegments? _video;
+  final HlsSource? hlsSource;
   bool get canTranscode => _video != null;
   final _blocks = <_MediaBlock>[];
   final _sockets = <Socket>{};
@@ -46,6 +52,7 @@ class MediaStreamServer {
     Stream<List<int>> Function(int) read, {
     Stream<List<int>>? initial,
     Future<Uint8List> Function(int height, int index)? segment,
+    HlsSource? hlsSource,
   }) async {
     if (total <= 0) throw const FormatException('媒体文件为空');
     final random = Random.secure();
@@ -59,6 +66,7 @@ class MediaStreamServer {
       blockSize,
       read,
       segment == null ? null : _VideoSegments(segment),
+      hlsSource,
     );
     if (initial != null) proxy._start(0, initial);
     server.listen((req) => proxy._serve(req, mediaTypes[ext]!));
@@ -118,7 +126,7 @@ class MediaStreamServer {
         await _video.serve(req);
         return;
       }
-      if (_closed || req.uri.path != url.path) {
+      if (_closed || hlsSource != null || req.uri.path != url.path) {
         res.statusCode = 404;
         return;
       }

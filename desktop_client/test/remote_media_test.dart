@@ -5,9 +5,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xingxun_desktop/main.dart';
+import 'package:xingxun_desktop/media_stream.dart';
 
 class _MediaApi extends ServerApi {
-  _MediaApi(int port)
+  _MediaApi(int port, {this.path = 'sample.mp4'})
     : super(
         ServerProfile(
           id: 'demo',
@@ -17,19 +18,101 @@ class _MediaApi extends ServerApi {
         '00' * 32,
       );
 
+  final String path;
   int authorizations = 0;
 
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
     expect(op, {
       'op': 'transfer',
-      'file': {'direction': 'download', 'path': 'sample.mp4', 'stream': true},
+      'file': {'direction': 'download', 'path': path, 'stream': true},
     });
     return {'token': 'media-${++authorizations}'};
   }
 }
 
 void main() {
+  test('超大 MKV 只探测时长和分辨率，按需读取 HLS 分片', () async {
+    expect(mediaTypes['mkv'], 'video/x-matroska');
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final api = _MediaApi(upstream.port, path: 'video.MKV');
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    final requests = <String>[];
+    addTearDown(() async {
+      client.close(force: true);
+      api.close();
+      await upstream.close(force: true);
+    });
+    upstream.listen((req) async {
+      await req.drain<void>();
+      expect(req.headers.value('authorization'), 'Bearer media-1');
+      expect(req.headers.value('x-offset'), '0');
+      final res = req.response;
+      res.headers.set('x-total', 14376529431);
+      res.headers.set('x-version', 'v1');
+      if (req.headers.value('x-probe') == '1') {
+        requests.add('probe');
+        res.headers.set('x-video-hls', '1');
+        res.headers.set('x-video-duration-ms', 7639298);
+        res.headers.set('x-video-width', 3840);
+        res.headers.set('x-video-height', 1608);
+      } else {
+        expect(req.headers.value('x-video-height'), '480');
+        requests.add(req.headers.value('x-video-segment')!);
+        res.headers.set('Content-Type', 'video/mp2t');
+        res.add([0x47, 1]);
+      }
+      await res.close();
+    });
+    final proxy = await openRemoteMedia(api, api.path, 'mkv');
+    addTearDown(proxy.close);
+    expect(proxy.hlsSource, (durationMs: 7639298, shortSide: 1608));
+    expect(proxy.canTranscode, isTrue);
+    final original = await (await client.getUrl(proxy.url)).close();
+    expect(original.statusCode, 404);
+    await original.drain<void>();
+    final base = '${proxy.url}/480/7639298';
+    final playlist = await (await client.getUrl(Uri.parse('$base/index.m3u8')))
+        .close();
+    expect(
+      await utf8.decoder.bind(playlist).join(),
+      contains('#EXTINF:3.298,\n1909.ts\n#EXT-X-ENDLIST'),
+    );
+    for (final index in [0, 955]) {
+      final res = await (await client.getUrl(Uri.parse('$base/$index.ts')))
+          .close();
+      expect(res.statusCode, 200);
+      expect(await res.expand((e) => e).toList(), [0x47, 1]);
+    }
+    expect(requests, ['probe', '0', '955']);
+  });
+
+  test('MKV 无可用转码信息时提示原因，不尝试下载原文件', () async {
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final api = _MediaApi(upstream.port, path: 'sample.mkv');
+    addTearDown(() async {
+      api.close();
+      await upstream.close(force: true);
+    });
+    upstream.listen((req) async {
+      await req.drain<void>();
+      expect(req.headers.value('x-probe'), '1');
+      req.response.headers.set('x-total', 1000);
+      req.response.headers.set('x-version', 'v1');
+      await req.response.close();
+    });
+    await expectLater(
+      openRemoteMedia(api, api.path, 'mkv'),
+      throwsA(
+        isA<HttpException>().having(
+          (e) => e.message,
+          'message',
+          contains('MKV'),
+        ),
+      ),
+    );
+  });
+
   test('13170 MiB 的影片可从片头跳到片尾再返回，不截断偏移或下载中间内容', () async {
     const total = 13170 * 1024 * 1024;
     const tail = total - 4;

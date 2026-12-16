@@ -245,11 +245,30 @@ Future<MediaStreamServer> openRemoteMedia(
   String ext,
 ) async {
   final transfer = _FileTransfer.forDownload(api, path, stream: true);
-  // The first GET from AVPlayer always needs the header. Use the first
-  // transfer's metadata instead of spending a separate round trip probing.
-  final first = await transfer._request(0);
+  // Direct playback reuses the first block. Matroska only needs the metadata
+  // of the source file. AVPlayer will request the transcoded segments instead.
+  final needsHls = ext == 'mkv';
+  final first = await transfer._request(0, probe: needsHls);
+  if (needsHls) await first.drain<void>();
   try {
     final meta = transfer._metadata(first.headers, 0);
+    final canTranscode =
+        first.headers.value('x-video-hls') == '1' &&
+        mediaTypes[ext]!.startsWith('video/');
+    HlsSource? hlsSource;
+    if (needsHls) {
+      int number(String key) =>
+          int.tryParse(first.headers.value(key) ?? '') ?? 0;
+      final duration = number('x-video-duration-ms');
+      final side = min(number('x-video-width'), number('x-video-height'));
+      if (!canTranscode || duration <= 0 || duration > 604800000 || side <= 0) {
+        throw const HttpException(
+          '无法读取 MKV 播放信息，请检查文件，或升级服务端并确认已安装 FFmpeg 和 ffprobe。',
+        );
+      }
+      hlsSource = (durationMs: duration, shortSide: side);
+    }
+
     Future<HttpClientResponse> checkedResponse(
       int offset, {
       ({int height, int index})? video,
@@ -287,15 +306,12 @@ Future<MediaStreamServer> openRemoteMedia(
       meta.total,
       _FileTransfer.chunk,
       read,
-      initial: first,
-      segment:
-          first.headers.value('x-video-hls') == '1' &&
-              mediaTypes[ext]!.startsWith('video/')
-          ? segment
-          : null,
+      initial: needsHls ? null : first,
+      segment: canTranscode ? segment : null,
+      hlsSource: hlsSource,
     );
   } catch (_) {
-    await first.listen(null).cancel();
+    if (!needsHls) await first.listen(null).cancel();
     rethrow;
   }
 }
@@ -2904,6 +2920,10 @@ class _FilesPanelState extends State<_FilesPanel> {
             'url': url,
             'name': name,
             'hls': stream.canTranscode ? '1' : '0',
+            if (stream.hlsSource case final source?) ...{
+              'durationMs': source.durationMs.toString(),
+              'shortSide': source.shortSide.toString(),
+            },
             'language': _english(context) ? 'en' : 'zh',
           });
         } catch (error) {

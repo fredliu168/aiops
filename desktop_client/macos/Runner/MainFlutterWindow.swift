@@ -158,7 +158,8 @@ class MainFlutterWindow: NSWindow {
         let window = MediaWindow(contentRect: NSRect(x: 0, y: 0, width: 864, height: 486),
           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         parent.mediaWindows[url] = window
-        window.play(url, name: name, canTranscode: args["hls"] == "1", english: args["language"] == "en") {
+        window.play(url, name: name, canTranscode: args["hls"] == "1", english: args["language"] == "en",
+                    durationMS: Int(args["durationMs"] ?? ""), shortSide: Int(args["shortSide"] ?? "")) {
           [weak parent] in
           parent?.mediaWindows.removeValue(forKey: url)
           result(nil)

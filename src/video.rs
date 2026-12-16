@@ -41,8 +41,12 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         .is_some_and(|ext| extensions.iter().any(|item| ext.eq_ignore_ascii_case(item)))
 }
 
-const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v"];
+const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v", "mkv"];
 const AUDIO_TYPES: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "aiff"];
+
+pub(super) fn is_mkv(path: &Path) -> bool {
+    has_extension(path, &["mkv"])
+}
 
 // Streaming is bounded per chunk or segment, independent of source length.
 // Keep this list in sync with mediaTypes in desktop_client/lib/media_stream.dart.
@@ -112,7 +116,7 @@ impl Segment {
     }
 }
 
-fn open(root: &Dir, path: &Path, stream: bool) -> io::Result<File> {
+pub(super) fn open(root: &Dir, path: &Path, stream: bool) -> io::Result<File> {
     validate_path(path)?;
     // As for thumbnails, walk component by component and never follow links.
     let mut opened: Option<OwnedFd> = None;
@@ -134,7 +138,64 @@ fn open(root: &Dir, path: &Path, stream: bool) -> io::Result<File> {
     Ok(file)
 }
 
-async fn encode(file: &File, spec: Segment) -> io::Result<Vec<u8>> {
+// AVPlayer cannot read a Matroska container directly. Supply the metadata
+// needed for a local VOD playlist without exposing a path to ffprobe.
+pub(super) async fn mkv_metadata(file: File) -> Option<HeaderMap> {
+    let _slot = timeout(Duration::from_secs(5), SLOTS.acquire())
+        .await
+        .ok()?
+        .ok()?;
+    let mut cmd = Command::new("ffprobe");
+    cmd.env_clear()
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .kill_on_drop(true)
+        .stdin(file.into_std())
+        .stderr(Stdio::null())
+        .args([
+            "-v",
+            "error",
+            "-max_alloc",
+            "134217728",
+            "-max_pixels",
+            "33554432",
+        ])
+        .args(["-protocol_whitelist", "file", "-f", "matroska"])
+        .args([
+            "-select_streams",
+            "V:0",
+            "-show_entries",
+            "stream=width,height:format=duration",
+        ])
+        .args(["-of", "json", "/dev/stdin"]);
+    let output = timeout(Duration::from_secs(8), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let info: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let seconds: f64 = info["format"]["duration"].as_str()?.parse().ok()?;
+    let duration = (seconds * 1000.0).round() as u64;
+    let stream = &info["streams"][0];
+    let width = stream["width"].as_u64()?;
+    let height = stream["height"].as_u64()?;
+    if duration == 0
+        || duration > u64::from(MAX_SEGMENTS * SEGMENT_SECS) * 1000
+        || width == 0
+        || height == 0
+        || width.checked_mul(height)? > 33_554_432
+    {
+        return None;
+    }
+    let mut headers = HeaderMap::new();
+    headers.insert("x-video-duration-ms", duration.into());
+    headers.insert("x-video-width", width.into());
+    headers.insert("x-video-height", height.into());
+    Some(headers)
+}
+
+async fn encode(file: &File, spec: Segment, mkv: bool) -> io::Result<Vec<u8>> {
     let start = spec.start.to_string();
     let short = spec.height;
     let scale = format!(
@@ -143,12 +204,17 @@ async fn encode(file: &File, spec: Segment) -> io::Result<Vec<u8>> {
     // Restrict the demuxer and disable external QuickTime track references.
     // 32000 Hz gives exactly 125 AAC frames per segment. Drop the encoder's
     // negative-time priming packet to align adjacent segments at 4s boundaries.
-    let mut child = ffmpeg()
-        .stdin(file.try_clone()?.into_std())
+    let mut cmd = ffmpeg();
+    cmd.stdin(file.try_clone()?.into_std())
         .stdout(Stdio::piped())
         .args(["-max_alloc", "134217728", "-max_pixels", "33554432"])
-        .args(["-filter_threads", "2", "-protocol_whitelist", "file"])
-        .args(["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"])
+        .args(["-filter_threads", "2", "-protocol_whitelist", "file"]);
+    if mkv {
+        cmd.args(["-f", "matroska"]);
+    } else {
+        cmd.args(["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"]);
+    }
+    let mut child = cmd
         .args(["-ss", &start, "-threads", "2", "-i", "/dev/stdin"])
         .args(["-t", &SEGMENT_SECS.to_string()])
         .args(["-map", "0:V:0", "-map", "0:a:0?"])
@@ -201,6 +267,7 @@ pub(super) async fn segment(
     let Ok(Ok(_slot)) = timeout(Duration::from_secs(5), SLOTS.acquire()).await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
+    let mkv = is_mkv(Path::new(&path));
     let Ok(Ok(file)) =
         tokio::task::spawn_blocking(move || open(&app.root, Path::new(&path), stream)).await
     else {
@@ -213,7 +280,7 @@ pub(super) async fn segment(
     let Ok((total, version)) = metadata() else {
         return StatusCode::CONFLICT.into_response();
     };
-    let data = match timeout(Duration::from_secs(20), encode(&file, spec)).await {
+    let data = match timeout(Duration::from_secs(20), encode(&file, spec, mkv)).await {
         Ok(Ok(data)) => data,
         Ok(Err(_)) => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
         Err(_) => return StatusCode::GATEWAY_TIMEOUT.into_response(),
@@ -293,6 +360,139 @@ mod tests {
         assert_eq!(read(LARGE_MEDIA + 1).await.status(), StatusCode::CONFLICT);
         assert!(!size_allowed(Path::new("other.bin"), LARGE_MEDIA, true));
         assert!(size_allowed(Path::new("audio.flac"), LARGE_MEDIA, true));
+        assert!(size_allowed(Path::new("movie.MkV"), LARGE_MEDIA, true));
+        assert!(!size_allowed(Path::new("movie.mkv"), LARGE_MEDIA, false));
+        assert!(!size_allowed(Path::new("movie.mkv.bin"), LARGE_MEDIA, true));
+        std::fs::remove_dir_all(&app.home_path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn large_matroska_probe_and_transcoded_seek_use_the_stream_token() {
+        if !available("movie.MkV").await {
+            return;
+        }
+        let app = Arc::new(directory_test_app());
+        let path = "movie.MkV";
+        let source = app.home_path.join(path);
+        let encoders = ffmpeg().arg("-encoders").output().await.unwrap();
+        let mut generate = ffmpeg();
+        generate
+            .args(["-f", "lavfi", "-i", "color=s=3840x2160:r=4"])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440"])
+            .args(["-t", "12", "-preset", "ultrafast", "-c:a", "aac"]);
+        if String::from_utf8_lossy(&encoders.stdout).contains("libx265 ") {
+            generate.args([
+                "-c:v",
+                "libx265",
+                "-pix_fmt",
+                "yuv420p10le",
+                "-x265-params",
+                "pools=2:frame-threads=1:log-level=error",
+            ]);
+        } else {
+            generate.args(["-c:v", "libx264", "-threads:v", "2"]);
+        }
+        assert!(
+            generate
+                .args(["-f", "matroska"])
+                .arg(&source)
+                .status()
+                .await
+                .unwrap()
+                .success()
+        );
+        // Leave a full segment after the seek target so demuxer lookahead
+        // doesn't need to read the artificial sparse padding.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_len(LARGE_MEDIA)
+            .unwrap();
+        let authorize = |stream| {
+            app.transfers.lock().unwrap().insert(
+                "sample".into(),
+                (
+                    Instant::now(),
+                    Transfer::Download {
+                        path: path.into(),
+                        stream,
+                    },
+                ),
+            );
+        };
+        let send = |headers| binary(State(app.clone()), headers, Bytes::new());
+        let mut probe = request();
+        probe.insert("x-probe", "1".parse().unwrap());
+        let mut seek = request();
+        seek.insert("x-video-height", "360".parse().unwrap());
+        seek.insert("x-video-segment", "1".parse().unwrap());
+        authorize(false);
+        assert_eq!(send(probe.clone()).await.status(), StatusCode::CONFLICT);
+        assert_eq!(send(seek.clone()).await.status(), StatusCode::CONFLICT);
+        authorize(true);
+        let meta = send(probe).await;
+        assert_eq!(meta.status(), StatusCode::OK);
+        assert_eq!(meta.headers()["x-video-hls"], "1");
+        assert_eq!(meta.headers()["x-video-width"], "3840");
+        assert_eq!(meta.headers()["x-video-height"], "2160");
+        let ms: u64 = meta.headers()["x-video-duration-ms"]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((11900..=12100).contains(&ms));
+        assert_eq!(meta.headers()["x-total"], LARGE_MEDIA.to_string());
+        let mut first = seek.clone();
+        first.insert("x-video-segment", "0".parse().unwrap());
+        let start = send(first).await;
+        assert_eq!(start.status(), StatusCode::OK);
+        assert_eq!(start.headers()["x-version"], meta.headers()["x-version"]);
+        assert!(
+            !to_bytes(start.into_body(), MAX_BYTES)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let segment = send(seek).await;
+        assert_eq!(segment.status(), StatusCode::OK);
+        assert_eq!(segment.headers()["x-version"], meta.headers()["x-version"]);
+        assert_eq!(segment.headers()["content-type"], "video/mp2t");
+        assert!(to_bytes(meta.into_body(), 0).await.unwrap().is_empty());
+        let bytes = to_bytes(segment.into_body(), MAX_BYTES).await.unwrap();
+        assert!(!bytes.is_empty() && bytes.chunks_exact(188).all(|packet| packet[0] == 0x47));
+        let target = app.home_path.join("segment.ts");
+        std::fs::write(&target, bytes).unwrap();
+        let output = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-of",
+                "json",
+                "-show_entries",
+                "stream=codec_name,width,height,start_time",
+            ])
+            .arg(&target)
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        let info: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let video = &info["streams"][0];
+        assert_eq!(video["codec_name"], "h264");
+        assert_eq!(video["width"], 640);
+        assert_eq!(video["height"], 360);
+        assert!(
+            (video["start_time"]
+                .as_str()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap()
+                - 4.0)
+                .abs()
+                < 0.05
+        );
+        assert_eq!(info["streams"][1]["codec_name"], "aac");
         std::fs::remove_dir_all(&app.home_path).unwrap();
     }
 

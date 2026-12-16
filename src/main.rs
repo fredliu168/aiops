@@ -553,7 +553,7 @@ async fn binary(
         Transfer::Download { path, .. } => video::available(path).await,
         _ => false,
     };
-    let result = tokio::task::spawn_blocking(move || -> io::Result<Response> {
+    let result = tokio::task::spawn_blocking(move || -> io::Result<(Response, Option<cap_std::fs::File>)> {
         match file {
             Transfer::Upload { path, id, total } => {
                 let path = Path::new(&path);
@@ -566,7 +566,7 @@ async fn binary(
                     &offset,
                     if probe { None } else { Some(&body) },
                 )?;
-                Ok(Json(json!({"offset":next})).into_response())
+                Ok((Json(json!({"offset":next})).into_response(), None))
             }
             Transfer::Download { path, stream } => {
                 use std::io::{Seek, SeekFrom};
@@ -575,7 +575,12 @@ async fn binary(
                 if !app.root.symlink_metadata(path)?.is_file() {
                     return Err(io::Error::other("需要普通文件"));
                 }
-                let mut f = app.root.open(path)?;
+                let mkv = stream && video::is_mkv(path);
+                let mut f = if mkv {
+                    video::open(&app.root, path, stream)?
+                } else {
+                    app.root.open(path)?
+                };
                 let meta = f.metadata()?;
                 let total = meta.len();
                 if offset > total || !video::size_allowed(path, total, stream) {
@@ -605,13 +610,28 @@ async fn binary(
                         .headers_mut()
                         .insert("x-video-hls", header::HeaderValue::from_static("1"));
                 }
-                Ok(response)
+                let probe_file = if mkv && video_hls && offset == 0 {
+                    f.rewind()?;
+                    Some(f)
+                } else {
+                    None
+                };
+                Ok((response, probe_file))
             }
         }
     })
     .await;
     match result {
-        Ok(Ok(r)) => r,
+        Ok(Ok((mut response, probe_file))) => {
+            if let Some(file) = probe_file {
+                if let Some(info) = video::mkv_metadata(file).await {
+                    response.headers_mut().extend(info);
+                } else {
+                    response.headers_mut().remove("x-video-hls");
+                }
+            }
+            response
+        }
         Ok(Err(e)) => (StatusCode::CONFLICT, e.to_string()).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }

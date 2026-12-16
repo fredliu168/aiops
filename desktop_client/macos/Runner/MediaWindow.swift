@@ -11,14 +11,21 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
   private var source: URL!
   private var english = false
   private var canTranscode = false
+  private var requiresHLS = false
   private var streamingVariant = false
   private var durationMS = 0
   private var originalHeight = 0
   private var height = 0
   private var resume: (time: CMTime, rate: Float)?
   private let quality = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let heights = [1440, 1080, 720, 480, 360, 240]
+  private var qualityOptions: [Int] {
+    if requiresHLS { return heights.filter { $0 <= max(originalHeight, 240) } }
+    return [0] + heights.filter { $0 < originalHeight }
+  }
 
   func play(_ url: URL, name: String, canTranscode: Bool, english: Bool,
+            durationMS: Int?, shortSide: Int?,
             onClose: @escaping () -> Void) {
     source = url
     self.canTranscode = canTranscode
@@ -35,7 +42,17 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
     playback.controlsStyle = .floating
     playback.showsFullScreenToggleButton = true
     playback.player = player
-    load(url, variant: false)
+    if canTranscode, let durationMS, let shortSide {
+      // The original Matroska file is not a playable AVPlayer fallback.
+      requiresHLS = true
+      self.durationMS = durationMS
+      originalHeight = shortSide
+      height = qualityOptions.first { $0 <= 480 } ?? 240
+      if qualityOptions.count > 1 { installQualityControl() }
+      load(playlistURL(), variant: true)
+    } else {
+      load(url, variant: false)
+    }
     center()
     makeKeyAndOrderFront(nil)
     player.play()
@@ -140,7 +157,7 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
     menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
     let original = english ? "Original" : "原画"
     let local = english ? "Local" : "本机"
-    for value in [0, 1440, 1080, 720, 480, 360, 240] where value < originalHeight {
+    for value in qualityOptions {
       let label = value == 0 ? "\(original) · \(originalHeight)p"
         : (canTranscode ? "\(value)p" : "\(value)p · \(local)")
       quality.addItem(withTitle: label)
@@ -154,6 +171,16 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
     playback.actionPopUpButtonMenu = menu
   }
 
+  private func playlistURL() -> URL {
+    let path = source.appendingPathComponent("\(height)/\(durationMS)/index.m3u8")
+    guard let seconds = resume?.time.seconds, seconds.isFinite && seconds > 0,
+          var components = URLComponents(url: path, resolvingAgainstBaseURL: false) else { return path }
+    // Buffer around the playhead rather than the beginning after a quality change.
+    let start = Int(min(seconds * 1000, Double(durationMS)))
+    components.queryItems = [URLQueryItem(name: "start", value: String(start))]
+    return components.url ?? path
+  }
+
   @objc private func selectQuality(_ sender: AnyObject) {
     guard let value = (sender as? NSPopUpButton)?.selectedItem?.tag ?? (sender as? NSMenuItem)?.tag,
           value != height, let item = player.currentItem else { return }
@@ -164,15 +191,7 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
       if resume == nil { resume = (time.isNumeric ? time : .zero, player.rate) }
       player.pause()
       if height > 0 {
-        // Let AVPlayer buffer around the current playhead instead of first
-        // requesting the start of a long video after each quality change.
-        let path = source.appendingPathComponent("\(height)/\(durationMS)/index.m3u8")
-        var components = URLComponents(url: path, resolvingAgainstBaseURL: false)
-        if let seconds = resume?.time.seconds, seconds.isFinite && seconds > 0 {
-          let start = Int(min(seconds * 1000, Double(durationMS)))
-          components?.queryItems = [URLQueryItem(name: "start", value: String(start))]
-        }
-        load(components?.url ?? path, variant: true)
+        load(playlistURL(), variant: true)
       } else {
         load(source, variant: false)
       }
@@ -210,7 +229,7 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
 
   private func failed(_ item: AVPlayerItem) {
     // A missing encoder or expired upstream stream must not strand the viewer.
-    if streamingVariant {
+    if streamingVariant && !requiresHLS {
       let time = item.currentTime()
       if resume == nil { resume = (time.isNumeric ? time : .zero, player.rate) }
       canTranscode = false
