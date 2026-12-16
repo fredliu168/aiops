@@ -44,8 +44,6 @@ jobs:
           cache: true
       - name: Resolve dependencies
         run: flutter pub get --enforce-lockfile
-      - name: Run client tests
-        run: flutter test --no-pub
       - name: Enable macOS Universal builds
         if: matrix.platform == 'macos'
         run: flutter config --enable-macos-desktop --no-enable-macos-arm64-only
@@ -59,13 +57,26 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          flutter build windows --release --no-pub --verbose
+          $log = Join-Path $env:RUNNER_TEMP 'windows-build.log'
+          flutter build windows --release --no-pub --verbose 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) {
-            if (Test-Path build/windows/x64/cmake_install.cmake) {
-              cmake --install build/windows/x64 --config Release --verbose
+            # MSBuild often ends with a generic INSTALL error. Surface the
+            # first compiler or CMake diagnostics in the job annotations.
+            if ((Test-Path build/windows/x64/cmake_install.cmake) -and
+                (Select-String -Path $log -Pattern 'MSB3073' -Quiet)) {
+              cmake --install build/windows/x64 --config Release --verbose 2>&1 |
+                Tee-Object -FilePath $log -Append
+            }
+            $errors = Select-String -Path $log -Pattern '(?:fatal )?error [A-Z]+\d+\s*:|CMake Error|\bError: |error NU\d+' -Context 0,2
+            foreach ($diagnostic in ($errors | Select-Object -First 8)) {
+              $message = (@($diagnostic.Line) + $diagnostic.Context.PostContext) -join ' '
+              $message = $message.Replace('%','%25')
+              Write-Host "::error title=Windows build::$($message.Substring(0, [Math]::Min(900, $message.Length)))"
             }
             exit 1
           }
+      - name: Run client tests
+        run: flutter test --no-pub
       - name: Package macOS DMG
         if: matrix.platform == 'macos'
         run: python3 tools/package_macos.py --adhoc-sign
