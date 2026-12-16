@@ -372,10 +372,9 @@ class ServerApi {
     request.headers.contentType = ContentType.json;
     if (body != null) request.add(utf8.encode(jsonEncode(body)));
     final response = await request.close();
-    final bytes = await _ImageRequest.body(response).fold<BytesBuilder>(
-      BytesBuilder(),
-      (buffer, part) => buffer..add(part),
-    );
+    final bytes = await _ImageRequest.body(
+      response,
+    ).fold<BytesBuilder>(BytesBuilder(), (buffer, part) => buffer..add(part));
     final text = utf8.decode(bytes.takeBytes(), allowMalformed: true);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException(
