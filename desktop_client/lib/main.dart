@@ -67,6 +67,9 @@ import 'load_monitor.dart';
 import 'network_monitor.dart';
 
 part 'file_editor.dart';
+part 'gallery_image.dart';
+part 'image_browser.dart';
+part 'image_slideshow.dart';
 part 'files_panel.dart';
 part 'file_list.dart';
 part 'file_thumbnails.dart';
@@ -1021,7 +1024,9 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
             children: [
               if (!desktop) _sidebar(),
               Expanded(
-                child: _section == 'servers' || _activeServer == null
+                child: _section == 'image-viewer'
+                    ? const ImageBrowserPanel()
+                    : _section == 'servers' || _activeServer == null
                     ? _serverPage()
                     : _workspace(),
               ),
@@ -1084,6 +1089,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
 
   Widget _desktopPanel(String section) {
     final api = _api;
+    if (section == 'image-viewer') return const ImageBrowserPanel();
     if (section == 'system') return _systemPanel();
     if (section == 'servers' || api == null) return _serverPage();
     return Padding(
@@ -1315,6 +1321,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                 'files',
                 enabled: _activeServer != null,
               ),
+              _sideButton('图片浏览', Icons.photo_library_outlined, 'image-viewer'),
               _sideButton(
                 'Terminal',
                 Icons.terminal,

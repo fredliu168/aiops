@@ -100,6 +100,9 @@ Future<List<String>> existingLocalPaths(Iterable<String> candidates) async {
 
 class _FileTransfer {
   _FileTransfer(this.api, this.file);
+  _FileTransfer.forDownload(this.api, String path)
+    : file = {'direction': 'download', 'path': path};
+  static const chunk = 4 * 1024 * 1024;
   final ServerApi api;
   final Map<String, Object?> file;
   String? token;
@@ -128,7 +131,7 @@ class _FileTransfer {
       final buffer = BytesBuilder(copy: false);
       await for (final bytes in res) {
         buffer.add(bytes);
-        if (buffer.length > 4 * 1024 * 1024) {
+        if (buffer.length > chunk) {
           throw const FormatException('文件分块超限');
         }
       }
@@ -159,6 +162,37 @@ class _FileTransfer {
       throw const FormatException('下载响应缺少有效的长度或版本');
     }
     return (bytes: reply.bytes, total: total, version: version);
+  }
+
+  /// 探测和分块下载共用一个令牌，图片窗口也能在文件管理关闭后独立读取。
+  Future<Uint8List?> readWhole(
+    int limit, {
+    VoidCallback? check,
+    ValueChanged<double>? onProgress,
+  }) async {
+    final probe = await download(0, probe: true);
+    check?.call();
+    if (probe.total > limit) return null;
+    final bytes = BytesBuilder(copy: false);
+    while (bytes.length < probe.total) {
+      final reply = await download(bytes.length);
+      check?.call();
+      if (reply.version != probe.version || reply.total != probe.total) {
+        throw StateError('文件已更改，请重新下载');
+      }
+      if (reply.bytes.length != min(chunk, probe.total - bytes.length)) {
+        throw StateError('下载分块不完整');
+      }
+      bytes.add(reply.bytes);
+      onProgress?.call(bytes.length / probe.total);
+    }
+    return bytes.takeBytes();
+  }
+
+  Future<Uint8List> readGalleryImage() async {
+    final bytes = await readWhole(galleryImageLimit);
+    if (bytes == null) throw StateError(_imageTooLarge);
+    return bytes;
   }
 }
 
@@ -191,7 +225,7 @@ class _FilesPanel extends StatefulWidget {
 }
 
 class _FilesPanelState extends State<_FilesPanel> {
-  static const chunk = 4 * 1024 * 1024;
+  static const chunk = _FileTransfer.chunk;
 
   /// 客户端在线编辑的文本上限，与服务端写入上限保持一致。
   static const textEditLimit = 4 * 1024 * 1024;
@@ -464,14 +498,15 @@ class _FilesPanelState extends State<_FilesPanel> {
     );
   }
 
+  bool _validName(String name) =>
+      name.isNotEmpty &&
+      name != '.' &&
+      name != '..' &&
+      !name.contains(RegExp(r'[/\\\x00]')) &&
+      !(Platform.isWindows && name.contains(':'));
+
   void valid(String name) {
-    if (name.isEmpty ||
-        name == '.' ||
-        name == '..' ||
-        name.contains(RegExp(r'[/\\\x00]')) ||
-        (Platform.isWindows && name.contains(':'))) {
-      throw StateError('文件名称无效');
-    }
+    if (!_validName(name)) throw StateError('文件名称无效');
   }
 
   Future<void> blankMenu(Offset position) async {
@@ -633,19 +668,12 @@ class _FilesPanelState extends State<_FilesPanel> {
   }
 
   /// 读取整个文件；超过上限时返回 null。
-  Future<Uint8List?> readWhole(String target, int limit) async {
-    final transfer = _FileTransfer(widget.api, {
-      'direction': 'download',
-      'path': target,
-    });
-    final probe = await transfer.download(0, probe: true);
-    check();
-    if (probe.total > limit) return null;
-    final bytes = BytesBuilder(copy: false);
-    await readChunks(target, bytes.add, limit: limit);
-    check();
-    return bytes.takeBytes();
-  }
+  Future<Uint8List?> readWhole(String target, int limit) =>
+      _FileTransfer.forDownload(widget.api, target).readWhole(
+        limit,
+        check: check,
+        onProgress: (value) => status('读取 $target', value),
+      );
 
   /// 读取小文本文件；超过编辑器上限时返回 null，交回原有预览流程。
   Future<Uint8List?> readText(String target) =>
@@ -1938,37 +1966,6 @@ class _FilesPanelState extends State<_FilesPanel> {
     );
   }
 
-  Future<void> readChunks(
-    String target,
-    void Function(Uint8List) write, {
-    int? limit,
-  }) async {
-    final transfer = _FileTransfer(widget.api, {
-      'direction': 'download',
-      'path': target,
-    });
-    var offset = 0;
-    String? version;
-    while (true) {
-      check();
-      final reply = await transfer.download(offset);
-      final total = reply.total;
-      if (limit != null && total > limit) {
-        throw StateError('文件超过 ${limit ~/ (1024 * 1024)} MiB');
-      }
-      version ??= reply.version;
-      if (version != reply.version) throw StateError('文件已更改，请重新下载');
-      final bytes = reply.bytes;
-      if (bytes.length != min(chunk, total - offset)) {
-        throw StateError('下载分块不完整');
-      }
-      write(bytes);
-      offset += bytes.length;
-      status('读取 $target', total == 0 ? 1 : offset / total);
-      if (offset == total) return;
-    }
-  }
-
   Future<void> fetchItem(
     Map<String, dynamic> item,
     String base,
@@ -1988,10 +1985,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     if (item['kind'] != 'file') return;
     final timer = Stopwatch()..start();
     status('下载 $name   0%   —', 0);
-    final transfer = _FileTransfer(widget.api, {
-      'direction': 'download',
-      'path': target,
-    });
+    final transfer = _FileTransfer.forDownload(widget.api, target);
     final first = await transfer.download(0, probe: true);
     final total = first.total, version = first.version;
     final tag = sha256.convert(
@@ -2567,36 +2561,49 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
   }
 
+  bool isImageRow(Map<String, dynamic> row) {
+    final name = row['name'] as String;
+    return row['kind'] == 'file' && isGalleryImage(name) && _validName(name);
+  }
+
+  /// 固定打开时的排序、路径和服务器。每张图片只在需要显示时读取。
+  void browseImages({String? start}) {
+    final base = relative;
+    if (base == null) return;
+    final images = <GalleryImage>[];
+    for (final row in sortedRows.where(isImageRow)) {
+      final name = row['name'] as String;
+      final full = join(path, name);
+      images.add(
+        GalleryImage(
+          name: name,
+          path: home == '/' ? '/$full' : join(home, full),
+          size: row['bytes'] as num?,
+          read: _FileTransfer.forDownload(
+            widget.api,
+            join(base, name),
+          ).readGalleryImage,
+        ),
+      );
+    }
+    if (images.isEmpty) return;
+    final index = start == null ? 0 : images.indexWhere((i) => i.name == start);
+    if (index < 0) return;
+    openGalleryWindow(
+      context,
+      images: images,
+      initialIndex: index,
+      startInGrid: start == null,
+    );
+  }
+
   Future<void> preview(String name) async {
     valid(name);
-    final target = join(relative!, name);
-    // 图片：用同一套 mac 窗体查看，不再依赖系统预览。
-    if (imageFileExtensions.contains(extensionOf(name))) {
-      final raw = await readWhole(target, 128 * 1024 * 1024);
-      if (raw == null) {
-        await showFileWindow(
-          '查看 $name',
-          (_) => FileUnsupportedWindow(
-            name: name,
-            path: join(home, target),
-            reason: '图片超过 128 MiB，请下载后在本地查看。',
-          ),
-        );
-        return;
-      }
-      if (!mounted) return;
-      setState(() {
-        busy = false;
-        activity = '';
-      });
-      openImageFileWindow(
-        context,
-        name: name,
-        path: join(home, target),
-        bytes: raw,
-      );
+    if (isGalleryImage(name)) {
+      browseImages(start: name);
       return;
     }
+    final target = join(relative!, name);
     // 表格文件用内置的 xlsx 编辑器打开（可查看、改单元格并保存回去）。
     if (excelExtension.contains(extensionOf(name))) {
       await openSpreadsheet(name);
@@ -2618,9 +2625,8 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
     // 其余类型交给系统原生预览；不可用时给出说明窗口。
     if (Platform.isMacOS) {
-      final bytes = BytesBuilder(copy: false);
-      await readChunks(target, bytes.add, limit: 128 * 1024 * 1024);
-      final data = bytes.takeBytes();
+      final data = await readWhole(target, 128 * 1024 * 1024);
+      if (data == null) throw StateError('文件超过 128 MiB');
       check();
       final dir = await Directory.systemTemp.createTemp('xingxun-preview-');
       try {

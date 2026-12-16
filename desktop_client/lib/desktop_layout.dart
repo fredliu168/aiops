@@ -33,6 +33,12 @@ extension _DesktopLayout on _DesktopHomeState {
       color: Color(0xff4aace2),
     ),
     (
+      section: 'image-viewer',
+      title: '图片浏览',
+      icon: Icons.photo_library_outlined,
+      color: Color(0xff007aff),
+    ),
+    (
       section: 'shell',
       title: 'Terminal',
       icon: Icons.terminal,
@@ -291,6 +297,7 @@ extension _DesktopLayout on _DesktopHomeState {
                 final enabled =
                     settings ||
                     section == 'servers' ||
+                    section == 'image-viewer' ||
                     section == 'system' ||
                     _activeServer != null;
                 return ReorderableDragStartListener(

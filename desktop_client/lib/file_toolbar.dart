@@ -224,6 +224,8 @@ extension _FinderToolbar on _FilesPanelState {
                 ),
               ],
               const SizedBox(width: 8),
+              if (writable && rows.any(isImageRow))
+                tool('浏览图片', Icons.photo_library_outlined, browseImages),
               _viewSwitcher(),
             ],
           ],

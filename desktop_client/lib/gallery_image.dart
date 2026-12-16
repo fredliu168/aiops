@@ -1,0 +1,274 @@
+part of 'main.dart';
+
+const galleryImageLimit = 128 * 1024 * 1024;
+const _imageTooLarge = '图片超过 128 MiB';
+
+bool isGalleryImage(String name) {
+  final dot = name.lastIndexOf('.');
+  return dot > 0 &&
+      imageFileExtensions.contains(name.substring(dot + 1).toLowerCase());
+}
+
+/// 路径只用于显示。读文件的方式由打开图片的窗口提供，不依赖文件管理的当前目录。
+class GalleryImage {
+  GalleryImage({
+    required this.name,
+    required this.path,
+    required this.read,
+    this.size,
+  });
+
+  factory GalleryImage.local(File file) => GalleryImage(
+    name: file.uri.pathSegments.last,
+    path: file.path,
+    read: () async {
+      final handle = await file.open();
+      try {
+        final length = await handle.length();
+        if (length > galleryImageLimit) throw StateError(_imageTooLarge);
+        return await handle.read(length);
+      } finally {
+        await handle.close();
+      }
+    },
+  );
+
+  final String name, path;
+  final num? size;
+  final Future<Uint8List> Function() read;
+
+  // 不用路径作缓存键，避免不同服务器或重新打开的同名文件共用旧图。
+  final Object _id = Object();
+}
+
+/// 文件夹仅列出本层图片，不跟随符号链接，也不在列目录时读取图片内容。
+Future<List<GalleryImage>> galleryDirectory(Directory directory) async {
+  final images = <GalleryImage>[];
+  await for (final file in directory.list(followLinks: false)) {
+    if (file is File && isGalleryImage(file.uri.pathSegments.last)) {
+      images.add(GalleryImage.local(file));
+    }
+  }
+  images.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  return images;
+}
+
+/// 同一扇窗的胶片带、网格和大图共用正在读取的文件。限制并发和原始字节缓存，
+/// 防止滚动远程目录时同时下载大量文件。
+class _GalleryLoader {
+  static const _budget = 48 * 1024 * 1024;
+  final _bytes = <GalleryImage, Uint8List>{};
+  final _loading = <GalleryImage, Future<Uint8List>>{};
+  final _waiting = <GalleryImage, Completer<Uint8List>>{};
+  final _priority = <GalleryImage>{};
+  final _visible = <GalleryImage, int>{};
+  int _used = 0, _running = 0;
+
+  void attach(GalleryImage image) =>
+      _visible[image] = (_visible[image] ?? 0) + 1;
+  void detach(GalleryImage image) {
+    final count = _visible[image]! - 1;
+    if (count == 0) {
+      _visible.remove(image);
+    } else {
+      _visible[image] = count;
+    }
+  }
+
+  Future<Uint8List> load(GalleryImage image, bool thumbnail) {
+    final hit = _bytes.remove(image);
+    if (hit != null) {
+      _bytes[image] = hit;
+      return SynchronousFuture(hit);
+    }
+    final result = _loading.putIfAbsent(image, () {
+      final pending = _waiting[image] = Completer<Uint8List>();
+      // 等胶片带和大图布局完成，再优先读取选中的大图。
+      scheduleMicrotask(_pump);
+      return pending.future;
+    });
+    if (!thumbnail && _waiting.containsKey(image)) {
+      _priority.add(image);
+      _pump();
+    }
+    return result;
+  }
+
+  void _pump() {
+    while (_waiting.isNotEmpty && _running < (_priority.isEmpty ? 2 : 3)) {
+      final image = _priority.lastOrNull ?? _waiting.keys.first;
+      _priority.remove(image);
+      final pending = _waiting.remove(image)!;
+      _running++;
+      pending.complete(
+        _read(image).whenComplete(() {
+          _loading.remove(image);
+          _running--;
+          _pump();
+        }),
+      );
+    }
+  }
+
+  Future<Uint8List> _read(GalleryImage image) async {
+    if (!_visible.containsKey(image)) throw StateError('已取消');
+    final bytes = await image.read();
+    if (bytes.length > galleryImageLimit) throw StateError(_imageTooLarge);
+    if (bytes.length <= _budget) {
+      while (_used + bytes.length > _budget || _bytes.length >= 32) {
+        discard(_bytes.keys.first);
+      }
+      _used += bytes.length;
+      _bytes[image] = bytes;
+    }
+    return bytes;
+  }
+
+  void discard(GalleryImage image) {
+    _used -= _bytes.remove(image)?.length ?? 0;
+  }
+}
+
+/// Flutter 的解码缓存只保留不透明标识，避免把服务器连接和原始大文件留在缓存里。
+class _GalleryProvider extends ImageProvider<(Object, bool)> {
+  const _GalleryProvider(this.loader, this.image, this.thumbnail);
+
+  final _GalleryLoader loader;
+  final GalleryImage image;
+  final bool thumbnail;
+
+  @override
+  Future<(Object, bool)> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture((image._id, thumbnail));
+
+  @override
+  ImageStreamCompleter loadImage(
+    (Object, bool) key,
+    ImageDecoderCallback decode,
+  ) {
+    final stream = MultiFrameImageStreamCompleter(
+      codec: _decode(decode),
+      scale: 1,
+    );
+    stream.addEphemeralErrorListener((_, _) {
+      imageCache.evict(key);
+      loader.discard(image);
+    });
+    return stream;
+  }
+
+  Future<ui.Codec> _decode(ImageDecoderCallback decode) async {
+    final bytes = await loader.load(image, thumbnail);
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    return decode(
+      buffer,
+      getTargetSize: (width, height) {
+        final limit = thumbnail ? 384 : 5120;
+        if (max(width, height) <= limit) return const ui.TargetImageSize();
+        return width >= height
+            ? ui.TargetImageSize(width: limit)
+            : ui.TargetImageSize(height: limit);
+      },
+    );
+  }
+}
+
+class _GalleryPicture extends StatefulWidget {
+  _GalleryPicture(
+    this.loader,
+    this.image, {
+    this.thumbnail = false,
+    this.onReady,
+  }) : super(key: ObjectKey(image));
+
+  final _GalleryLoader loader;
+  final GalleryImage image;
+  final bool thumbnail;
+  final VoidCallback? onReady;
+
+  @override
+  State<_GalleryPicture> createState() => _GalleryPictureState();
+}
+
+class _GalleryPictureState extends State<_GalleryPicture> {
+  bool ready = false;
+  int retry = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.loader.attach(widget.image);
+  }
+
+  @override
+  void dispose() {
+    widget.loader.detach(widget.image);
+    super.dispose();
+  }
+
+  void _ready() {
+    if (ready || widget.onReady == null) return;
+    ready = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onReady?.call();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final small = widget.thumbnail;
+    return Image(
+      key: ValueKey(retry),
+      image: _GalleryProvider(widget.loader, widget.image, small),
+      fit: small ? BoxFit.cover : BoxFit.contain,
+      width: double.infinity,
+      height: double.infinity,
+      filterQuality: FilterQuality.medium,
+      frameBuilder: (_, child, frame, _) {
+        if (frame != null) {
+          _ready();
+          return child;
+        }
+        return small
+            ? const SizedBox.expand()
+            : const Center(
+                child: SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              );
+      },
+      errorBuilder: (context, error, _) {
+        _ready();
+        if (small) {
+          return const Center(
+            child: Icon(Icons.broken_image_outlined, color: muted),
+          );
+        }
+        final message = error is StateError ? error.message : '无法显示此图片';
+        return Center(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.broken_image_outlined, size: 32, color: muted),
+                const SizedBox(height: 8),
+                Text(
+                  _ui(context, message),
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (message != _imageTooLarge && widget.onReady == null)
+                  TextButton(
+                    onPressed: () => setState(() => retry++),
+                    child: const _UiLabel('重试'),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

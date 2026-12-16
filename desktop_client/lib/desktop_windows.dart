@@ -68,7 +68,9 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
   void didUpdateWidget(_DesktopWindows oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.api != widget.api) {
-      windows.removeWhere((w) => w.section != 'servers');
+      windows.removeWhere(
+        (w) => w.section != 'servers' && w.section != 'image-viewer',
+      );
       open(widget.section);
     } else if (oldWidget.section != widget.section) {
       open(widget.section);
@@ -76,6 +78,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
   }
 
   void open(String section, {bool duplicate = false}) {
+    _activeEditor.value = null;
     setState(() {
       final existing = windows.where((w) => w.section == section).lastOrNull;
       if (existing != null && !duplicate) {
@@ -200,6 +203,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     }
 
     final panel = _DesktopWindowTitleScope(
+      active: !window.minimized && windows.last == window,
       onTitleChanged: (title) {
         if (!mounted ||
             !windows.contains(window) ||
@@ -246,7 +250,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
         onPressed: () => open(window.section, duplicate: true),
       ),
       // These panels adapt to the window and own their scroll gestures.
-      child: window.section == 'browser' || window.section == 'files'
+      child: const {'browser', 'files', 'image-viewer'}.contains(window.section)
           ? panel
           : LayoutBuilder(
               builder: (_, c) => SingleChildScrollView(
@@ -414,10 +418,13 @@ class _DiagonalResizeSession extends MouseCursorSession {
 
 class _DesktopWindowTitleScope extends InheritedWidget {
   const _DesktopWindowTitleScope({
+    required this.active,
     required this.onTitleChanged,
     required super.child,
   });
   final ValueChanged<String> onTitleChanged;
+  final bool active;
   @override
-  bool updateShouldNotify(_DesktopWindowTitleScope oldWidget) => false;
+  bool updateShouldNotify(_DesktopWindowTitleScope oldWidget) =>
+      active != oldWidget.active;
 }

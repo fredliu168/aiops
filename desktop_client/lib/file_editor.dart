@@ -196,7 +196,9 @@ class _WindowKeysState extends State<_WindowKeys> {
     if (!mounted) return false;
     final floating = context
         .dependOnInheritedWidgetOfExactType<_FloatingEditorScope>();
-    if (floating != null && !floating.active) return false;
+    if (floating != null && (!floating.active || _editorsHidden.value)) {
+      return false;
+    }
     final route = ModalRoute.of(context);
     return route == null || route.isCurrent;
   }
@@ -233,6 +235,7 @@ class MacFileWindow extends StatelessWidget {
     required this.onClose,
     required this.onToggleDark,
     this.onSave,
+    this.onEscape,
     this.path,
     this.status,
     this.statusColor,
@@ -252,6 +255,7 @@ class MacFileWindow extends StatelessWidget {
   final VoidCallback onToggleLarge;
   final VoidCallback onClose;
   final VoidCallback onToggleDark;
+  final VoidCallback? onEscape;
 
   /// 保存回调；提供后 ⌘/Ctrl+S 触发保存。
   final Future<void> Function()? onSave;
@@ -277,7 +281,7 @@ class MacFileWindow extends StatelessWidget {
     final floating = context
         .dependOnInheritedWidgetOfExactType<_FloatingEditorScope>();
     return _WindowKeys(
-      onClose: onClose,
+      onClose: onEscape ?? onClose,
       onSave: onSave,
       child: _MovableFileFrame(
         large: large,
@@ -756,19 +760,53 @@ void openImageFileWindow(
   );
 }
 
-/// 图片查看窗口：同一套 mac 窗体，支持缩放与拖动。
+void openGalleryWindow(
+  BuildContext context, {
+  required List<GalleryImage> images,
+  required int initialIndex,
+  bool startInGrid = false,
+}) {
+  if (images.isEmpty) return;
+  final first = images[initialIndex];
+  _openFloatingEditor(
+    context,
+    (_, close) => FileImageWindow.gallery(
+      images: images,
+      initialIndex: initialIndex,
+      startInGrid: startInGrid,
+      onClose: () => close(),
+    ),
+    title: startInGrid ? _ui(context, '图片浏览') : first.name,
+    iconAsset: 'assets/macos-icons/image-viewer.png',
+  );
+}
+
 class FileImageWindow extends StatefulWidget {
   const FileImageWindow({
     super.key,
     required this.name,
     required this.path,
-    required this.bytes,
+    required Uint8List this.bytes,
     this.onClose,
-  });
+  }) : images = const [],
+       initialIndex = 0,
+       startInGrid = false;
 
-  final String name;
-  final String path;
-  final Uint8List bytes;
+  FileImageWindow.gallery({
+    super.key,
+    required this.images,
+    required this.initialIndex,
+    required this.startInGrid,
+    this.onClose,
+  }) : name = images[initialIndex].name,
+       path = images[initialIndex].path,
+       bytes = null;
+
+  final String name, path;
+  final Uint8List? bytes;
+  final List<GalleryImage> images;
+  final int initialIndex;
+  final bool startInGrid;
   final VoidCallback? onClose;
 
   @override
@@ -776,65 +814,53 @@ class FileImageWindow extends StatefulWidget {
 }
 
 class _FileImageWindowState extends State<FileImageWindow> {
-  final transform = TransformationController();
-  bool large = false, dark = false;
+  final browser = GlobalKey<_ImageBrowserPanelState>();
+  late final images = widget.bytes == null
+      ? widget.images
+      : [
+          GalleryImage(
+            name: widget.name,
+            path: widget.path,
+            size: widget.bytes!.length,
+            read: () async => widget.bytes!,
+          ),
+        ];
+  late int index = widget.initialIndex;
+  bool large = false;
+  bool? night;
 
-  @override
-  void dispose() {
-    transform.dispose();
-    super.dispose();
-  }
+  void close() =>
+      widget.onClose != null ? widget.onClose!() : Navigator.pop(context);
 
   @override
   Widget build(BuildContext context) {
-    final background = dark ? const Color(0xFF1B1D21) : const Color(0xFFF3F4F6);
+    final dark = night ?? Theme.of(context).brightness == Brightness.dark;
+    final current = images[index];
     return MacFileWindow(
-      title: widget.name,
-      path: widget.path,
+      title: current.name,
+      path: current.path,
       large: large,
       dark: dark,
-      background: background,
-      status: _size,
+      status: current.size == null ? null : _formatSize(current.size),
       statusColor: dark ? const Color(0xFFBFC4CC) : muted,
-      hint: '拖动标题移动 · 拖动边框调整大小 · 图片可缩放平移',
+      hint: _ui(context, images.length > 1 ? '← → 切换 · 空格播放' : '双击缩放 · Esc 关闭'),
       onToggleLarge: () => setState(() => large = !large),
-      onToggleDark: () => setState(() => dark = !dark),
-      onClose: widget.onClose ?? () => Navigator.pop(context),
-      actions: [
-        IconButton(
-          onPressed: transform.value == Matrix4.identity()
-              ? null
-              : () => setState(() => transform.value = Matrix4.identity()),
-          tooltip: _ui(context, '恢复原始大小'),
-          iconSize: 18,
-          visualDensity: VisualDensity.compact,
-          color: dark ? const Color(0xFFBFC4CC) : muted,
-          icon: const Icon(Icons.center_focus_strong_outlined),
-        ),
-      ],
-      child: InteractiveViewer(
-        transformationController: transform,
-        onInteractionUpdate: (_) => setState(() {}),
-        minScale: 0.2,
-        maxScale: 12,
-        child: Center(
-          child: Image.memory(
-            widget.bytes,
-            filterQuality: FilterQuality.medium,
-            frameBuilder: (_, child, frame, _) => frame == null
-                ? const Center(child: CircularProgressIndicator())
-                : child,
-          ),
+      onToggleDark: () => setState(() => night = !dark),
+      onClose: close,
+      onEscape: () {
+        if (browser.currentState?.escape() != true) close();
+      },
+      child: Theme(
+        data: dark ? ThemeData.dark() : ThemeData.light(),
+        child: ImageBrowserPanel(
+          key: browser,
+          initialImages: images,
+          initialIndex: widget.initialIndex,
+          startInGrid: widget.startInGrid,
+          onSelected: (value) => setState(() => index = value),
         ),
       ),
     );
-  }
-
-  String get _size {
-    final bytes = widget.bytes.length;
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 }
 
