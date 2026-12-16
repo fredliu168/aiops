@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
+import 'support/desktop.dart';
+
 class WindowApi extends Fake implements ServerApi {
   @override
   Future<bool> checkHealth() async => true;
@@ -85,6 +87,7 @@ Future<void> openDesktopWindow(WidgetTester tester) async {
   FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
   await tester.pumpWidget(XingxunDesktopApp(createApi: (_, _) => WindowApi()));
   await tester.pumpAndSettle();
+  await openServersFromDesktop(tester);
   await tester.tap(find.text('点击连接管理'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));

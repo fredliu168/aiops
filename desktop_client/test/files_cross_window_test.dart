@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
+import 'support/desktop.dart';
+
 /// 桌面模式：两个文件管理窗口，把窗口 A 里的文件拖到窗口 B 的目录行上。
 class CrossWindowApi extends Fake implements ServerApi {
   final calls = <Map<String, Object?>>[];
@@ -187,6 +189,7 @@ Future<void> boot(WidgetTester tester, [ServerApi? api]) async {
     XingxunDesktopApp(createApi: (_, _) => api ?? CrossWindowApi()),
   );
   await tester.pumpAndSettle();
+  await openServersFromDesktop(tester);
   await tester.tap(find.text('点击连接管理'));
   await settle(tester);
   await tester.tap(find.byTooltip('文件管理'));

@@ -411,6 +411,8 @@ const _englishLabels = <String, String>{
   '恢复默认': 'Reset',
   '更换壁纸…': 'Change wallpaper…',
   '恢复默认壁纸': 'Reset wallpaper',
+  '还原图标位置': 'Reset icon positions',
+  '无法保存桌面图标位置': 'Could not save desktop icon positions',
   '浏览器': 'Browser',
   '关于': 'About',
   '日历': 'Calendar',

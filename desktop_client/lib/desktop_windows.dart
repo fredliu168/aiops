@@ -17,10 +17,12 @@ class _DesktopWindows extends StatefulWidget {
     required this.section,
     required this.api,
     required this.builder,
+    required this.onOpenServers,
   });
   final String section;
   final ServerApi? api;
   final Widget Function(String) builder;
+  final VoidCallback onOpenServers;
   @override
   State<_DesktopWindows> createState() => _DesktopWindowsState();
 }
@@ -58,7 +60,8 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
   @override
   void initState() {
     super.initState();
-    open(widget.section);
+    // 初次进入桌面时由用户点击图标打开服务器列表。
+    if (widget.section != 'servers') open(widget.section);
   }
 
   @override
@@ -109,18 +112,24 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
 
   /// 把「谁在最前面」同步给浏览器（原生网页视图只在最前面时显示）。
   void _publishFront() {
-    final section = windows.isEmpty ? null : windows.last.section;
-    if (frontDesktopSection.value != section) {
-      frontDesktopSection.value = section;
-    }
+    final section = windows.where((w) => !w.minimized).lastOrNull?.section;
+    if (frontDesktopSection.value == section) return;
+    // Dock 是窗口层的兄弟组件，等本帧布局完成后再通知它。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) frontDesktopSection.value = section;
+    });
   }
 
   void focus(_DesktopWindow window) {
-    if (windows.last == window && _activeEditor.value == null) return;
+    if (!window.minimized &&
+        windows.last == window &&
+        _activeEditor.value == null) {
+      return;
+    }
     _activeEditor.value = null;
     raise(window);
-    if (windows.last == window) return;
     setState(() {
+      window.minimized = false;
       windows.remove(window);
       windows.add(window);
     });
@@ -155,67 +164,11 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     return Overlay(
       key: _desktopOverlayKey,
       initialEntries: [
-        // 最底层是桌面本身：点空白处把所有窗口最小化（窗口盖在它上面，不冲突）。
         OverlayEntry(
-          builder: (_) => Builder(
-            builder: (context) => GestureDetector(
-              key: const ValueKey('desktop-surface'),
-              behavior: HitTestBehavior.opaque,
-              onTap: minimizeAll,
-              // 右键桌面：换壁纸、切亮暗、恢复默认。
-              onSecondaryTapUp: (details) =>
-                  showMacMenu<String>(
-                    context: context,
-                    position: details.globalPosition,
-                    entries: [
-                      MacMenuEntry<String>.item(
-                        '更换壁纸…',
-                        value: 'wallpaper',
-                        icon: Icons.image_outlined,
-                      ),
-                      MacMenuEntry<String>.item(
-                        '恢复默认壁纸',
-                        value: 'reset-wallpaper',
-                        icon: Icons.wallpaper_outlined,
-                      ),
-                      MacMenuEntry<String>.divider(),
-                      MacMenuEntry<String>.item(
-                        '亮色',
-                        value: 'light',
-                        icon: Icons.light_mode_outlined,
-                      ),
-                      MacMenuEntry<String>.item(
-                        '暗色',
-                        value: 'dark',
-                        icon: Icons.dark_mode_outlined,
-                      ),
-                    ],
-                  ).then((value) {
-                    if (value == null || !context.mounted) return;
-                    final app = context.findAncestorStateOfType<_AppState>();
-                    switch (value) {
-                      case 'wallpaper':
-                        app?.chooseWallpaper();
-                      case 'reset-wallpaper':
-                        app?.resetWallpaper();
-                      case 'light':
-                        app?.changeAppearance(night: false);
-                      case 'dark':
-                        app?.changeAppearance(night: true);
-                    }
-                  }),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ),
-        // A separate hit target above the desktop, behind every app window.
-        OverlayEntry(
-          builder: (context) => Positioned(
-            top: 24,
-            right: 24,
-            child: _LocalClock(
-              dateOnly: true,
-              builder: (today) => DesktopCalendarCard(today: today),
+          builder: (_) => Positioned.fill(
+            child: _DesktopSurface(
+              onBackgroundTap: minimizeAll,
+              onOpenServers: () => widget.onOpenServers(),
             ),
           ),
         ),
@@ -276,7 +229,11 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       trailing: IconButton(
         tooltip: _ui(context, '新建窗口'),
         icon: window.section == 'files'
-            ? Image.asset('assets/macos-icons/folder.png', width: 20, height: 20)
+            ? Image.asset(
+                'assets/macos-icons/folder.png',
+                width: 20,
+                height: 20,
+              )
             : const Icon(Icons.add, size: 17),
         onPressed: () => open(window.section, duplicate: true),
       ),

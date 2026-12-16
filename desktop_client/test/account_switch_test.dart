@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
+import 'support/desktop.dart';
+
 class _AccountApi extends Fake implements ServerApi {
   _AccountApi({
     this.role = 'admin',
@@ -99,6 +101,7 @@ Future<void> _connect(
   FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
   await tester.pumpWidget(XingxunDesktopApp(createApi: (_, _) => api));
   await tester.pumpAndSettle();
+  if (desktop) await openServersFromDesktop(tester);
   await tester.tap(find.text('点击连接管理'));
   await tester.pumpAndSettle();
   expect(find.text('普通用户'), findsOneWidget);

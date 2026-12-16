@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
+import 'support/desktop.dart';
+
 void main() {
   testWidgets('Dock 拖动排序后重启保留顺序', (tester) async {
     tester.view.physicalSize = const Size(1440, 1000);
@@ -44,6 +46,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'ui.desktop': true});
     await tester.pumpWidget(const XingxunDesktopApp());
     await tester.pumpAndSettle();
+    await openServersFromDesktop(tester);
     await tester.tap(
       find.descendant(
         of: find.byKey(const ValueKey('window-title-0')),

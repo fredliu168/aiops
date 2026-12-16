@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show Factory, defaultTargetPlatform;
 import 'package:flutter/gestures.dart'
     show
         HitTestResult,
+        DragStartBehavior,
         PointerDownEvent,
         PointerMoveEvent,
         EagerGestureRecognizer;
@@ -77,6 +78,7 @@ part 'desktop_layout.dart';
 part 'desktop_calendar.dart';
 part 'wallpaper_art.dart';
 part 'desktop_windows.dart';
+part 'desktop_surface.dart';
 part 'nginx_panel.dart';
 part 'shell_panel.dart';
 part 'playground_panel.dart';
@@ -1041,6 +1043,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                   section: _section,
                   api: _api,
                   builder: _desktopPanel,
+                  onOpenServers: () => _openSection('servers'),
                 ),
               ),
               ValueListenableBuilder<int>(

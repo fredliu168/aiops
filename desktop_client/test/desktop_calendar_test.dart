@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
+import 'support/desktop.dart';
+
 Future<void> _openDesktop(
   WidgetTester tester,
   Size size, {
@@ -20,6 +22,7 @@ Future<void> _openDesktop(
   });
   await tester.pumpWidget(const XingxunDesktopApp());
   await tester.pumpAndSettle();
+  await openServersFromDesktop(tester);
 }
 
 void main() {

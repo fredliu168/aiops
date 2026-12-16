@@ -88,6 +88,7 @@ extension _DesktopLayout on _DesktopHomeState {
       builder: (_) => MacDialog(
         title: const _UiLabel('使用帮助'),
         content: Text(
+          '点击桌面上的「我的服务器」打开服务器列表。拖动服务器图标或日历可调整位置，右键桌面可还原图标位置。\n'
           '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小。点击桌面空白处最小化全部窗口，点击 Dock 图标恢复。\n'
           '单击选中，再单击一次改名。双击或回车打开。${modifier}C 复制到本机，${modifier}V 粘贴上传，Tab 补全路径。\n'
           '从「显示」更换壁纸和切换深浅色。在 Dock 的「系统配置」中可复制 MCP 地址和配置。'
@@ -161,7 +162,6 @@ extension _DesktopLayout on _DesktopHomeState {
                       in _desktopWindows.currentState?.windows ??
                           <_DesktopWindow>[])
                     item(_desktopWindowTitle(w.section), () {
-                      w.minimized = false;
                       _desktopWindows.currentState?.focus(w);
                     }),
                   for (final entry in _editorTitles.keys)
@@ -328,14 +328,18 @@ extension _DesktopLayout on _DesktopHomeState {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Container(
-                          width: 4,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: !settings && _section == section
-                                ? Theme.of(context).colorScheme.onSurface
-                                : Colors.transparent,
+                        ValueListenableBuilder<String?>(
+                          valueListenable: frontDesktopSection,
+                          builder: (context, front, _) => Container(
+                            key: ValueKey('dock-indicator-$section'),
+                            width: 4,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: front == section
+                                  ? Theme.of(context).colorScheme.onSurface
+                                  : Colors.transparent,
+                            ),
                           ),
                         ),
                       ],

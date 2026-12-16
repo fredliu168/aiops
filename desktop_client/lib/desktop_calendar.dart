@@ -64,6 +64,7 @@ class _CalendarDay {
 /// Today's calendar page doubles as a launcher on the desktop.
 class DesktopCalendarCard extends StatelessWidget {
   const DesktopCalendarCard({super.key, required this.today});
+  static const size = Size(137, 146);
   final DateTime today;
 
   @override
@@ -89,9 +90,8 @@ class DesktopCalendarCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => _openCalendar(context),
-          child: SizedBox(
-            width: 137,
-            height: 146,
+          child: SizedBox.fromSize(
+            size: size,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(24, 20, 12, 14),
               child: FittedBox(

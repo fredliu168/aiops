@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
+import 'support/desktop.dart';
+
 class FilesApi extends Fake implements ServerApi {
   final calls = <Map<String, Object?>>[];
 
@@ -87,6 +89,7 @@ Future<void> openFilesPanel(
   }
 
   await tester.pumpAndSettle();
+  if (desktop) await openServersFromDesktop(tester);
   await tester.tap(find.text('点击连接管理'));
   await advance();
   if (desktop) {
