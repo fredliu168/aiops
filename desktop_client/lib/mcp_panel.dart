@@ -6,9 +6,8 @@ class McpAccessDialog extends StatefulWidget {
   const McpAccessDialog({
     super.key,
     required this.server,
-    required ServerApi api,
-  }) : api = api,
-       inline = false;
+    required ServerApi this.api,
+  }) : inline = false;
   const McpAccessDialog._inline({required this.server, required this.api})
     : inline = true;
 
@@ -224,11 +223,13 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
             color: expired ? Theme.of(context).colorScheme.error : green,
           ),
           const SizedBox(width: 6),
-          Text(
-            expired
-                ? _ui(context, '密钥已过期，AI 目前无法访问')
-                : _ui(context, 'AI 可以使用此密钥访问服务器'),
-            style: const TextStyle(fontWeight: FontWeight.w600),
+          Expanded(
+            child: Text(
+              expired
+                  ? _ui(context, '密钥已过期，AI 目前无法访问')
+                  : _ui(context, 'AI 可以使用此密钥访问服务器'),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       ),
@@ -298,7 +299,10 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
       const SizedBox(height: 12),
       _expiryPicker(context),
       const SizedBox(height: 10),
-      Row(
+      Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 6,
         children: [
           FilledButton.icon(
             onPressed: _busy
@@ -307,7 +311,6 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
             icon: const Icon(Icons.key_outlined, size: 17),
             label: const _UiLabel('生成访问密钥'),
           ),
-          const SizedBox(width: 8),
           TextButton(
             onPressed: _busy ? null : () => setState(() => _custom = !_custom),
             child: _UiLabel(_custom ? '收起自定义密钥' : '使用自定义密钥'),
@@ -526,16 +529,10 @@ class _McpGuideState extends State<_McpGuide> {
           spacing: 8,
           runSpacing: 6,
           children: [
-            SegmentedButton<bool>(
-              style: const ButtonStyle(visualDensity: VisualDensity.compact),
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: false, label: Text('JSON')),
-                ButtonSegment(value: true, label: Text('Claude Code')),
-              ],
-              selected: {command},
-              onSelectionChanged: (values) =>
-                  setState(() => command = values.first),
+            _SettingsSegments<bool>(
+              choices: const {false: 'JSON', true: 'Claude Code'},
+              value: command,
+              onChanged: (value) => setState(() => command = value),
             ),
             Row(
               mainAxisSize: MainAxisSize.min,

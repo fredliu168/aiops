@@ -5,6 +5,8 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart' show Factory, defaultTargetPlatform;
 import 'package:flutter/gestures.dart'
     show
@@ -1105,12 +1107,15 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     );
   }
 
-  Widget _systemPanel() => _SystemPanel(
-    key: ObjectKey(_api),
-    active: _activeServer,
-    servers: _servers,
-    api: _api,
-  );
+  Widget _systemPanel({_SettingsPage initial = _SettingsPage.mcp}) =>
+      _SystemPanel(
+        key: ObjectKey(_api),
+        initial: initial,
+        active: _activeServer,
+        servers: _servers,
+        api: _api,
+        version: _status?['serverVersion']?.toString(),
+      );
 
   Future<void> _reorderDock(int oldIndex, int newIndex) async {
     setState(() {
@@ -1132,10 +1137,26 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   void _openSettings() => showMacDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: .06),
-    builder: (_) => _SettingsDialog(
-      server: _activeServer,
-      api: _api,
-      version: _status?['serverVersion']?.toString(),
+    builder: (dialog) => _MacPanelWindow(
+      title: _ui(dialog, '设置'),
+      size: const Size(830, 610),
+      frameKey: const ValueKey('settings-window'),
+      trailing: _MacDialogAction(
+        child: FilledButton(
+          onPressed: () => Navigator.of(dialog).pop(),
+          style: FilledButton.styleFrom(
+            backgroundColor: _settingsBlue,
+            foregroundColor: Colors.white,
+            textStyle: Theme.of(dialog).textTheme.labelLarge
+                ?.copyWith(fontSize: 13, letterSpacing: 0),
+            visualDensity: VisualDensity.standard,
+            minimumSize: const Size(56, 26),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          child: const _UiLabel('完成'),
+        ),
+      ),
+      child: _systemPanel(initial: _SettingsPage.appearance),
     ),
   );
 

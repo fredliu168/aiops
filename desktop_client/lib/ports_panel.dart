@@ -286,8 +286,12 @@ fi''';
     Widget row(List<String> cells, {bool header = false}) => Container(
       padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 10),
       decoration: BoxDecoration(
-        color: header ? paleBlue : null,
-        border: const Border(bottom: BorderSide(color: Color(0xffe5eaf3))),
+        color: header
+            ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .055)
+            : null,
+        border: Border(
+          bottom: BorderSide(color: Theme.of(context).dividerColor),
+        ),
       ),
       child: Row(
         children: [
@@ -345,6 +349,7 @@ fi''';
       ),
     );
     Widget section(String title, Widget child) => Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -364,12 +369,7 @@ fi''';
       children: [
         Row(
           children: [
-            const Expanded(
-              child: _UiLabel(
-                '系统配置',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-              ),
-            ),
+            const Expanded(child: _UiLabel('SSH 与端口', style: _settingsHeading)),
             IconButton(
               tooltip: _ui(context, '刷新端口与规则'),
               onPressed: busy ? null : () => run(refresh),

@@ -30,296 +30,479 @@ class _UiLabel extends StatelessWidget {
   }
 }
 
-class _SettingsDialog extends StatefulWidget {
-  const _SettingsDialog({
+const _settingsHeading = TextStyle(
+  fontSize: 21,
+  fontWeight: FontWeight.w700,
+  letterSpacing: -.3,
+);
+const _settingsSubheading = TextStyle(
+  fontSize: 14,
+  fontWeight: FontWeight.w600,
+  letterSpacing: 0,
+);
+
+class _SettingsRow extends StatelessWidget {
+  const _SettingsRow(this.title, {this.detail, this.control, this.onTap});
+  final String title;
+  final String? detail;
+  final Widget? control;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final label = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _UiLabel(
+          title,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        ),
+        if (detail != null) ...[
+          const SizedBox(height: 3),
+          Text(
+            detail!,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.35,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ],
+    );
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(9),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 13),
+        child: LayoutBuilder(
+          builder: (_, c) {
+            if (control == null) return label;
+            if (c.maxWidth < 260 ||
+                MediaQuery.textScalerOf(context).scale(13) > 18) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [label, const SizedBox(height: 8), control!],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: label),
+                const SizedBox(width: 10),
+                control!,
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsSegments<T extends Object> extends StatelessWidget {
+  const _SettingsSegments({
+    required this.choices,
+    required this.value,
+    required this.onChanged,
+  });
+  final Map<T, String> choices;
+  final T value;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return CupertinoSlidingSegmentedControl<T>(
+      backgroundColor: theme.colorScheme.onSurface.withValues(alpha: .09),
+      thumbColor: theme.brightness == Brightness.dark
+          ? const Color(0xff606066)
+          : Colors.white,
+      groupValue: value,
+      onValueChanged: (v) {
+        if (v != null) onChanged(v);
+      },
+      children: {
+        for (final entry in choices.entries)
+          entry.key: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            child: Text(
+              _ui(context, entry.value),
+              style: theme.textTheme.bodyMedium!.copyWith(
+                fontSize: 12,
+                color: theme.colorScheme.onSurface,
+                letterSpacing: 0,
+              ),
+            ),
+          ),
+      },
+    );
+  }
+}
+
+class _GeneralSettings extends StatelessWidget {
+  const _GeneralSettings({
     required this.server,
     required this.version,
-    this.api,
+    required this.onOpenMcp,
   });
   final ServerProfile? server;
   final String? version;
-  final ServerApi? api;
+  final VoidCallback onOpenMcp;
 
   @override
-  State<_SettingsDialog> createState() => _SettingsDialogState();
+  Widget build(BuildContext context) {
+    final app = context.findAncestorStateOfType<_AppState>()!;
+    final desktop = _Appearance.of(context)!.desktop;
+    final active = server;
+    final name = active == null
+        ? null
+        : active.name.isEmpty
+        ? Uri.parse(active.origin).authority
+        : active.name;
+    Widget group(Widget first, Widget second) => Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [first, const Divider(), second],
+        ),
+      ),
+    );
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _UiLabel('通用', style: _settingsHeading),
+          const SizedBox(height: 16),
+          group(
+            _SettingsRow(
+              '界面样式',
+              control: _SettingsSegments<bool>(
+                choices: const {false: '现有样式', true: '桌面样式'},
+                value: desktop,
+                onChanged: (value) => app.changeAppearance(desktopStyle: value),
+              ),
+            ),
+            _SettingsRow(
+              '界面语言',
+              control: _SettingsSegments<String>(
+                choices: const {'zh': '中文', 'en': 'English'},
+                value: _english(context) ? 'en' : 'zh',
+                onChanged: (value) => app.changeAppearance(locale: value),
+              ),
+            ),
+          ),
+          const SizedBox(height: 26),
+          const _UiLabel('当前服务器', style: _settingsSubheading),
+          const SizedBox(height: 10),
+          group(
+            _SettingsRow(
+              '服务端版本',
+              detail: name == null
+                  ? _ui(context, '请先连接服务器')
+                  : '$name · ${version ?? _ui(context, '当前服务端未提供版本信息')}',
+            ),
+            _SettingsRow(
+              'AI 访问密钥（MCP）',
+              detail: _ui(
+                context,
+                active == null
+                    ? '连接服务器后可配置 AI 访问密钥'
+                    : '允许 AI 通过密钥上传下载文件、执行命令和控制容器',
+              ),
+              control: const Icon(Icons.chevron_right_rounded, size: 19),
+              onTap: onOpenMcp,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _SettingsDialogState extends State<_SettingsDialog> {
-  bool general = false;
+class _AppearanceSettings extends StatelessWidget {
+  const _AppearanceSettings();
 
   @override
   Widget build(BuildContext context) {
     final app = context.findAncestorStateOfType<_AppState>()!;
     final appearance = _Appearance.of(context)!;
-    return Stack(
-      fit: StackFit.expand,
+    final selected = appearance.wallpaper ?? _defaultWallpaper;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final wallpapers = {
+      ..._wallpapers,
+      if (!_wallpapers.containsKey(selected)) selected: '自定义',
+    };
+    final controls = Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        if (!general)
-          IgnorePointer(
-            child: RepaintBoundary(
-              child: _DesktopWallpaper(path: appearance.wallpaper),
+        _SettingsRow(
+          '深色窗口',
+          detail: _ui(context, '在本机保存外观偏好'),
+          control: Semantics(
+            label: _ui(context, '深色窗口'),
+            child: Switch.adaptive(
+              value: app.dark,
+              onChanged: (value) => app.changeAppearance(night: value),
+              activeTrackColor: _settingsBlue,
+              inactiveTrackColor: const Color(0xffb5b6bd),
+              inactiveThumbColor: Colors.white,
+              activeThumbColor: Colors.white,
+              trackOutlineColor: const WidgetStatePropertyAll(
+                Colors.transparent,
+              ),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
           ),
-        _MacPanelWindow(
-          title: _ui(context, '设置'),
-          size: const Size(680, 556),
-          trailing: TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const _UiLabel('完成'),
-          ),
-          child: LayoutBuilder(
-            builder: (context, c) {
-              final width = c.maxWidth;
-              return Column(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      key: ValueKey(general),
-                      padding: EdgeInsets.fromLTRB(
-                        width < 540 ? 18 : 36,
-                        28,
-                        width < 540 ? 18 : 36,
-                        12,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _UiLabel(
-                            general ? '通用设置' : '桌面与外观',
-                            style: const TextStyle(
-                              fontSize: 23,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          if (general)
-                            ..._generalSettings(app)
-                          else
-                            ..._appearanceSettings(app, appearance),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
-                    child: Row(
-                      children: [
-                        TextButton.icon(
-                          onPressed: () => setState(() => general = !general),
-                          icon: Icon(
-                            general
-                                ? Icons.arrow_back_ios_new
-                                : Icons.tune_rounded,
-                            size: 15,
-                          ),
-                          label: _UiLabel(general ? '桌面与外观' : '通用设置'),
-                        ),
-                        const Spacer(),
-                        if (!general)
-                          Flexible(
-                            child: TextButton(
-                              onPressed:
-                                  widget.api == null || widget.server == null
-                                  ? () => setState(() => general = true)
-                                  : _openMcp,
-                              child: const _UiLabel('AI 访问密钥（MCP）'),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
+        ),
+        const Divider(),
+        _SettingsRow(
+          '还原外观',
+          detail: _ui(context, '恢复默认壁纸和浅色窗口'),
+          control: TextButton(
+            style: TextButton.styleFrom(
+              backgroundColor: colors.onSurface.withValues(alpha: .065),
+              foregroundColor: colors.onSurface,
+            ),
+            onPressed: () {
+              app.resetWallpaper();
+              app.changeAppearance(night: false);
             },
+            child: const _UiLabel('恢复默认'),
           ),
         ),
       ],
     );
-  }
-
-  void _openMcp() => showMacDialog<void>(
-    context: context,
-    builder: (_) => McpAccessDialog(server: widget.server!, api: widget.api!),
-  );
-
-  List<Widget> _appearanceSettings(_AppState app, _Appearance appearance) {
-    final selected = appearance.wallpaper ?? _defaultWallpaper;
-    final custom = !_wallpapers.containsKey(selected);
-    const heading = TextStyle(fontWeight: FontWeight.w600, fontSize: 13);
-    final secondary = TextStyle(
-      color: Theme.of(context).brightness == Brightness.dark
-          ? Colors.white60
-          : const Color(0xff71717a),
-      fontSize: 11.5,
-    );
-    const divider = Divider(height: 1, thickness: 1, color: Color(0x20808088));
-    return [
-      const SizedBox(height: 8),
-      _UiLabel(
-        appearance.desktop ? '选择壁纸与窗口外观。' : '选择壁纸后将切换到桌面样式。',
-        style: secondary.copyWith(fontSize: 13),
-      ),
-      const SizedBox(height: 16),
-      Row(
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 20, 24, 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _UiLabel('壁纸', style: heading),
-          const Spacer(),
-          TextButton.icon(
-            onPressed: app.chooseWallpaper,
-            icon: const Icon(Icons.add, size: 15),
-            label: const _UiLabel('选择图片…'),
-          ),
-        ],
-      ),
-      const SizedBox(height: 4),
-      SizedBox(
-        height: 96,
-        child: Row(
-          children: [
-            for (final entry in {
-              ..._wallpapers,
-              if (custom) selected: '自定义',
-            }.entries) ...[
-              if (entry.key != _wallpapers.keys.first)
-                const SizedBox(width: 12),
-              Expanded(
-                child: _WallpaperChoice(
-                  id: entry.key,
-                  label: entry.value,
-                  selected: selected == entry.key,
-                  onTap: () => app.selectWallpaper(entry.key),
+          const _UiLabel('桌面与外观', style: _settingsHeading),
+          const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 6),
+              child: LayoutBuilder(
+                builder: (_, c) => Row(
+                  children: [
+                    if (c.maxWidth >= 450) ...[
+                      _DisplayPreview(wallpaper: selected, dark: app.dark),
+                      const SizedBox(width: 22),
+                    ],
+                    Expanded(child: controls),
+                  ],
                 ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 19),
+          Row(
+            children: [
+              const Expanded(child: _UiLabel('壁纸', style: _settingsSubheading)),
+              TextButton.icon(
+                onPressed: app.chooseWallpaper,
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const _UiLabel('选择图片…'),
               ),
             ],
-          ],
-        ),
-      ),
-      const SizedBox(height: 22),
-      divider,
-      SizedBox(
-        height: 76,
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+          if (!appearance.desktop)
+            _UiLabel(
+              '选择壁纸后将切换到桌面样式。',
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+            ),
+          const SizedBox(height: 7),
+          LayoutBuilder(
+            builder: (context, bounds) {
+              final count = bounds.maxWidth < 320
+                  ? 1
+                  : wallpapers.length > 4 && bounds.maxWidth >= 480
+                  ? 3
+                  : 2;
+              final width = (bounds.maxWidth - (count - 1) * 10) / count;
+              return Wrap(
+                spacing: 10,
+                runSpacing: 10,
                 children: [
-                  const _UiLabel('深色窗口', style: heading),
-                  const SizedBox(height: 5),
-                  _UiLabel('在本机保存外观偏好', style: secondary),
+                  for (final entry in wallpapers.entries)
+                    SizedBox(
+                      width: width,
+                      height: (width * .47).clamp(90.0, 134.0),
+                      child: _WallpaperChoice(
+                        id: entry.key,
+                        label: entry.value,
+                        selected: selected == entry.key,
+                        onTap: () => app.selectWallpaper(entry.key),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A scaled desktop with the actual selected artwork and a sample window.
+class _DisplayPreview extends StatelessWidget {
+  const _DisplayPreview({required this.wallpaper, required this.dark});
+  final String wallpaper;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final window = dark ? const Color(0xff242427) : Colors.white;
+    final ink = dark ? Colors.white24 : Colors.black12;
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: 180,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              height: 108,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: const Color(0xff19191b),
+                borderRadius: BorderRadius.circular(8),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Colors.black12,
+                    offset: Offset(0, 3),
+                    blurRadius: 7,
+                  ),
                 ],
               ),
-            ),
-            Semantics(
-              label: _ui(context, '深色窗口'),
-              child: Switch.adaptive(
-                value: app.dark,
-                onChanged: (value) => app.changeAppearance(night: value),
-                activeTrackColor: const Color(0xff347ff0),
-              ),
-            ),
-          ],
-        ),
-      ),
-      divider,
-      SizedBox(
-        height: 76,
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _UiLabel('还原外观', style: heading),
-                  const SizedBox(height: 5),
-                  _UiLabel('恢复默认壁纸和浅色窗口', style: secondary),
-                ],
-              ),
-            ),
-            TextButton(
-              style: TextButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.onSurface
-                    .withValues(alpha: .055),
-                foregroundColor: Theme.of(context).colorScheme.onSurface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(7),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _DesktopWallpaper(path: wallpaper),
+                    Center(
+                      child: Container(
+                        width: 110,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: window,
+                          borderRadius: BorderRadius.circular(4),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Colors.black26,
+                              blurRadius: 8,
+                              offset: Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                              ),
+                              color: dark
+                                  ? const Color(0xff414146)
+                                  : const Color(0xffefefef),
+                              height: 10,
+                              child: Row(
+                                children: [
+                                  for (final color in const [
+                                    Color(0xfff55b57),
+                                    Color(0xfffabc2e),
+                                    Color(0xff30c942),
+                                  ])
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 2),
+                                      child: CircleAvatar(
+                                        radius: 1.7,
+                                        backgroundColor: color,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 32,
+                                    color: ink,
+                                    alignment: Alignment.topCenter,
+                                    padding: const EdgeInsets.all(4),
+                                    child: Container(
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: _settingsBlue,
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceEvenly,
+                                      children: [
+                                        for (var i = 0; i < 3; i++)
+                                          Row(
+                                            children: [
+                                              const SizedBox(width: 7),
+                                              const Icon(
+                                                Icons.folder_rounded,
+                                                size: 11,
+                                                color: Color(0xff54baff),
+                                              ),
+                                              const SizedBox(width: 5),
+                                              Container(
+                                                width: [30.0, 42.0, 25.0][i],
+                                                height: 3,
+                                                color: ink,
+                                              ),
+                                            ],
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              onPressed: () {
-                app.resetWallpaper();
-                app.changeAppearance(night: false);
-              },
-              child: const _UiLabel('恢复默认'),
+            ),
+            Container(
+              width: 32,
+              height: 12,
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xff888991), Color(0xffdfdfe3)],
+                ),
+              ),
+            ),
+            Container(
+              width: 57,
+              height: 3,
+              decoration: BoxDecoration(
+                color: const Color(0xffb9bac0),
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
           ],
         ),
       ),
-    ];
-  }
-
-  List<Widget> _generalSettings(_AppState app) {
-    final en = _english(context);
-    final server = widget.server;
-    final version = widget.version;
-    final api = widget.api;
-    return [
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.dns_outlined),
-        title: const _UiLabel('服务端版本'),
-        subtitle: Text(
-          server == null
-              ? _ui(context, '请先连接服务器')
-              : '${server.name.isEmpty ? server.origin : server.name} · ${version ?? _ui(context, '当前服务端未提供版本信息')}',
-        ),
-      ),
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.smart_toy_outlined),
-        title: const _UiLabel('AI 访问密钥（MCP）'),
-        subtitle: Text(
-          server == null
-              ? _ui(context, '连接服务器后可配置 AI 访问密钥')
-              : _ui(context, '允许 AI 通过密钥上传下载文件、执行命令和控制容器'),
-        ),
-        trailing: server == null
-            ? null
-            : const Icon(Icons.chevron_right, size: 20),
-        onTap: server == null || api == null ? null : _openMcp,
-      ),
-      const Divider(),
-      const _UiLabel('界面样式'),
-      const SizedBox(height: 8),
-      SegmentedButton<bool>(
-        segments: const [
-          ButtonSegment(
-            value: false,
-            icon: Icon(Icons.dashboard_outlined),
-            label: _UiLabel('现有样式'),
-          ),
-          ButtonSegment(
-            value: true,
-            icon: Icon(Icons.desktop_mac_outlined),
-            label: _UiLabel('桌面样式'),
-          ),
-        ],
-        selected: {app.desktop},
-        onSelectionChanged: (s) => app.changeAppearance(desktopStyle: s.first),
-      ),
-      const SizedBox(height: 18),
-      const _UiLabel('界面语言'),
-      const SizedBox(height: 8),
-      SegmentedButton<String>(
-        segments: const [
-          ButtonSegment(value: 'zh', label: Text('中文')),
-          ButtonSegment(value: 'en', label: Text('English')),
-        ],
-        selected: {en ? 'en' : 'zh'},
-        onSelectionChanged: (s) => app.changeAppearance(locale: s.first),
-      ),
-      const SizedBox(height: 18),
-    ];
+    );
   }
 }
 
@@ -349,36 +532,53 @@ class _WallpaperChoice extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Color(0x66000000)],
+                colors: [Colors.transparent, Color(0x85000000)],
                 stops: [.5, 1],
-              ),
-            ),
-          ),
-          Positioned(
-            left: 11,
-            bottom: 9,
-            right: 9,
-            child: Text(
-              _ui(context, label),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 11,
-                color: Colors.white,
-                fontWeight: FontWeight.w600,
               ),
             ),
           ),
           Material(
             type: MaterialType.transparency,
-            child: InkWell(onTap: onTap),
+            child: InkWell(
+              onTap: onTap,
+              hoverColor: Colors.white12,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _ui(context, label),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                          shadows: [
+                            Shadow(color: Colors.black38, blurRadius: 3),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (selected)
+                      const Icon(
+                        Icons.check_circle_rounded,
+                        size: 18,
+                        color: Colors.white,
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
           if (selected)
             IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xff368aef), width: 3),
+                  border: Border.all(color: _settingsBlue, width: 3),
                 ),
               ),
             ),
@@ -396,7 +596,12 @@ const _englishLabels = <String, String>{
   '设置': 'Settings',
   '桌面与外观': 'Desktop & Appearance',
   '通用设置': 'General',
-  '选择壁纸与窗口外观。': 'Choose a wallpaper and window appearance.',
+  '通用': 'General',
+  '已连接': 'Connected',
+  '未连接服务器': 'Not connected',
+  '偏好设置': 'Preferences',
+  '服务器': 'Server',
+  '连接服务器后可查看 SSH 与端口': 'Connect to a server to view SSH and ports',
   '选择壁纸后将切换到桌面样式。': 'Choosing a wallpaper switches to desktop mode.',
   '壁纸': 'Wallpaper',
   '金门大桥日落': 'Golden Gate',
