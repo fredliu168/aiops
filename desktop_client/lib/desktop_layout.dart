@@ -193,6 +193,7 @@ extension _DesktopLayout on _DesktopHomeState {
               ),
               const SizedBox(width: 8),
               _MenuClock(
+                key: _dockTargets['calendar'],
                 onTap: () => _desktopWindows.currentState?.open('calendar'),
               ),
             ],
@@ -210,6 +211,19 @@ extension _DesktopLayout on _DesktopHomeState {
     }
     _updateDesktop(() => _section = section);
   }
+
+  Widget _dockDot(String key, bool open) => Container(
+    key: ValueKey(key),
+    width: 5,
+    height: 5,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: open ? Colors.white : Colors.transparent,
+      boxShadow: open
+          ? const [BoxShadow(color: Colors.black38, blurRadius: 2)]
+          : null,
+    ),
+  );
 
   Widget _desktopDock() => Padding(
     padding: const EdgeInsets.only(bottom: 12),
@@ -258,6 +272,7 @@ extension _DesktopLayout on _DesktopHomeState {
                     child: Column(
                       children: [
                         SizedBox(
+                          key: GlobalObjectKey(entry),
                           width: 58,
                           height: 58,
                           child: IconButton(
@@ -272,8 +287,8 @@ extension _DesktopLayout on _DesktopHomeState {
                             padding: EdgeInsets.zero,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        const Icon(Icons.circle, size: 4),
+                        const SizedBox(height: 1),
+                        _dockDot('dock-editor-indicator-$index', true),
                       ],
                     ),
                   );
@@ -299,6 +314,7 @@ extension _DesktopLayout on _DesktopHomeState {
                         Tooltip(
                           message: _ui(context, settings ? '系统设置' : app.title),
                           child: SizedBox(
+                            key: _dockTargets[section],
                             width: 58,
                             height: 58,
                             child: IconButton(
@@ -323,19 +339,12 @@ extension _DesktopLayout on _DesktopHomeState {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        ValueListenableBuilder<String?>(
-                          valueListenable: frontDesktopSection,
-                          builder: (context, front, _) => Container(
-                            key: ValueKey('dock-indicator-$section'),
-                            width: 4,
-                            height: 4,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: front == section
-                                  ? Theme.of(context).colorScheme.onSurface
-                                  : Colors.transparent,
-                            ),
+                        const SizedBox(height: 1),
+                        ValueListenableBuilder<Set<String>>(
+                          valueListenable: _openSections,
+                          builder: (_, open, _) => _dockDot(
+                            'dock-indicator-$section',
+                            open.contains(section),
                           ),
                         ),
                       ],
@@ -439,7 +448,7 @@ class _LocalClockState extends State<_LocalClock> with WidgetsBindingObserver {
 }
 
 class _MenuClock extends StatelessWidget {
-  const _MenuClock({required this.onTap});
+  const _MenuClock({super.key, required this.onTap});
   final VoidCallback onTap;
 
   @override

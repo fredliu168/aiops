@@ -1178,9 +1178,14 @@ void _openFloatingEditor(
         valueListenable: _editorsHidden,
         builder: (_, hidden, child) {
           final offstage = hidden || _minimizedEditors.contains(entry);
-          return Offstage(
-            offstage: offstage,
-            child: ExcludeFocus(excluding: offstage, child: child!),
+          final content = ExcludeFocus(excluding: offstage, child: child!);
+          if (overlay != _desktopOverlayKey.currentState) {
+            return Offstage(offstage: offstage, child: content);
+          }
+          return _WindowMinimize(
+            minimized: offstage,
+            target: GlobalObjectKey(entry),
+            child: content,
           );
         },
         child: ValueListenableBuilder<OverlayEntry?>(

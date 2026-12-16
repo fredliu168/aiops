@@ -51,8 +51,9 @@ class _SidebarCalendarClockState extends State<_SidebarCalendarClock> {
   @override
   Widget build(BuildContext context) => OverlayPortal(
     controller: portal,
-    overlayChildBuilder: (context) => Offstage(
-      offstage: minimized,
+    overlayChildBuilder: (context) => _WindowMinimize(
+      minimized: minimized,
+      target: _dockTargets['calendar']!,
       child: ExcludeFocus(
         excluding: minimized,
         child: _MovableFileFrame(
@@ -76,6 +77,7 @@ class _SidebarCalendarClockState extends State<_SidebarCalendarClock> {
       ),
     ),
     child: _MenuClock(
+      key: _dockTargets['calendar'],
       onTap: () {
         if (minimized) setState(() => minimized = false);
         portal.show();

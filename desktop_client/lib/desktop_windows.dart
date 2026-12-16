@@ -23,11 +23,13 @@ class _DesktopWindows extends StatefulWidget {
     required this.api,
     required this.builder,
     required this.onOpenServers,
+    required this.openSections,
   });
   final String section;
   final ServerApi? api;
   final Widget Function(String) builder;
   final VoidCallback onOpenServers;
+  final ValueNotifier<Set<String>> openSections;
   @override
   State<_DesktopWindows> createState() => _DesktopWindowsState();
 }
@@ -130,17 +132,20 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     });
   }
 
-  // 最小化保留窗口状态，键盘焦点和 Dock 都跟随最前面的可见窗口。
+  // 键盘焦点跟随最前面的可见窗口。
   _DesktopWindow? get front =>
       windows.reversed.where((w) => !w.minimized).firstOrNull;
 
-  /// 把「谁在最前面」同步给浏览器（原生网页视图只在最前面时显示）。
-  void _publishFront() {
+  // Dock 显示所有已打开的应用，包括后台和最小化的窗口。
+  void _publishWindows() {
     final section = front?.section;
-    if (frontDesktopSection.value == section) return;
-    // Dock 是窗口层的兄弟组件，等本帧布局完成后再通知它。
+    final open = windows.map((w) => w.section).toSet();
+    final changed = !setEquals(open, widget.openSections.value);
+    if (!changed && frontDesktopSection.value == section) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) frontDesktopSection.value = section;
+      if (!mounted) return;
+      frontDesktopSection.value = section;
+      if (changed) widget.openSections.value = open;
     });
   }
 
@@ -184,9 +189,11 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     for (final entry in entries.values) {
       entry.markNeedsBuild();
     }
-    _publishFront();
+    _publishWindows();
     return Overlay(
       key: _desktopOverlayKey,
+      // 收起中的窗口可以绘制到 Dock 后方，避免在工作区边界被截断。
+      clipBehavior: Clip.none,
       initialEntries: [
         OverlayEntry(
           builder: (_) => Positioned.fill(
@@ -305,8 +312,9 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       top: rect.top,
       width: rect.width,
       height: rect.height,
-      child: Offstage(
-        offstage: window.minimized,
+      child: _WindowMinimize(
+        minimized: window.minimized,
+        target: _dockTargets[window.section]!,
         child: ExcludeFocus(
           excluding: !active,
           child: Listener(

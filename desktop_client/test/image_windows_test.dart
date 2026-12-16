@@ -29,20 +29,45 @@ void main() {
     final second = find.byWidgetPredicate(
       (w) => w is FileImageWindow && w.name == 'second.png',
     );
+    final dots = find.byWidgetPredicate((widget) {
+      final key = widget.key;
+      return key is ValueKey<String> &&
+          key.value.startsWith('dock-editor-indicator-');
+    });
+    void expectWhiteDots(int count) {
+      expect(dots, findsNWidgets(count));
+      for (final dot in tester.widgetList<Container>(dots)) {
+        expect((dot.decoration as BoxDecoration).color, Colors.white);
+      }
+    }
+
+    expectWhiteDots(2);
     final state = tester.state(second);
+    final frame = find.descendant(
+      of: second,
+      matching: find.byKey(const ValueKey('file-window-frame')),
+    );
+    final initial = tester.getRect(frame);
     await tester.tap(
       find.descendant(of: second, matching: find.byTooltip('最小化')),
     );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(tester.getRect(frame).width, inExclusiveRange(0, initial.width));
     await tester.pump(const Duration(milliseconds: 300));
     expect(second, findsNothing);
+    expectWhiteDots(2);
     expect(find.byType(FileImageWindow), findsOneWidget);
     await tester.tap(find.byTooltip('second.png'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.state(second), same(state));
+    expect(tester.getRect(frame), initial);
     expect(find.byType(FileImageWindow), findsNWidgets(2));
     for (var i = 0; i < 2; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 300));
+      expectWhiteDots(1 - i);
     }
     expect(find.byType(FileImageWindow), findsNothing);
     await tester.pumpWidget(const SizedBox());

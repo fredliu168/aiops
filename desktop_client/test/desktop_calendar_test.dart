@@ -130,7 +130,15 @@ void main() {
     expect(tester.getRect(calendar), moved);
     final addServer = Focus.of(tester.element(find.text('添加服务器')));
     expect(addServer.canRequestFocus, isFalse);
-    await tap(tester, control(calendar, '最小化'));
+    await tester.tap(control(calendar, '最小化'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    final moving = tester.getRect(calendar);
+    expect(moving.width, inExclusiveRange(0, moved.width));
+    final clockCenter = tester.getCenter(clock);
+    expect(moving.center.dx, inExclusiveRange(moved.center.dx, clockCenter.dx));
+    expect(moving.center.dy, inExclusiveRange(clockCenter.dy, moved.center.dy));
+    await tester.pumpAndSettle();
     expect(calendar, findsNothing);
     expect(tester.getRect(servers), original);
     expect(addServer.canRequestFocus, isTrue);

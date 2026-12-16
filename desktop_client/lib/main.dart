@@ -8,7 +8,12 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart'
-    show Factory, SynchronousFuture, defaultTargetPlatform, visibleForTesting;
+    show
+        Factory,
+        SynchronousFuture,
+        defaultTargetPlatform,
+        setEquals,
+        visibleForTesting;
 import 'package:flutter/gestures.dart'
     show
         HitTestResult,
@@ -87,6 +92,7 @@ part 'desktop_layout.dart';
 part 'desktop_calendar.dart';
 part 'wallpaper_art.dart';
 part 'desktop_windows.dart';
+part 'window_minimize.dart';
 part 'desktop_surface.dart';
 part 'nginx_panel.dart';
 part 'shell_panel.dart';
@@ -543,6 +549,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   bool _sidebarCollapsed = false;
   List<String> _dockOrder = [..._DesktopLayout._apps.map((app) => app.section)];
   final _desktopWindows = GlobalKey<_DesktopWindowsState>();
+  final _openSections = ValueNotifier<Set<String>>({});
   ServerApi? _playgroundServer;
   var _shellKey = GlobalKey<_ShellPanelState>();
   bool _loading = true;
@@ -566,6 +573,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     _closeFloatingEditors();
     _releaseConnection();
     _ephemeralKeys.clear();
+    _openSections.dispose();
     super.dispose();
   }
 
@@ -1050,6 +1058,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
               Expanded(
                 child: _DesktopWindows(
                   key: _desktopWindows,
+                  openSections: _openSections,
                   section: _section,
                   api: _api,
                   builder: _desktopPanel,
