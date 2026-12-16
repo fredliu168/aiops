@@ -196,18 +196,22 @@ class _FileTransfer {
   }
 }
 
-/// 文件管理内部拖动时的载荷：源目录、名称、类型与自身路径。
+/// 浏览和缓存使用主目录下的路径，移动请求使用工作区内的相对路径。
 class _DraggedEntry {
   const _DraggedEntry({
+    required this.api,
+    required this.workspace,
     required this.directory,
     required this.name,
     required this.kind,
-    required this.path,
+    required this.relativePath,
   });
+  final ServerApi api;
+  final String workspace;
   final String directory;
   final String name;
   final String kind;
-  final String path;
+  final String relativePath;
 }
 
 bool _validFileName(String name) =>
@@ -415,8 +419,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     });
   }
 
-  /// 以前台 busy 状态执行的操作（删除、重命名、解压等结构性操作）。
-  /// 传输类操作请用 [startTransfer]，它不会锁住界面。
+  /// 后台传输不锁住界面；只有写入远程文件的操作才通知对应目录刷新。
   Future<void> startTransfer(
     String direction,
     String label,
@@ -436,8 +439,6 @@ class _FilesPanelState extends State<_FilesPanel> {
     } finally {
       if (mounted) {
         setState(() {});
-        // 传输完刷新当前目录（新文件可能出现在列表里）。
-        unawaited(refreshChangedDirectories({path}));
         if (created.error == null) {
           // 成功的任务过几秒自己消失，失败/取消的留着让人看见。
           Future<void>.delayed(const Duration(seconds: 4), () {
@@ -466,6 +467,13 @@ class _FilesPanelState extends State<_FilesPanel> {
         : null,
   );
 
+  void retainVisibleSelection() {
+    if (selected.isEmpty && selectionAnchor == null) return;
+    final names = rows.map((row) => row['name'] as String).toSet();
+    selected.retainAll(names);
+    if (!names.contains(selectionAnchor)) selectionAnchor = null;
+  }
+
   Future<void> navigate(String dir) async {
     final list = await entries(dir, browse: true);
     final ancestors = <String, List<Map<String, dynamic>>>{};
@@ -479,12 +487,16 @@ class _FilesPanelState extends State<_FilesPanel> {
     check();
     setState(() {
       tree.addAll(ancestors);
+      tree[dir] = list;
+      if (dir == path) {
+        retainVisibleSelection();
+      } else {
+        selected.clear();
+        selectionAnchor = null;
+      }
       path = dir;
       activeInput = null;
       location.text = '/$dir';
-      tree[dir] = list;
-      selected.clear();
-      selectionAnchor = null;
       var p = '';
       for (final name in dir.split('/')) {
         expanded.add(p);
@@ -643,7 +655,7 @@ class _FilesPanelState extends State<_FilesPanel> {
       });
     }
     await navigate(path);
-    await announceDirectoriesChanged({path}, except: this);
+    await announceDirectoriesChanged({path});
   }
 
   Future<void> edit(String name, bool append) async {
@@ -768,7 +780,7 @@ class _FilesPanelState extends State<_FilesPanel> {
       'name': next,
     });
     await navigate(path);
-    await announceDirectoriesChanged({path}, except: this);
+    await announceDirectoriesChanged({path});
   }
 
   Future<void> remove(
@@ -810,6 +822,7 @@ class _FilesPanelState extends State<_FilesPanel> {
       final deleted = join(directory, name);
       bool inDeletedTree(String p) => p == deleted || p.startsWith('$deleted/');
       setState(() {
+        _refreshes.remove(directory);
         tree[directory]?.removeWhere((row) => row['name'] == name);
         tree.removeWhere((p, _) => inDeletedTree(p));
         expanded.removeWhere(inDeletedTree);
@@ -822,7 +835,7 @@ class _FilesPanelState extends State<_FilesPanel> {
         }
       });
     }
-    await announceDirectoriesChanged({directory}, except: this);
+    await announceDirectoriesChanged({directory});
   }
 
   Future<void> records() async {
@@ -877,7 +890,11 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
     parts.removeLast();
     await upload(file.path!, parts.join('/'), previous: retry);
-    await navigate(path);
+    final root = workspace;
+    if (root != null) {
+      final directory = parts.fold(root, join);
+      await announceDirectoriesChanged({directory}, includeSelf: true);
+    }
   }
 
   Map<String, dynamic> record(String direction, String target, int total) => {
@@ -1172,7 +1189,7 @@ class _FilesPanelState extends State<_FilesPanel> {
       });
       widget.notify('已重命名为 $next');
       await navigate(path);
-      await announceDirectoriesChanged({path}, except: this);
+      await announceDirectoriesChanged({path});
     } catch (error) {
       widget.notify(
         '重命名失败：${error.toString().replaceFirst('Bad state: ', '')}',
@@ -1221,9 +1238,10 @@ class _FilesPanelState extends State<_FilesPanel> {
   Widget blankDropTarget(Widget child) {
     if (!writable || busy || widget.insertPath != null) return child;
     return DragTarget<_DraggedEntry>(
-      onWillAcceptWithDetails: (details) => canMoveInto(details.data, path),
-      onMove: (_) {
-        if (mounted && !dragOverBlank) setState(() => dragOverBlank = true);
+      onWillAcceptWithDetails: (details) {
+        if (moveTarget(details.data, path) == null) return false;
+        setState(() => dragOverBlank = true);
+        return true;
       },
       onLeave: (_) {
         if (mounted && dragOverBlank) setState(() => dragOverBlank = false);
@@ -1299,12 +1317,12 @@ class _FilesPanelState extends State<_FilesPanel> {
     // 目录行既是系统拖拽上传的目标，也是内部拖动移动的目标。
     if (!folder || widget.insertPath != null) return row;
     return DragTarget<_DraggedEntry>(
-      onWillAcceptWithDetails: (details) =>
-          !busy && writable && canMoveInto(details.data, directory),
-      onMove: (_) {
-        if (mounted && dragOverDirectory != directory) {
-          setState(() => dragOverDirectory = directory);
+      onWillAcceptWithDetails: (details) {
+        if (busy || !writable || moveTarget(details.data, directory) == null) {
+          return false;
         }
+        setState(() => dragOverDirectory = directory);
+        return true;
       },
       onLeave: (_) {
         if (mounted && dragOverDirectory == directory) {
@@ -1342,73 +1360,116 @@ class _FilesPanelState extends State<_FilesPanel> {
     child: child,
   );
 
-  /// 能否把 [entry] 移进 [directory]：不能是同目录、自身或自身子目录。
-  /// 注意这里不判断 busy：move() 由 run() 调用时 busy 已经置位。
-  bool canMoveInto(_DraggedEntry entry, String directory) {
-    if (entry.directory == directory) return false;
-    if (entry.kind != 'dir') return true;
-    return directory != entry.path && !directory.startsWith('${entry.path}/');
+  /// 只在同一连接和工作区内移动，拒绝同目录、自身或自身子目录。
+  String? moveTarget(_DraggedEntry entry, String directory) {
+    if (!identical(entry.api, widget.api) ||
+        entry.workspace != workspace ||
+        entry.directory == directory) {
+      return null;
+    }
+    final target = relativeToWorkspace(directory);
+    if (target == null ||
+        !entry.relativePath.split('/').every(_validFileName) ||
+        (target.isNotEmpty && !target.split('/').every(_validFileName))) {
+      return null;
+    }
+    if (entry.kind == 'dir' &&
+        (target == entry.relativePath ||
+            target.startsWith('${entry.relativePath}/'))) {
+      return null;
+    }
+    return target.isEmpty ? '.' : target;
   }
 
   /// 把条目移动到目标目录（服务端 `op: move`，保持文件名不变）。
   Future<void> move(_DraggedEntry entry, String directory) async {
-    if (!canMoveInto(entry, directory)) return;
+    final target = moveTarget(entry, directory);
+    if (target == null) return;
     await widget.api.call({
       'op': 'move',
-      'path': entry.path,
-      'target': directory.isEmpty ? '.' : directory,
+      'path': entry.relativePath,
+      'target': target,
     });
+    if (!mounted || !identical(entry.api, widget.api)) return;
     widget.notify('已移动 ${entry.name}');
     tree.remove(entry.directory);
     tree.remove(directory);
     await navigate(directory);
     // 源目录通常属于另一个窗口，必须让它们一起刷新，否则那一行会一直留着。
-    await announceDirectoriesChanged({
-      entry.directory,
-      directory,
-    }, except: this);
+    await announceDirectoriesChanged({entry.directory, directory});
   }
 
-  /// 通知所有文件管理窗口：这些目录的内容变了。
-  ///
-  /// [except] 是已经自己刷新过的调用方。每个窗口只在正好显示或缓存了这些目录时
-  /// 才重新读取，避免无关窗口发多余请求。
-  static Future<void> announceDirectoriesChanged(
-    Iterable<String> directories, {
-    _FilesPanelState? except,
+  /// 通知同一连接的文件管理窗口。前台操作已更新自身，后台上传则需一并刷新。
+  Future<void> announceDirectoriesChanged(
+    Set<String> directories, {
+    bool includeSelf = false,
   }) async {
-    final changed = Set<String>.from(directories);
-    if (changed.isEmpty) return;
-    for (final panel in [..._livePanels]) {
-      if (identical(panel, except) || !panel.mounted) continue;
-      await panel.refreshChangedDirectories(changed);
-    }
+    if (!mounted) return;
+    await Future.wait([
+      for (final panel in _livePanels)
+        if (panel.mounted &&
+            (includeSelf || panel != this) &&
+            identical(panel.widget.api, widget.api))
+          panel.refreshChangedDirectories(directories),
+    ]);
   }
 
   /// 正在处理其它操作时，跨窗口刷新推迟到本轮操作结束后再做。
   final _pendingDirectories = <String>{};
+  final _refreshes = <String, Object>{};
 
-  /// 其它窗口改动目录后：丢掉缓存，正在显示该目录时重新读取。
+  /// 后台只更新已加载的目录，不改变当前路径、输入框或展开状态。
   Future<void> refreshChangedDirectories(Set<String> directories) async {
     if (!mounted) return;
     if (busy) {
-      // 正在上传/删除时不要插队导航，等操作结束再刷新。
       _pendingDirectories.addAll(directories);
       return;
     }
-    final showing = directories.contains(path);
-    final cached = directories.where(tree.containsKey).toList();
-    if (!showing && cached.isEmpty) return;
-    setState(() {
-      for (final dir in cached) {
-        tree.remove(dir);
+    await Future.wait(
+      directories.where(tree.containsKey).map(_refreshDirectory),
+    );
+  }
+
+  Future<void> _refreshDirectory(String dir) async {
+    final previous = tree[dir];
+    final api = widget.api;
+    final request = _refreshes[dir] = Object();
+    void checkCurrent() {
+      // 同一目录的新请求或前台导航已更新缓存时，丢弃旧响应并停止翻页。
+      if (!mounted ||
+          !identical(widget.api, api) ||
+          _refreshes[dir] != request ||
+          !identical(tree[dir], previous)) {
+        throw StateError('目录刷新已过期');
       }
-    });
-    if (!showing) return;
+    }
+
     try {
-      await navigate(path);
+      final list = await _directoryEntries(
+        api,
+        dir,
+        check: checkCurrent,
+        hideHidden: !hidden,
+        onHome: (page) {
+          if (page['workspace'] != workspace ||
+              (page['home_label'] ?? '主目录') != home) {
+            throw StateError('工作目录已改变');
+          }
+        },
+      );
+      checkCurrent();
+      if (busy) {
+        _pendingDirectories.add(dir);
+        return;
+      }
+      setState(() {
+        tree[dir] = list;
+        if (dir == path) retainVisibleSelection();
+      });
     } catch (_) {
-      // 目录已被删除或暂时读不到时保持现状，不打断用户当前操作。
+      // 后台读取失败或已过期时保留旧列表，不打断用户当前操作。
+    } finally {
+      if (_refreshes[dir] == request) _refreshes.remove(dir);
     }
   }
 
@@ -1543,7 +1604,10 @@ class _FilesPanelState extends State<_FilesPanel> {
 
   Widget movable(String dir, String name, String kind, Widget child) {
     // 正在重命名时不要拖动，否则双击会变成拖拽。
+    final parent = relativeToWorkspace(dir);
     if (!writable ||
+        parent == null ||
+        !_validFileName(name) ||
         busy ||
         renaming != null ||
         (kind != 'file' && kind != 'dir')) {
@@ -1561,10 +1625,12 @@ class _FilesPanelState extends State<_FilesPanel> {
         unawaited(dragOutDownload(name, kind));
       },
       data: _DraggedEntry(
+        api: widget.api,
+        workspace: workspace!,
         directory: dir,
         name: name,
         kind: kind,
-        path: join(dir, name),
+        relativePath: join(parent, name),
       ),
       dragAnchorStrategy: pointerDragAnchorStrategy,
       feedback: _dragFeedback(name, kind),
@@ -1790,23 +1856,9 @@ class _FilesPanelState extends State<_FilesPanel> {
       for (final local in paths) {
         await upload(local, base);
       }
-      if (mounted && !cancelled && destination != null) {
-        await navigate(directory);
-      }
     } finally {
-      if (mounted && !cancelled) {
-        if (directory == path) {
-          await navigate(path);
-        } else {
-          final list = await entries(directory, browse: true);
-          check();
-          setState(() {
-            tree[directory] = list;
-            expanded.add(directory);
-          });
-        }
-        await announceDirectoriesChanged({directory}, except: this);
-      }
+      // 即使批量上传中途取消，也可能已有项目成功写入。
+      await announceDirectoriesChanged({directory}, includeSelf: true);
     }
   }
 
@@ -3042,7 +3094,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     check();
     setState(() {
       tree.addAll(refreshed);
-      selected.retainAll(rows.map((e) => e['name'] as String));
+      retainVisibleSelection();
     });
   }
 
