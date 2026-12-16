@@ -283,7 +283,6 @@ class _FilesPanelState extends State<_FilesPanel> {
 
   /// 当前 zone 里正在执行的传输任务（没有就是普通操作）。
   FileTransferTask? get task => _zoneTask;
-  final thumbnails = _FileThumbnails();
   final tree = <String, List<Map<String, dynamic>>>{};
   final expanded = <String>{''};
   final selected = <String>{};

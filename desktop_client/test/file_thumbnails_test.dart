@@ -9,15 +9,34 @@ import 'package:xingxun_desktop/main.dart';
 import 'files_cross_window_test.dart' show CrossWindowApi, boot, filesWindows;
 
 class _ThumbnailApi extends CrossWindowApi {
-  _ThumbnailApi(this.png, {this.mixed = false});
+  _ThumbnailApi(
+    this.png, {
+    this.mixed = false,
+    this.modern = false,
+    this.large = false,
+  });
 
   final List<int> png;
   final bool mixed;
+  final bool modern, large;
+  final previews = <String>[];
+  int nanoseconds = 1720000000000000001;
+  String? failure;
   final reads = <String>[];
   int modified = 1;
 
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    if (op['op'] == 'thumbnail') {
+      previews.add(op['path'] as String);
+      if (!modern) throw StateError('请求格式无效');
+      if (failure != null) throw StateError(failure!);
+      return {'data': base64Encode(png)};
+    }
+    if (op['op'] == 'transfer') {
+      reads.add((op['file'] as Map)['path'] as String);
+      throw StateError('不应下载原图');
+    }
     if (op['op'] == 'read' || op['op'] == 'range') {
       final path = op['path'] as String;
       reads.add(path);
@@ -39,8 +58,9 @@ class _ThumbnailApi extends CrossWindowApi {
           {
             'kind': 'file',
             'name': 'photo.PNG',
-            'bytes': png.length,
+            'bytes': large ? 24 * 1024 * 1024 : png.length,
             'modified': modified,
+            if (modern) 'modified_ns': nanoseconds,
           },
           if (mixed) ...[
             {'kind': 'file', 'name': 'broken.jpg', 'bytes': 3},
@@ -66,6 +86,7 @@ class _PendingImagesApi extends CrossWindowApi {
 
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    if (op['op'] == 'thumbnail') throw StateError('请求格式无效');
     if (op['op'] == 'home' && op['path'] == '.') {
       return {
         'workspace': '',
@@ -88,8 +109,9 @@ class _PendingImagesApi extends CrossWindowApi {
     }
     if (op['op'] == 'read') {
       reads.add(op['path'] as String);
-      if (op['path'] == 'beta/current.png')
+      if (op['path'] == 'beta/current.png') {
         return {'data': base64Encode(_png())};
+      }
       await resume.future;
       throw StateError('连接中断');
     }
@@ -125,6 +147,7 @@ Future<void> _openAlbum(WidgetTester tester, _ThumbnailApi api) async {
   expect(find.text('outside.png'), findsOneWidget);
   expect(_thumbnail('outside.png'), findsNothing);
   expect(api.reads, isEmpty);
+  expect(api.previews, isEmpty);
   for (final name in ['work', 'album']) {
     await tester.tap(
       find.descendant(
@@ -134,7 +157,7 @@ Future<void> _openAlbum(WidgetTester tester, _ThumbnailApi api) async {
     );
     await tester.pumpAndSettle();
   }
-  await _expectDecoded(tester, 'photo.PNG');
+  if (api.failure == null) await _expectDecoded(tester, 'photo.PNG');
 }
 
 void main() {
@@ -168,9 +191,59 @@ void main() {
     await tester.pumpAndSettle();
     await _expectDecoded(tester, 'photo.PNG');
     expect(api.reads, ['album/photo.PNG', 'album/photo.PNG']);
+    expect(api.previews, ['album/photo.PNG'], reason: '每个旧连接只需探测一次');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   }, variant: platforms);
+
+  testWidgets('新版仅取小图，列表、刷新和图库复用，同秒改写后重新读取', (tester) async {
+    final api = _ThumbnailApi(_png(), modern: true, large: true);
+    await _openAlbum(tester, api);
+    expect(api.previews, ['album/photo.PNG']);
+    final refresh = find.descendant(
+      of: filesWindows(),
+      matching: find.byTooltip('刷新'),
+    );
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    await _expectDecoded(tester, 'photo.PNG');
+    expect(api.previews, hasLength(1));
+    api.nanoseconds++;
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    await _expectDecoded(tester, 'photo.PNG');
+    expect(api.previews, hasLength(2));
+    await tester.tap(find.byTooltip('浏览图片'));
+    await tester.pumpAndSettle();
+    final grid = find.byKey(const Key('gallery-grid'));
+    expect(grid, findsOneWidget);
+    final rendered = find.descendant(of: grid, matching: find.byType(RawImage));
+    expect(
+      tester.widgetList<RawImage>(rendered).any((i) => i.image != null),
+      isTrue,
+    );
+    expect(api.previews, hasLength(2));
+    expect(api.reads, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: platforms);
+
+  testWidgets('服务端拒绝时不下载原图，刷新可重试失败的缩略图', (tester) async {
+    final api = _ThumbnailApi(_png(), modern: true)..failure = '没有读取权限';
+    await _openAlbum(tester, api);
+    expect(api.previews, ['album/photo.PNG']);
+    expect(api.reads, isEmpty);
+    expect(find.byTooltip('没有读取权限'), findsOneWidget);
+    api.failure = null;
+    await tester.tap(
+      find.descendant(of: filesWindows(), matching: find.byTooltip('刷新')),
+    );
+    await tester.pumpAndSettle();
+    await _expectDecoded(tester, 'photo.PNG');
+    expect(api.previews, hasLength(2));
+    expect(api.reads, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('损坏图片回退文件图标，跳过目录、链接、无效路径和超大图片', (tester) async {
     final api = _ThumbnailApi(_png(), mixed: true);

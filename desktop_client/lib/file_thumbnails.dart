@@ -2,14 +2,11 @@ part of 'main.dart';
 
 const _thumbnailLimit = 16 * 1024 * 1024;
 
-bool _canPreviewImage(String name, Object? size) {
-  final dot = name.lastIndexOf('.');
-  return dot > 0 &&
-      imageFileExtensions.contains(name.substring(dot + 1).toLowerCase()) &&
-      size is int &&
-      size > 0 &&
-      size <= _thumbnailLimit;
-}
+bool _canPreviewImage(
+  String name,
+  Object? size, {
+  int limit = _thumbnailLimit,
+}) => isGalleryImage(name) && size is int && size > 0 && size <= limit;
 
 extension _FinderThumbnails on _FilesPanelState {
   Widget fileIcon(
@@ -23,7 +20,13 @@ extension _FinderThumbnails on _FilesPanelState {
     final base = relativeToWorkspace(parent);
     if (base == null ||
         row['kind'] != 'file' ||
-        !_canPreviewImage(name, row['bytes'])) {
+        !_canPreviewImage(
+          name,
+          row['bytes'],
+          limit: row['modified_ns'] is int
+              ? galleryImageLimit
+              : _thumbnailLimit,
+        )) {
       return fallback;
     }
     try {
@@ -31,18 +34,80 @@ extension _FinderThumbnails on _FilesPanelState {
     } on StateError {
       return fallback;
     }
-    final api = widget.api;
-    final target = join(base, name);
-    final length = row['bytes'] as int;
-    return thumbnails.icon(
-      entry: row,
-      identity: (api, target, length, row['modified']),
-      name: name,
-      read: (active) => _readRemoteThumbnail(api, target, length, active),
-      size: grid ? 72 : size,
-      grid: grid,
-      fallback: fallback,
+    return _FileThumbnail(
+      _RemoteThumbnails.of(widget.api).source(join(base, name), row),
+      name,
+      grid ? 72 : size,
+      grid,
+      fallback,
     );
+  }
+}
+
+/// 文件列表、图库和胶片带在同一连接上共享并发限制和 Flutter 的首帧缓存。
+/// 旧服务器的时间戳精度只有秒，仅复用同一次列目录得到的条目。
+class _RemoteThumbnails {
+  _RemoteThumbnails(this.api);
+  static final _sessions = Expando<_RemoteThumbnails>();
+  static _RemoteThumbnails of(ServerApi api) =>
+      _sessions[api] ??= _RemoteThumbnails(api);
+
+  final ServerApi api;
+  final _pool = _FileThumbnails();
+  final _recent = <(String, int?, int), _ThumbnailSource>{};
+  bool _legacy = false;
+
+  _ThumbnailSource source(String path, Map<String, dynamic> row) {
+    final length = row['bytes'] as int?;
+    final stamp = row['modified_ns'];
+    final identity = (path, length, stamp ?? row['modified']);
+    final existing = _pool._sources[row];
+    if (existing != null && existing.identity == identity) return existing;
+    final key = stamp is int ? (path, length, stamp) : null;
+    var source = key == null ? null : _recent.remove(key);
+    if (source == null || source.failed) {
+      source = _ThumbnailSource(
+        _pool,
+        identity,
+        (active) => _read(path, length, active),
+      );
+    }
+    if (key != null) {
+      _recent[key] = source;
+      if (_recent.length > 256) _recent.remove(_recent.keys.first);
+    }
+    _pool._sources[row] = source;
+    return source;
+  }
+
+  Future<Uint8List> _read(
+    String path,
+    int? length,
+    bool Function() active,
+  ) async {
+    if (length != null && length > galleryImageLimit) {
+      throw StateError(_imageTooLarge);
+    }
+    if (!_legacy) {
+      try {
+        final reply = await api.call({'op': 'thumbnail', 'path': path});
+        final data = reply['data'];
+        // 384 × 384 RGBA 编码为 PNG 后再转 Base64，正常响应小于 1 MiB。
+        if (data is! String || data.isEmpty || data.length > 1024 * 1024) {
+          throw const FormatException('缩略图响应无效');
+        }
+        return base64Decode(data);
+      } on StateError catch (error) {
+        // 只有旧服务端不识别操作时才回退。读取失败不能触发原图下载。
+        if (error.message != '请求格式无效') rethrow;
+        _legacy = true;
+      }
+    }
+    if (!active()) throw StateError('已取消');
+    if (length == null || length <= 0 || length > _thumbnailLimit) {
+      throw StateError('当前服务器不支持此图片的缩略图');
+    }
+    return _readRemoteThumbnail(api, path, length, active);
   }
 }
 
@@ -96,8 +161,7 @@ Future<Uint8List> _readLocalThumbnail(_LocalEntry entry) async {
   }
 }
 
-/// 每个面板最多同时读取、解码两张图片。切换视图复用同一条目，
-/// 刷新目录会换新条目。Flutter 图片缓存只持有不透明的键和缩小后的首帧。
+/// 每个队列最多同时读取、解码两张图片。图片缓存只持有不透明的键和缩小后的首帧。
 class _FileThumbnails {
   final _sources = Expando<_ThumbnailSource>();
   final _waiting = <Completer<void>>[];
@@ -132,6 +196,7 @@ class _FileThumbnails {
     }
     try {
       if (!source.active()) throw StateError('已取消');
+      source.failed = false;
       final task = source.task = _ImageRequest();
       final Uint8List bytes;
       try {
@@ -144,7 +209,7 @@ class _FileThumbnails {
         await ui.ImmutableBuffer.fromUint8List(bytes),
         getTargetSize: (w, h) {
           if (w * h > 64 * 1024 * 1024) throw const FormatException('图片像素超限');
-          const edge = 224;
+          const edge = 384;
           if (max(w, h) <= edge) return const ui.TargetImageSize();
           return w >= h
               ? ui.TargetImageSize(width: edge)
@@ -173,8 +238,14 @@ class _ThumbnailSource {
   final Future<Uint8List> Function(bool Function()) read;
   final Object id = Object();
   _ImageRequest? task;
-  int users = 0;
-  bool active() => users > 0;
+  bool failed = false;
+  int _users = 0;
+  void attach() => _users++;
+  void detach() {
+    if (--_users == 0) task?.cancel();
+  }
+
+  bool active() => _users > 0;
 }
 
 class _ThumbnailProvider extends ImageProvider<Object> {
@@ -190,7 +261,10 @@ class _ThumbnailProvider extends ImageProvider<Object> {
     final result = OneFrameImageStreamCompleter(
       source.pool.load(source, decode),
     );
-    result.addEphemeralErrorListener((_, _) => imageCache.evict(key));
+    result.addEphemeralErrorListener((_, _) {
+      source.failed = true;
+      imageCache.evict(key);
+    });
     return result;
   }
 }
@@ -215,12 +289,12 @@ class _FileThumbnailState extends State<_FileThumbnail> {
   @override
   void initState() {
     super.initState();
-    widget.source.users++;
+    widget.source.attach();
   }
 
   @override
   void dispose() {
-    if (--widget.source.users == 0) widget.source.task?.cancel();
+    widget.source.detach();
     super.dispose();
   }
 
@@ -237,7 +311,12 @@ class _FileThumbnailState extends State<_FileThumbnail> {
         semanticLabel: widget.name,
         fit: BoxFit.contain,
         filterQuality: FilterQuality.medium,
-        errorBuilder: (_, _, _) => fallback,
+        errorBuilder: (context, error, _) => Tooltip(
+          message: error is StateError
+              ? _ui(context, error.message)
+              : _ui(context, '无法显示缩略图'),
+          child: fallback,
+        ),
         frameBuilder: (_, child, frame, _) {
           if (frame == null) return fallback;
           final radius = BorderRadius.circular(grid ? 5 : 3);

@@ -33,7 +33,7 @@ List<GalleryImage> _serverImages(
       path: prefix.endsWith('/') ? '$prefix$name' : '$prefix/$name',
       size: row['bytes'] as num?,
       read: _FileTransfer.forDownload(api, target).readGalleryImage,
-    );
+    ).._thumbnail = () => _RemoteThumbnails.of(api).source(target, row);
   }).toList();
 }
 
@@ -49,6 +49,9 @@ class GalleryImage {
   final String name, path;
   final num? size;
   final Future<Uint8List> Function() read;
+
+  // 仅在网格或胶片带真正显示时才创建缩略图请求。
+  _ThumbnailSource Function()? _thumbnail;
 
   // 不用路径作缓存键，避免不同服务器或重新打开的同名文件共用旧图。
   final Object _id = Object();
@@ -188,7 +191,7 @@ class _GalleryPicture extends StatefulWidget {
     this.image, {
     this.thumbnail = false,
     this.onReady,
-  }) : super(key: ObjectKey(image));
+  }) : super(key: ValueKey((loader, image, thumbnail)));
 
   final _GalleryLoader loader;
   final GalleryImage image;
@@ -202,16 +205,31 @@ class _GalleryPicture extends StatefulWidget {
 class _GalleryPictureState extends State<_GalleryPicture> {
   bool ready = false;
   int retry = 0;
+  late final _ThumbnailSource? remote = widget.thumbnail
+      ? widget.image._thumbnail?.call()
+      : null;
+
+  late final ImageProvider provider = remote == null
+      ? _GalleryProvider(widget.loader, widget.image, widget.thumbnail)
+      : _ThumbnailProvider(remote!);
 
   @override
   void initState() {
     super.initState();
-    widget.loader.attach(widget.image);
+    if (remote != null) {
+      remote!.attach();
+    } else {
+      widget.loader.attach(widget.image);
+    }
   }
 
   @override
   void dispose() {
-    widget.loader.detach(widget.image);
+    if (remote != null) {
+      remote!.detach();
+    } else {
+      widget.loader.detach(widget.image);
+    }
     super.dispose();
   }
 
@@ -228,7 +246,7 @@ class _GalleryPictureState extends State<_GalleryPicture> {
     final small = widget.thumbnail;
     return Image(
       key: ValueKey(retry),
-      image: _GalleryProvider(widget.loader, widget.image, small),
+      image: provider,
       fit: small ? BoxFit.cover : BoxFit.contain,
       width: double.infinity,
       height: double.infinity,
@@ -238,20 +256,40 @@ class _GalleryPictureState extends State<_GalleryPicture> {
           _ready();
           return child;
         }
-        return small
-            ? const SizedBox.expand()
-            : const Center(
-                child: SizedBox.square(
-                  dimension: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              );
+        if (small) return const SizedBox.expand();
+        const loading = Center(
+          child: SizedBox.square(
+            dimension: 24,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+        // 大图传输期间立即显示已有的首帧，避免快速翻页时额外请求缩略图。
+        final cached = widget.image._thumbnail?.call();
+        if (cached == null || !imageCache.containsKey(cached.id)) {
+          return loading;
+        }
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Image(
+              image: _ThumbnailProvider(cached),
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            ),
+            loading,
+          ],
+        );
       },
       errorBuilder: (context, error, _) {
         _ready();
         if (small) {
-          return const Center(
-            child: Icon(Icons.broken_image_outlined, color: muted),
+          return Tooltip(
+            message: error is StateError
+                ? _ui(context, error.message)
+                : _ui(context, '无法显示缩略图'),
+            child: const Center(
+              child: Icon(Icons.broken_image_outlined, color: muted),
+            ),
           );
         }
         final message = error is StateError ? error.message : '无法显示此图片';

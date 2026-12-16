@@ -25,6 +25,10 @@ class _GalleryApi extends Fake implements ServerApi {
 
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    if (op['op'] == 'thumbnail') {
+      downloads.add(op['path'] as String);
+      throw StateError('图片暂时无法读取');
+    }
     if (op['op'] == 'transfer') {
       downloads.add((op['file'] as Map)['path'] as String);
       throw StateError('图片暂时无法读取');
