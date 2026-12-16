@@ -956,6 +956,83 @@ class BrowserStartPage extends StatefulWidget {
   State<BrowserStartPage> createState() => _BrowserStartPageState();
 }
 
+class _BrowserLandscape extends CustomPainter {
+  const _BrowserLandscape(this.dark);
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sky = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: dark
+          ? const [Color(0xff102037), Color(0xff1c3349), Color(0xff36526a)]
+          : const [Color(0xffd2e9ff), Color(0xfff1f8ff), Color(0xfffff4df)],
+      stops: const [0, .58, .9],
+    );
+    final bounds = Offset.zero & size;
+    canvas.drawRect(bounds, Paint()..shader = sky.createShader(bounds));
+
+    final sun = Offset(size.width * .83, size.height * .21);
+    final radius = size.shortestSide * .055;
+    final glow = dark ? const Color(0xffb5dcff) : const Color(0xfffff4cd);
+    canvas.drawCircle(
+      sun,
+      radius * 4,
+      Paint()
+        ..shader = ui.Gradient.radial(sun, radius * 4, [
+          glow.withValues(alpha: dark ? .16 : .75),
+          glow.withValues(alpha: 0),
+        ]),
+    );
+    canvas.drawCircle(
+      sun,
+      radius,
+      Paint()..color = dark ? const Color(0xffd7eaff) : const Color(0xfffffdf2),
+    );
+
+    // Keep the valley low behind the search controls at every window size.
+    canvas.save();
+    canvas.scale(size.width, size.height);
+    void ridge(Path path, Color color) {
+      path
+        ..lineTo(1, 1)
+        ..lineTo(0, 1)
+        ..close();
+      canvas.drawPath(path, Paint()..color = color);
+    }
+
+    ridge(
+      Path()
+        ..moveTo(0, .69)
+        ..cubicTo(.07, .71, .10, .64, .16, .69)
+        ..cubicTo(.30, .79, .42, .89, .62, .81)
+        ..cubicTo(.74, .78, .80, .64, .87, .67)
+        ..cubicTo(.93, .70, .96, .59, 1, .61),
+      dark ? const Color(0xff253e56) : const Color(0xffd4e5f1),
+    );
+    ridge(
+      Path()
+        ..moveTo(0, .73)
+        ..cubicTo(.12, .76, .20, .87, .36, .85)
+        ..cubicTo(.56, .83, .60, .96, .80, .80)
+        ..cubicTo(.89, .74, .92, .78, 1, .70),
+      dark ? const Color(0xff1b3148) : const Color(0xffbcd6e9),
+    );
+    ridge(
+      Path()
+        ..moveTo(0, .80)
+        ..cubicTo(.18, .96, .26, .88, .42, .94)
+        ..cubicTo(.65, 1.02, .78, .86, 1, .82),
+      dark ? const Color(0xff102539) : const Color(0xff9fc5d9),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_BrowserLandscape oldDelegate) => dark != oldDelegate.dark;
+}
+
 class _BrowserStartPageState extends State<BrowserStartPage> {
   TextEditingController? _localQuery;
   TextEditingController get query =>
@@ -969,14 +1046,8 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [colors.surface, colors.primary.withValues(alpha: .06)],
-        ),
-      ),
+    return CustomPaint(
+      painter: _BrowserLandscape(colors.brightness == Brightness.dark),
       child: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
