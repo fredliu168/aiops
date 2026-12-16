@@ -248,7 +248,6 @@ extension _DesktopLayout on _DesktopHomeState {
               ),
               const SizedBox(width: 8),
               _MenuClock(
-                key: _dockTargets['calendar'],
                 onTap: () => _desktopWindows.currentState?.open('calendar'),
               ),
             ],
@@ -361,10 +360,12 @@ extension _DesktopLayout on _DesktopHomeState {
     ),
   );
 
-  // Keep the newest player visible when pinned apps overflow.
+  // Keep the calendar and newest player visible when pinned apps overflow.
   Widget _dockItems({required Widget apps}) {
     final players = _mediaPlayers.value;
-    final windows = _editorTitles.length + players.length;
+    final calendarOpen = _openSections.value.contains('calendar');
+    final windows =
+        _editorTitles.length + players.length + (calendarOpen ? 1 : 0);
     final width = min(
       (_dockOrder.length + windows) * 66.0 + (players.isEmpty ? 0 : 9),
       MediaQuery.sizeOf(context).width - 32,
@@ -375,6 +376,17 @@ extension _DesktopLayout on _DesktopHomeState {
       child: Row(
         children: [
           Expanded(child: apps),
+          if (calendarOpen)
+            _dockWindow(
+              key: const ValueKey('dock-calendar'),
+              title: _ui(context, '日历'),
+              icon: const _CalendarDockIcon(),
+              indicator: 'dock-indicator-calendar',
+              restore: () => _desktopWindows.currentState?.open('calendar'),
+              hide: () => _desktopWindows.currentState?.hideSection('calendar'),
+              quit: () => _desktopWindows.currentState?.quitSection('calendar'),
+              minimizeTarget: _dockTargets['calendar'],
+            ),
           if (players.isNotEmpty) ...[
             const VerticalDivider(
               width: 9,

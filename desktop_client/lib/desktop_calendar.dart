@@ -35,6 +35,55 @@ Widget _calendarContent() => _LocalClock(
   builder: (today) => LunarCalendar(today: today),
 );
 
+class _CalendarDockIcon extends StatelessWidget {
+  const _CalendarDockIcon();
+
+  @override
+  Widget build(BuildContext context) => _LocalClock(
+    dateOnly: true,
+    builder: (today) => Container(
+      width: 46,
+      height: 46,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(11),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, blurRadius: 3, offset: Offset(0, 2)),
+        ],
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _english(context)
+                  ? _weekdays[today.weekday - 1].substring(0, 3).toUpperCase()
+                  : '周${'一二三四五六日'[today.weekday - 1]}',
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                height: 1.2,
+                color: Color(0xffe6332a),
+              ),
+            ),
+            Text(
+              '${today.day}',
+              style: const TextStyle(
+                fontSize: 27,
+                height: 1,
+                fontWeight: FontWeight.w400,
+                color: Color(0xff161619),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 /// 侧栏模式没有桌面窗口管理器。让时钟持有浮窗，切换页面时保留日期，
 /// 切换布局时随时钟一起移除。窗口以外的点击直接交给下面的页面。
 class _SidebarCalendarClock extends StatefulWidget {
@@ -46,6 +95,7 @@ class _SidebarCalendarClock extends StatefulWidget {
 
 class _SidebarCalendarClockState extends State<_SidebarCalendarClock> {
   final portal = OverlayPortalController();
+  final clockKey = GlobalKey();
   bool minimized = false, zoomed = false;
 
   @override
@@ -53,7 +103,7 @@ class _SidebarCalendarClockState extends State<_SidebarCalendarClock> {
     controller: portal,
     overlayChildBuilder: (context) => _WindowMinimize(
       minimized: minimized,
-      target: _dockTargets['calendar']!,
+      target: clockKey,
       child: ExcludeFocus(
         excluding: minimized,
         child: _MovableFileFrame(
@@ -77,7 +127,7 @@ class _SidebarCalendarClockState extends State<_SidebarCalendarClock> {
       ),
     ),
     child: _MenuClock(
-      key: _dockTargets['calendar'],
+      key: clockKey,
       onTap: () {
         if (minimized) setState(() => minimized = false);
         portal.show();

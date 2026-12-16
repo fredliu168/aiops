@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -29,6 +30,7 @@ Future<void> _openApp(
 void main() {
   final tile = find.byKey(const ValueKey('desktop-calendar'));
   final calendar = find.byKey(const ValueKey('calendar-window'));
+  final dock = find.byKey(const ValueKey('dock-calendar'));
   final clock = find.byKey(const ValueKey('calendar-clock'));
   final servers = find.byKey(const ValueKey('desktop-window-0'));
 
@@ -61,6 +63,7 @@ void main() {
     expect(card.size, const Size(137, 146));
     expect(card.overlaps(initial), isFalse);
     expect(calendar, findsNothing);
+    expect(dock, findsNothing);
 
     await tester.tap(tile);
     await tester.pumpAndSettle();
@@ -69,11 +72,13 @@ void main() {
       findsOneWidget,
     );
     expect(servers, findsOneWidget);
+    expect(dock.hitTestable(), findsOneWidget);
     await tester.tap(
       find.descendant(of: calendar, matching: find.byTooltip('关闭')),
     );
     await tester.pumpAndSettle();
     expect(calendar, findsNothing);
+    expect(dock, findsNothing);
     expect(tester.getRect(servers), initial);
 
     await tester.tapAt(surface.bottomRight - const Offset(32, 32));
@@ -103,7 +108,7 @@ void main() {
     expect(frontDesktopSection.value, 'servers');
     expect(calendar, findsOneWidget);
     expect(control(calendar, '下个月').hitTestable(), findsNothing);
-    await tap(tester, clock);
+    await tap(tester, dock);
     expect(find.byType(LunarCalendar), findsOneWidget);
     expect(heading, findsOneWidget);
     expect(control(calendar, '下个月').hitTestable(), findsOneWidget);
@@ -135,9 +140,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 130));
     final moving = tester.getRect(calendar);
     expect(moving.width, inExclusiveRange(0, moved.width));
-    final clockCenter = tester.getCenter(clock);
-    expect(moving.center.dx, inExclusiveRange(moved.center.dx, clockCenter.dx));
-    expect(moving.center.dy, inExclusiveRange(clockCenter.dy, moved.center.dy));
+    final dockCenter = tester.getCenter(dock);
+    expect(moving.center.dx, inExclusiveRange(moved.center.dx, dockCenter.dx));
+    expect(moving.center.dy, inExclusiveRange(moved.center.dy, dockCenter.dy));
     await tester.pumpAndSettle();
     expect(calendar, findsNothing);
     expect(tester.getRect(servers), original);
@@ -155,9 +160,71 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('窄屏日历最小化后可从 Dock 恢复同一月份，退出后图标消失', (tester) async {
+    await _openApp(tester, const Size(540, 800));
+    final player = registerMediaPlayer(
+      'demo.mp4',
+      onRestore: () {},
+      onHide: () {},
+      onClose: () {},
+    );
+    addTearDown(player.dispose);
+    await tap(tester, clock);
+    final heading = await selectNextMonth(tester);
+    final today = tester
+        .widget<LunarCalendar>(find.byType(LunarCalendar))
+        .today;
+    expect(
+      find.descendant(of: dock, matching: find.text('${today.day}')),
+      findsOneWidget,
+    );
+    await tap(tester, control(calendar, '最小化'));
+    expect(calendar, findsNothing);
+    expect(dock.hitTestable(), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('dock-indicator-calendar')),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('demo.mp4').hitTestable(), findsOneWidget);
+    await tap(tester, dock);
+    expect(heading, findsOneWidget);
+    expect(find.byType(LunarCalendar), findsOneWidget);
+    await tap(tester, control(calendar, '关闭'));
+    expect(dock, findsNothing);
+    expect(find.byTooltip('demo.mp4').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Dock 隐藏日历保留图标，退出时移除日历和图标', (tester) async {
+    await _openApp(tester, const Size(1280, 800));
+    await tap(tester, clock);
+    final heading = await selectNextMonth(tester);
+
+    Future<void> choose(String action) async {
+      await tester.tap(dock, buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text(action).hitTestable());
+    }
+
+    await choose('隐藏');
+    expect(calendar, findsNothing);
+    expect(dock.hitTestable(), findsOneWidget);
+    await tap(tester, dock);
+    expect(heading, findsOneWidget);
+    await choose('退出');
+    expect(find.byType(LunarCalendar, skipOffstage: false), findsNothing);
+    expect(dock, findsNothing);
+    expect(servers, findsOneWidget);
+    await tap(tester, clock);
+    expect(dock, findsOneWidget);
+    expect(heading, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('侧栏模式下打开日历后可以操作原页面，时钟恢复月份，关闭只移除日历', (tester) async {
     await _openApp(tester, const Size(1280, 800), desktop: false);
     await tap(tester, clock);
+    expect(dock, findsNothing);
     final heading = await selectNextMonth(tester);
 
     await tap(tester, find.byTooltip('收起侧边栏'));
@@ -197,6 +264,7 @@ void main() {
       findsOneWidget,
     );
     expect(Theme.of(tester.element(calendar)).brightness, Brightness.dark);
+    expect(control(dock, 'Calendar'), findsOneWidget);
     final bounds = tester.getRect(calendar);
     expect(bounds.intersect(Offset.zero & size), bounds);
     await tester.tap(
@@ -204,6 +272,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(calendar, findsNothing);
+    expect(dock, findsNothing);
     expect(
       find.descendant(of: servers, matching: find.byTooltip('Restore window')),
       findsOneWidget,
