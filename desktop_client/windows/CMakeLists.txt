@@ -67,6 +67,14 @@ if(TARGET flutter_inappwebview_windows_plugin)
   endif()
   add_dependencies(flutter_inappwebview_windows_plugin flutter_inappwebview_windows_DEPS)
 
+  # The pinned WebView plugin uses C++17 and C++/WinRT's experimental
+  # coroutine header. MSVC 14.52 rejects that header with STL1011. Remove
+  # this opt-in when the plugin moves to standard C++20 coroutines.
+  if(MSVC)
+    target_compile_definitions(flutter_inappwebview_windows_plugin PRIVATE
+      _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+  endif()
+
   # The WebView2 SDK links its loader dynamically. Flutter copies the plugin
   # DLL alone, so also install the matching loader beside the application EXE.
   list(APPEND PLUGIN_BUNDLED_LIBRARIES
