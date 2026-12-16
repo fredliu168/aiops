@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1200" viewBox="0 0 1920 1200" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="sky" x2=".9" y2="1"><stop stop-color="#c5d8e8"/><stop offset=".5" stop-color="#e6d7d8"/><stop offset="1" stop-color="#f1bc9c"/></linearGradient>
+<linearGradient id="far" x1=".1" x2=".8" y2="1"><stop stop-color="#e5b1a7"/><stop offset=".5" stop-color="#c18e9f"/><stop offset="1" stop-color="#9896bb"/></linearGradient>
+<linearGradient id="ridge" x1=".8" x2=".15" y2="1"><stop stop-color="#e8b6a7"/><stop offset=".48" stop-color="#b69aaf"/><stop offset="1" stop-color="#5d7198"/></linearGradient>
+<linearGradient id="front" x1=".1" x2="1" y2=".5"><stop stop-color="#3a567b"/><stop offset=".55" stop-color="#7382a4"/><stop offset="1" stop-color="#a3a2bd"/></linearGradient>
+<linearGradient id="edge" y2="1"><stop stop-color="#355375"/><stop offset="1" stop-color="#192f50"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h1920v1200H0z"/>
+<path fill="url(#far)" d="M-100 650C230 740 390 575 650 566c367-13 525-277 787-233 209 35 307 164 583 169v798H-100z"/>
+<path fill="url(#ridge)" d="M-100 871c225-235 542-46 810-176s396-257 636-219c229 36 359 292 674 156v668H-100z"/>
+<path fill="url(#front)" d="M-100 777c346-161 461 126 758 88 334-43 443-217 706-132 225 73 364 304 656 228v339H-100z"/>
+<path fill="url(#edge)" d="M-100 1068c315-179 530-22 791 21 393 65 534-31 735 13 236 52 369 155 594 72v126H-100z"/>
+</svg>

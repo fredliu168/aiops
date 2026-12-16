@@ -30,7 +30,7 @@ class _UiLabel extends StatelessWidget {
   }
 }
 
-class _SettingsDialog extends StatelessWidget {
+class _SettingsDialog extends StatefulWidget {
   const _SettingsDialog({
     required this.server,
     required this.version,
@@ -39,116 +39,466 @@ class _SettingsDialog extends StatelessWidget {
   final ServerProfile? server;
   final String? version;
   final ServerApi? api;
+
+  @override
+  State<_SettingsDialog> createState() => _SettingsDialogState();
+}
+
+class _SettingsDialogState extends State<_SettingsDialog> {
+  bool zoomed = false;
+  bool general = false;
+  Offset offset = Offset.zero;
+
   @override
   Widget build(BuildContext context) {
-    final app = context.findAncestorStateOfType<_AppState>();
-    final en = _english(context);
+    final app = context.findAncestorStateOfType<_AppState>()!;
+    final appearance = _Appearance.of(context)!;
     final night = Theme.of(context).brightness == Brightness.dark;
-    return MacDialog(
-      title: const _UiLabel('系统设置'),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.dns_outlined),
-              title: const _UiLabel('服务端版本'),
-              subtitle: Text(
-                server == null
-                    ? _ui(context, '请先连接服务器')
-                    : '${server!.name.isEmpty ? server!.origin : server!.name} · ${version ?? _ui(context, '当前服务端未提供版本信息')}',
-              ),
+    final size = MediaQuery.sizeOf(context);
+    final width = min(zoomed ? 860.0 : 680.0, size.width - 48);
+    final height = min(zoomed ? 660.0 : 556.0, size.height - 48);
+    final dx = (size.width - width) / 2 - 8;
+    final dy = (size.height - height) / 2 - 8;
+    Offset constrain(Offset value) =>
+        Offset(value.dx.clamp(-dx, dx), value.dy.clamp(-dy, dy));
+    void close() => Navigator.pop(context);
+    void zoom() => setState(() {
+      zoomed = !zoomed;
+      offset = Offset.zero;
+    });
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (!general)
+          IgnorePointer(
+            child: RepaintBoundary(
+              child: _DesktopWallpaper(path: appearance.wallpaper),
             ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.smart_toy_outlined),
-              title: const _UiLabel('AI 访问密钥（MCP）'),
-              subtitle: Text(
-                server == null
-                    ? _ui(context, '连接服务器后可配置 AI 访问密钥')
-                    : _ui(
-                        context,
-                        '允许 AI 通过密钥上传下载文件、执行命令和控制容器',
+          ),
+        Center(
+          child: Transform.translate(
+            offset: constrain(offset),
+            child: Material(
+              color: night ? const Color(0xff242427) : Colors.white,
+              elevation: 22,
+              shadowColor: const Color(0x66303850),
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(13),
+                side: BorderSide(color: night ? Colors.white24 : Colors.white),
+              ),
+              child: SizedBox(
+                width: width,
+                height: height,
+                child: Column(
+                  children: [
+                    GestureDetector(
+                      onDoubleTap: zoom,
+                      onPanUpdate: (e) =>
+                          setState(() => offset = constrain(offset + e.delta)),
+                      child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: night
+                              ? const Color(0xff303034)
+                              : const Color(0xffefeff0),
+                          border: const Border(
+                            bottom: BorderSide(color: Color(0x14000000)),
+                          ),
+                        ),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: _TrafficLights(
+                                dots: [
+                                  _TrafficDot(
+                                    label: _ui(context, '关闭'),
+                                    color: const Color(0xffff6059),
+                                    glyph: '×',
+                                    action: close,
+                                  ),
+                                  _TrafficDot(
+                                    label: _ui(context, '最小化'),
+                                    color: const Color(0xffffbd2e),
+                                    glyph: '−',
+                                    action: close,
+                                  ),
+                                  _TrafficDot(
+                                    label: _ui(
+                                      context,
+                                      zoomed ? '还原窗口' : '最大化',
+                                    ),
+                                    color: const Color(0xff28c840),
+                                    glyph: '+',
+                                    action: zoom,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            _UiLabel(
+                              '设置',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: night
+                                    ? Colors.white70
+                                    : const Color(0xff595960),
+                              ),
+                            ),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: close,
+                                child: const _UiLabel('完成'),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-              ),
-              trailing: server == null
-                  ? null
-                  : const Icon(Icons.chevron_right, size: 20),
-              onTap: server == null || api == null
-                  ? null
-                  : () => showMacDialog<void>(
-                      context: context,
-                      builder: (_) =>
-                          McpAccessDialog(server: server!, api: api!),
                     ),
-            ),
-            const Divider(),
-            const _UiLabel('界面样式'),
-            const SizedBox(height: 8),
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(
-                  value: false,
-                  icon: Icon(Icons.dashboard_outlined),
-                  label: _UiLabel('现有样式'),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        key: ValueKey(general),
+                        padding: EdgeInsets.fromLTRB(
+                          width < 540 ? 18 : 36,
+                          28,
+                          width < 540 ? 18 : 36,
+                          12,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _UiLabel(
+                              general ? '通用设置' : '桌面与外观',
+                              style: const TextStyle(
+                                fontSize: 23,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (general)
+                              ..._generalSettings(app)
+                            else
+                              ..._appearanceSettings(app, appearance),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
+                      child: Row(
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => setState(() => general = !general),
+                            icon: Icon(
+                              general
+                                  ? Icons.arrow_back_ios_new
+                                  : Icons.tune_rounded,
+                              size: 15,
+                            ),
+                            label: _UiLabel(general ? '桌面与外观' : '通用设置'),
+                          ),
+                          const Spacer(),
+                          if (!general)
+                            Flexible(
+                              child: TextButton(
+                                onPressed:
+                                    widget.api == null || widget.server == null
+                                    ? () => setState(() => general = true)
+                                    : _openMcp,
+                                child: const _UiLabel('AI 访问密钥（MCP）'),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                ButtonSegment(
-                  value: true,
-                  icon: Icon(Icons.desktop_mac_outlined),
-                  label: _UiLabel('桌面样式'),
-                ),
-              ],
-              selected: {app?.desktop ?? false},
-              onSelectionChanged: (s) =>
-                  app?.changeAppearance(desktopStyle: s.first),
+              ),
             ),
-            const SizedBox(height: 18),
-            const _UiLabel('界面语言'),
-            const SizedBox(height: 8),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'zh', label: Text('中文')),
-                ButtonSegment(value: 'en', label: Text('English')),
-              ],
-              selected: {en ? 'en' : 'zh'},
-              onSelectionChanged: (s) => app?.changeAppearance(locale: s.first),
-            ),
-            const SizedBox(height: 18),
-            const _UiLabel('外观'),
-            const SizedBox(height: 8),
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(
-                  value: false,
-                  icon: Icon(Icons.light_mode_outlined),
-                  label: _UiLabel('亮色'),
-                ),
-                ButtonSegment(
-                  value: true,
-                  icon: Icon(Icons.dark_mode_outlined),
-                  label: _UiLabel('暗色'),
-                ),
-              ],
-              selected: {app?.dark ?? night},
-              onSelectionChanged: (s) => app?.changeAppearance(night: s.first),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const _UiLabel('完成'),
+          ),
         ),
       ],
     );
   }
+
+  void _openMcp() => showMacDialog<void>(
+    context: context,
+    builder: (_) => McpAccessDialog(server: widget.server!, api: widget.api!),
+  );
+
+  List<Widget> _appearanceSettings(_AppState app, _Appearance appearance) {
+    final selected = appearance.wallpaper ?? _defaultWallpaper;
+    final custom = !_wallpapers.containsKey(selected);
+    const heading = TextStyle(fontWeight: FontWeight.w600, fontSize: 13);
+    final secondary = TextStyle(
+      color: Theme.of(context).brightness == Brightness.dark
+          ? Colors.white60
+          : const Color(0xff71717a),
+      fontSize: 11.5,
+    );
+    const divider = Divider(height: 1, thickness: 1, color: Color(0x20808088));
+    return [
+      const SizedBox(height: 8),
+      _UiLabel(
+        appearance.desktop ? '选择壁纸与窗口外观。' : '选择壁纸后将切换到桌面样式。',
+        style: secondary.copyWith(fontSize: 13),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          const _UiLabel('壁纸', style: heading),
+          const Spacer(),
+          TextButton.icon(
+            onPressed: app.chooseWallpaper,
+            icon: const Icon(Icons.add, size: 15),
+            label: const _UiLabel('选择图片…'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 4),
+      SizedBox(
+        height: 96,
+        child: Row(
+          children: [
+            for (final entry in {
+              ..._wallpapers,
+              if (custom) selected: '自定义',
+            }.entries) ...[
+              if (entry.key != _wallpapers.keys.first)
+                const SizedBox(width: 12),
+              Expanded(
+                child: _WallpaperChoice(
+                  id: entry.key,
+                  label: entry.value,
+                  selected: selected == entry.key,
+                  onTap: () => app.selectWallpaper(entry.key),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      const SizedBox(height: 22),
+      divider,
+      SizedBox(
+        height: 76,
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _UiLabel('深色窗口', style: heading),
+                  const SizedBox(height: 5),
+                  _UiLabel('在本机保存外观偏好', style: secondary),
+                ],
+              ),
+            ),
+            Semantics(
+              label: _ui(context, '深色窗口'),
+              child: Switch.adaptive(
+                value: app.dark,
+                onChanged: (value) => app.changeAppearance(night: value),
+                activeTrackColor: const Color(0xff347ff0),
+              ),
+            ),
+          ],
+        ),
+      ),
+      divider,
+      SizedBox(
+        height: 76,
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _UiLabel('还原外观', style: heading),
+                  const SizedBox(height: 5),
+                  _UiLabel('恢复默认壁纸和浅色窗口', style: secondary),
+                ],
+              ),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.onSurface
+                    .withValues(alpha: .055),
+                foregroundColor: Theme.of(context).colorScheme.onSurface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(7),
+                ),
+              ),
+              onPressed: () {
+                app.resetWallpaper();
+                app.changeAppearance(night: false);
+              },
+              child: const _UiLabel('恢复默认'),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _generalSettings(_AppState app) {
+    final en = _english(context);
+    final server = widget.server;
+    final version = widget.version;
+    final api = widget.api;
+    return [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.dns_outlined),
+        title: const _UiLabel('服务端版本'),
+        subtitle: Text(
+          server == null
+              ? _ui(context, '请先连接服务器')
+              : '${server.name.isEmpty ? server.origin : server.name} · ${version ?? _ui(context, '当前服务端未提供版本信息')}',
+        ),
+      ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.smart_toy_outlined),
+        title: const _UiLabel('AI 访问密钥（MCP）'),
+        subtitle: Text(
+          server == null
+              ? _ui(context, '连接服务器后可配置 AI 访问密钥')
+              : _ui(context, '允许 AI 通过密钥上传下载文件、执行命令和控制容器'),
+        ),
+        trailing: server == null
+            ? null
+            : const Icon(Icons.chevron_right, size: 20),
+        onTap: server == null || api == null ? null : _openMcp,
+      ),
+      const Divider(),
+      const _UiLabel('界面样式'),
+      const SizedBox(height: 8),
+      SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(
+            value: false,
+            icon: Icon(Icons.dashboard_outlined),
+            label: _UiLabel('现有样式'),
+          ),
+          ButtonSegment(
+            value: true,
+            icon: Icon(Icons.desktop_mac_outlined),
+            label: _UiLabel('桌面样式'),
+          ),
+        ],
+        selected: {app.desktop},
+        onSelectionChanged: (s) => app.changeAppearance(desktopStyle: s.first),
+      ),
+      const SizedBox(height: 18),
+      const _UiLabel('界面语言'),
+      const SizedBox(height: 8),
+      SegmentedButton<String>(
+        segments: const [
+          ButtonSegment(value: 'zh', label: Text('中文')),
+          ButtonSegment(value: 'en', label: Text('English')),
+        ],
+        selected: {en ? 'en' : 'zh'},
+        onSelectionChanged: (s) => app.changeAppearance(locale: s.first),
+      ),
+      const SizedBox(height: 18),
+    ];
+  }
+}
+
+class _WallpaperChoice extends StatelessWidget {
+  const _WallpaperChoice({
+    required this.id,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+  final String id, label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    selected: selected,
+    button: true,
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _DesktopWallpaper(path: id),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, Color(0x66000000)],
+                stops: [.5, 1],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 11,
+            bottom: 9,
+            right: 9,
+            child: Text(
+              _ui(context, label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Material(
+            type: MaterialType.transparency,
+            child: InkWell(onTap: onTap),
+          ),
+          if (selected)
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xff368aef), width: 3),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 const _englishLabels = <String, String>{
+  '编辑': 'Edit',
+  '显示': 'View',
+  '窗口': 'Window',
+  '帮助': 'Help',
+  '设置': 'Settings',
+  '桌面与外观': 'Desktop & Appearance',
+  '通用设置': 'General',
+  '选择壁纸与窗口外观。': 'Choose a wallpaper and window appearance.',
+  '选择壁纸后将切换到桌面样式。': 'Choosing a wallpaper switches to desktop mode.',
+  '壁纸': 'Wallpaper',
+  '金门大桥日落': 'Golden Gate',
+  '暮色山丘': 'Dusk',
+  '霞光山峦': 'Twilight Peaks',
+  '选择图片…': 'Choose image…',
+  '自定义': 'Custom',
+  '深色窗口': 'Dark windows',
+  '在本机保存外观偏好': 'Appearance is saved on this device',
+  '还原外观': 'Reset appearance',
+  '恢复默认壁纸和浅色窗口': 'Restore the default wallpaper and light windows',
+  '恢复默认': 'Reset',
+  '更换壁纸…': 'Change wallpaper…',
+  '恢复默认壁纸': 'Reset wallpaper',
   '浏览器': 'Browser',
   '关于': 'About',
   '使用帮助': 'User guide',
@@ -177,12 +527,9 @@ const _englishLabels = <String, String>{
   '星巡 AI 智能运维': 'Xingxun AI',
   '系统设置': 'Settings',
   'AI 访问密钥（MCP）': 'AI access key (MCP)',
-  '连接服务器后可配置 AI 访问密钥':
-      'Connect to a server to configure an AI access key',
-  '允许 AI 通过密钥上传下载文件、执行命令和控制容器':
-      'Let AI upload/download files, run commands and control containers with a key',
-  '尚未设置 MCP 访问密钥。配置后，AI 客户端可以通过这个密钥上传下载文件、执行命令和控制容器。':
-      'No MCP access key yet. Once configured, an AI client can upload/download files, run commands and control containers.',
+  '连接服务器后可配置 AI 访问密钥': 'Connect to a server to configure an AI access key',
+  '允许 AI 通过密钥上传下载文件、执行命令和控制容器': 'Let AI upload/download files, run commands and control containers with a key',
+  '尚未设置 MCP 访问密钥。配置后，AI 客户端可以通过这个密钥上传下载文件、执行命令和控制容器。': 'No MCP access key yet. Once configured, an AI client can upload/download files, run commands and control containers.',
   '密钥已过期，AI 目前无法访问': 'Key expired; AI cannot access the server',
   'AI 可以使用此密钥访问服务器': 'AI can access this server with this key',
   '密钥': 'Key',
@@ -197,13 +544,11 @@ const _englishLabels = <String, String>{
   '30 天': '30 days',
   '90 天': '90 days',
   '重置访问密钥？': 'Reset access key?',
-  '旧密钥会立即失效，正在使用它的 AI 客户端需要更新配置。':
-      'The old key stops working immediately. Update any AI client that uses it.',
+  '旧密钥会立即失效，正在使用它的 AI 客户端需要更新配置。': 'The old key stops working immediately. Update any AI client that uses it.',
   '重置密钥': 'Reset key',
   '应用有效期': 'Apply expiry',
   '删除访问密钥？': 'Delete access key?',
-  '删除后所有使用该密钥的 AI 请求都会被拒绝，可以随时重新生成。':
-      'All AI requests using this key will be rejected. You can generate a new one at any time.',
+  '删除后所有使用该密钥的 AI 请求都会被拒绝，可以随时重新生成。': 'All AI requests using this key will be rejected. You can generate a new one at any time.',
   '删除密钥': 'Delete key',
   '生成访问密钥': 'Generate access key',
   '收起自定义密钥': 'Hide custom key',
@@ -212,18 +557,32 @@ const _englishLabels = <String, String>{
   '可打印 ASCII，不能包含空格': 'Printable ASCII, no spaces',
   '请先输入自定义密钥': 'Enter a custom key first',
   '保存自定义密钥': 'Save custom key',
-  '复制端点': 'Copy endpoint',
-  '端点已复制': 'Endpoint copied',
+  'MCP 接入': 'MCP connection',
+  'SSH 与端口': 'SSH & ports',
+  '请先在「我的服务器」添加服务器，再查看 MCP 地址。':
+      'Add a server in My servers to see its MCP address.',
+  'MCP 地址': 'MCP URL',
+  '复制地址': 'Copy URL',
+  '使用方法': 'How to connect',
+  '复制用法': 'Copy instructions',
+  '复制模板': 'Copy template',
+  '复制命令': 'Copy command',
+  '收起': 'Collapse',
+  '复制失败': 'Copy failed',
+  '重新读取密钥状态': 'Retry key status',
+  '当前仅预览已保存的地址。请先连接这台服务器，再管理 MCP 密钥。': 'Previewing a saved address. Connect to this server to manage its MCP key.',
+  '在 AI 客户端添加 MCP 服务器，选择 Streamable HTTP，粘贴上方地址。设置请求头 Authorization: Bearer <MCP_KEY>。': 'Add an MCP server in your AI client, choose Streamable HTTP and paste the URL above. Set the header Authorization: Bearer <MCP_KEY>.',
+  '复制模板后，请将 <MCP_KEY> 替换为你的 MCP 访问密钥。':
+      'Replace <MCP_KEY> in the copied template with your MCP access key.',
+  '配置和命令已填入刚生成的密钥，请在关闭窗口前复制保存。': 'The configuration and command include your new key. Copy and save it before closing this window.',
   '复制密钥': 'Copy key',
   '密钥已复制': 'Key copied',
-  '完整密钥只显示这一次，请立即复制保存。':
-      'The full key is shown only once. Copy it now.',
+  '完整密钥只显示这一次，请立即复制保存。': 'The full key is shown only once. Copy it now.',
   '客户端配置示例（Claude Code / Cursor）':
       'Client configuration (Claude Code / Cursor)',
   '复制配置': 'Copy configuration',
   '配置已复制': 'Configuration copied',
-  '密钥等同于服务器管理权限。请只交给可信的 AI 客户端，并设置合理的有效期；不再使用时删除或重置。':
-      'The key grants server administration. Give it only to a trusted AI client, set a reasonable expiry, and delete or reset it when no longer needed.',
+  '密钥等同于服务器管理权限。请只交给可信的 AI 客户端，并设置合理的有效期；不再使用时删除或重置。': 'The key grants server administration. Give it only to a trusted AI client, set a reasonable expiry, and delete or reset it when no longer needed.',
   '服务器管理': 'Servers',
   '本机管理员': 'Local admin',
   '我的服务器': 'My servers',
@@ -246,8 +605,8 @@ const _englishLabels = <String, String>{
   '管理并连接你的服务器': 'Manage and connect to your servers',
   '添加服务器': 'Add server',
   '还没有添加服务器': 'No servers yet',
-  '点击右上角「添加服务器」，填写地址、端口和连接密钥。':
-      'Select Add server and enter its address, port, and connection key.',
+  '点击右上角「添加服务器」，填写服务器 URL 和连接密钥。':
+      'Select Add server and enter its URL and connection key.',
   '服务器清单保存在本机。连接密钥默认仅保留在应用运行期间。': 'Server profiles are stored locally. By default, keys are kept in memory for this session.',
   '编辑服务器': 'Edit server',
   '删除服务器': 'Remove server',
@@ -354,7 +713,7 @@ const _englishLabels = <String, String>{
   "立即刷新": "Refresh now",
   "网络传输": "Network traffic",
   "64 位十六进制密钥": "64-character hexadecimal key",
-  "IP / 域名": "IP address / hostname",
+  "服务器 URL": "Server URL",
   "例如：华东生产集群": "e.g. Production cluster",
   "已复制": "Copied",
   "服务器名称": "Server name",

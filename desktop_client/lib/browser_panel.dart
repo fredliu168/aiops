@@ -217,12 +217,11 @@ class BrowserProxyServer {
           );
       final keys = await Future.wait([derive('c2s'), derive('s2c')]);
       if (_closed) return;
-      final origin = api._origin;
+      final origin = api._endpoint('/v1/browser-proxy');
       final ws = await WebSocket.connect(
         origin
             .replace(
               scheme: origin.scheme == 'https' ? 'wss' : 'ws',
-              path: '/v1/browser-proxy',
               queryParameters: {'s': session},
             )
             .toString(),

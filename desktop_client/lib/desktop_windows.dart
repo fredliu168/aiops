@@ -282,8 +282,15 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
           children: [
             Container(
               key: ValueKey('window-title-${window.id}'),
-              height: 42,
-              color: Theme.of(context).colorScheme.surfaceContainer,
+              height: 43,
+              decoration: BoxDecoration(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xff303034)
+                    : const Color(0xffefeff0),
+                border: const Border(
+                  bottom: BorderSide(color: Color(0x14000000)),
+                ),
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
@@ -305,20 +312,32 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
                         ),
                       ),
                       child: Center(
-                        child: _UiLabel(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 13,
+                        child: Text(
+                          _ui(context, title),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color:
+                                Theme.of(context).brightness == Brightness.dark
+                                ? const Color(0xffceced4)
+                                : const Color(0xff58585f),
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: _ui(context, '新建窗口'),
-                    icon: const Icon(Icons.add, size: 17),
-                    onPressed: () => open(window.section, duplicate: true),
+                  SizedBox(
+                    width: 72,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: IconButton(
+                        tooltip: _ui(context, '新建窗口'),
+                        icon: const Icon(Icons.add, size: 17),
+                        onPressed: () => open(window.section, duplicate: true),
+                      ),
+                    ),
                   ),
                 ],
               ),

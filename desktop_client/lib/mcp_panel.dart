@@ -3,10 +3,19 @@ part of 'main.dart';
 /// MCP（AI 访问）密钥管理。密钥只能通过已加密的管理通道设置，明文只在
 /// 生成或重置时显示一次；服务端只保存 SHA-256 摘要。
 class McpAccessDialog extends StatefulWidget {
-  const McpAccessDialog({super.key, required this.server, required this.api});
+  const McpAccessDialog({
+    super.key,
+    required this.server,
+    required ServerApi api,
+  }) : api = api,
+       inline = false;
+  const McpAccessDialog._inline({required this.server, required this.api})
+    : inline = true;
+
+  final bool inline;
 
   final ServerProfile server;
-  final ServerApi api;
+  final ServerApi? api;
 
   @override
   State<McpAccessDialog> createState() => _McpAccessDialogState();
@@ -34,7 +43,7 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
   @override
   void initState() {
     super.initState();
-    _refresh();
+    if (widget.api != null) _refresh();
   }
 
   @override
@@ -54,7 +63,7 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
 
   Future<void> _refresh() async {
     try {
-      final data = await widget.api.call({'op': 'mcpkeystatus'});
+      final data = await widget.api!.call({'op': 'mcpkeystatus'});
       if (!mounted) return;
       setState(() {
         _status = (data as Map).cast<String, dynamic>();
@@ -73,16 +82,23 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
   Future<void> _run(Map<String, Object?> operation) async {
     setState(() => _busy = true);
     try {
-      final data = (await widget.api.call(operation) as Map)
+      final data = (await widget.api!.call(operation) as Map)
           .cast<String, dynamic>();
       if (!mounted) return;
       setState(() {
         _busy = false;
         _error = null;
-        if (data['key'] is String) _newKey = data['key'] as String;
+        if (data['key'] is String) {
+          _newKey = data['key'] as String;
+          _customKey.clear();
+          _custom = false;
+        }
         if (data['status'] is Map) {
           _status = (data['status'] as Map).cast<String, dynamic>();
+        } else if (data.containsKey('configured')) {
+          _status = data;
         }
+        if (_status?['configured'] == false) _newKey = null;
       });
     } catch (error) {
       if (!mounted) return;
@@ -119,43 +135,60 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
     return result == true;
   }
 
-  Future<void> _copy(String text, String label) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) _notice(label);
-  }
-
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return MacDialog(
-      title: const _UiLabel('AI 访问密钥（MCP）'),
-      width: 640,
-      content: _loading
-          ? const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (_error != null) ...[
-                  _errorBox(context, _error!),
-                  const SizedBox(height: 12),
-                ],
-                _endpointRow(context, dark),
-                const SizedBox(height: 14),
-                if (_status?['configured'] == true)
-                  ..._configured(context, dark)
-                else
-                  ..._unconfigured(context),
-                if (_newKey != null) ...[
-                  const SizedBox(height: 14),
-                  _newKeyBox(context, dark, _newKey!),
-                ],
-                const SizedBox(height: 16),
-                _snippetBox(context, dark, _newKey),
-              ],
+    final endpoint = widget.server.endpoint('/mcp').toString();
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _McpGuide(
+          endpoint: endpoint,
+          accessKey: _busy || _status?['expired'] == true ? null : _newKey,
+        ),
+        const SizedBox(height: 18),
+        const Divider(height: 1),
+        const SizedBox(height: 14),
+        const _UiLabel(
+          'AI 访问密钥（MCP）',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 10),
+        if (_error != null) ...[
+          _errorBox(context, _error!),
+          const SizedBox(height: 10),
+        ],
+        if (widget.api == null)
+          const _UiLabel('当前仅预览已保存的地址。请先连接这台服务器，再管理 MCP 密钥。')
+        else if (_loading)
+          const LinearProgressIndicator()
+        else if (_status == null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.refresh, size: 16),
+              label: const _UiLabel('重新读取密钥状态'),
+              onPressed: () {
+                setState(() => _loading = true);
+                _refresh();
+              },
             ),
+          )
+        else if (_status?['configured'] == true)
+          ..._configured(context)
+        else
+          ..._unconfigured(context),
+        if (_newKey != null) ...[
+          const SizedBox(height: 12),
+          _newKeyBox(context, dark, _newKey!),
+        ],
+      ],
+    );
+    if (widget.inline) return content;
+    return MacDialog(
+      title: const _UiLabel('MCP 接入'),
+      width: 680,
+      content: content,
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.pop(context),
@@ -178,36 +211,7 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
     );
   }
 
-  Widget _endpointRow(BuildContext context, bool dark) {
-    final endpoint = '${widget.server.origin}/mcp';
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-      decoration: BoxDecoration(
-        color: dark ? Colors.white.withValues(alpha: .06) : paleBlue,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.link, size: 16),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              endpoint,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
-            ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: _ui(context, '复制端点'),
-            onPressed: () => _copy(endpoint, _ui(context, '端点已复制')),
-            icon: const Icon(Icons.copy_all_outlined, size: 17),
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<Widget> _configured(BuildContext context, bool dark) {
+  List<Widget> _configured(BuildContext context) {
     final status = _status!;
     final expired = status['expired'] == true;
     final expiresAt = status['expires_at'] as int?;
@@ -276,7 +280,6 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
                     );
                     if (!ok) return;
                     await _run({'op': 'mcpkeydelete'});
-                    if (mounted) setState(() => _newKey = null);
                   },
             style: TextButton.styleFrom(
               foregroundColor: Theme.of(context).colorScheme.error,
@@ -404,12 +407,7 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
                   style: const TextStyle(fontSize: 11.5, color: muted),
                 ),
               ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: _ui(context, '复制密钥'),
-                onPressed: () => _copy(key, _ui(context, '密钥已复制')),
-                icon: const Icon(Icons.copy_all_outlined, size: 17),
-              ),
+              _McpCopyButton(text: key, label: '复制密钥'),
             ],
           ),
           const SizedBox(height: 2),
@@ -421,60 +419,222 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
       ),
     );
   }
+}
 
-  Widget _snippetBox(BuildContext context, bool dark, String? key) {
-    final snippet =
-        '{\n'
-        '  "mcpServers": {\n'
-        '    "xingxun": {\n'
-        '      "type": "http",\n'
-        '      "url": "${widget.server.origin}/mcp",\n'
-        '      "headers": {"Authorization": "Bearer ${key ?? '<密钥>'}"}\n'
-        '    }\n'
-        '  }\n'
-        '}';
+/// Use only the explicitly issued MCP key. The management secret and key
+/// preview cannot be used for MCP authentication.
+class _McpGuide extends StatefulWidget {
+  const _McpGuide({required this.endpoint, required this.accessKey});
+  final String endpoint;
+  final String? accessKey;
+
+  @override
+  State<_McpGuide> createState() => _McpGuideState();
+}
+
+class _McpGuideState extends State<_McpGuide> {
+  bool command = false;
+  bool expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final endpoint = widget.endpoint;
+    final hasKey = widget.accessKey != null;
+    final bearer = 'Bearer ${widget.accessKey ?? '<MCP_KEY>'}';
+    final snippet = command
+        ? 'claude mcp add --transport http xingxun ${shellQuote(endpoint)} '
+              '--header ${shellQuote('Authorization: $bearer')}'
+        : const JsonEncoder.withIndent('  ').convert({
+            'mcpServers': {
+              'xingxun': {
+                'type': 'http',
+                'url': endpoint,
+                'headers': {'Authorization': bearer},
+              },
+            },
+          });
+    const title = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
+    const mono = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12.5,
+      height: 1.45,
+    );
+    final detail = TextStyle(
+      fontSize: 12.5,
+      height: 1.55,
+      color: colors.onSurfaceVariant,
+    );
+    final steps = _ui(
+      context,
+      '在 AI 客户端添加 MCP 服务器，选择 Streamable HTTP，粘贴上方地址。设置请求头 Authorization: Bearer <MCP_KEY>。',
+    );
+    final note = _ui(
+      context,
+      hasKey
+          ? '配置和命令已填入刚生成的密钥，请在关闭窗口前复制保存。'
+          : '复制模板后，请将 <MCP_KEY> 替换为你的 MCP 访问密钥。',
+    );
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            Expanded(
-              child: Text(
-                _ui(context, '客户端配置示例（Claude Code / Cursor）'),
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () => _copy(snippet, _ui(context, '配置已复制')),
-              icon: const Icon(Icons.copy_all_outlined, size: 16),
-              label: const _UiLabel('复制配置'),
-            ),
+            const _UiLabel('MCP 地址', style: title),
+            const Spacer(),
+            _McpCopyButton(text: endpoint, label: '复制地址'),
           ],
         ),
         Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           decoration: BoxDecoration(
-            color: dark
-                ? Colors.black.withValues(alpha: .25)
-                : const Color(0xFFF1F3F7),
-            borderRadius: BorderRadius.circular(8),
+            color: colors.primary.withValues(alpha: .07),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: colors.primary.withValues(alpha: .14)),
           ),
-          child: Text(
-            snippet,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+          child: Row(
+            children: [
+              Icon(Icons.link_rounded, color: colors.primary, size: 18),
+              const SizedBox(width: 10),
+              Expanded(child: Text(endpoint, style: mono)),
+            ],
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const _UiLabel('使用方法', style: title),
+            const Spacer(),
+            _McpCopyButton(text: '$endpoint\n$steps', label: '复制用法'),
+          ],
+        ),
+        Text(steps, style: detail),
+        const SizedBox(height: 4),
         Text(
-          _ui(context, '密钥等同于服务器管理权限。请只交给可信的 AI 客户端，并设置合理的有效期；不再使用时删除或重置。'),
-          style: const TextStyle(fontSize: 11.5, color: muted),
+          note,
+          style: detail.copyWith(
+            color: hasKey ? colors.primary : colors.onSurfaceVariant,
+          ),
         ),
+        const SizedBox(height: 12),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            SegmentedButton<bool>(
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('JSON')),
+                ButtonSegment(value: true, label: Text('Claude Code')),
+              ],
+              selected: {command},
+              onSelectionChanged: (values) =>
+                  setState(() => command = values.first),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton.icon(
+                  icon: Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 17,
+                  ),
+                  onPressed: () => setState(() => expanded = !expanded),
+                  label: _UiLabel(expanded ? '收起' : '预览'),
+                ),
+                _McpCopyButton(
+                  text: snippet,
+                  label: !hasKey
+                      ? '复制模板'
+                      : command
+                      ? '复制命令'
+                      : '复制配置',
+                  primary: true,
+                ),
+              ],
+            ),
+          ],
+        ),
+        if (expanded) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colors.onSurface.withValues(alpha: .05),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: SelectableText(snippet, style: mono),
+          ),
+        ],
       ],
     );
+  }
+}
+
+class _McpCopyButton extends StatefulWidget {
+  const _McpCopyButton({
+    required this.text,
+    required this.label,
+    this.primary = false,
+  });
+  final String text;
+  final String label;
+  final bool primary;
+
+  @override
+  State<_McpCopyButton> createState() => _McpCopyButtonState();
+}
+
+class _McpCopyButtonState extends State<_McpCopyButton> {
+  Timer? reset;
+  String? feedback;
+
+  @override
+  void didUpdateWidget(_McpCopyButton old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) {
+      reset?.cancel();
+      feedback = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    reset?.cancel();
+    super.dispose();
+  }
+
+  Future<void> copy() async {
+    final text = widget.text;
+    var result = '已复制';
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (_) {
+      result = '复制失败';
+    }
+    if (!mounted || text != widget.text) return;
+    reset?.cancel();
+    setState(() => feedback = result);
+    reset = Timer(
+      const Duration(seconds: 2),
+      () => setState(() => feedback = null),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _UiLabel(feedback ?? widget.label);
+    final icon = Icon(switch (feedback) {
+      '已复制' => Icons.check_rounded,
+      '复制失败' => Icons.error_outline,
+      _ => Icons.content_copy_rounded,
+    }, size: 15);
+    return widget.primary
+        ? FilledButton.icon(onPressed: copy, icon: icon, label: label)
+        : TextButton.icon(onPressed: copy, icon: icon, label: label);
   }
 }
 

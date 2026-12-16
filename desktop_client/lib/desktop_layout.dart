@@ -108,13 +108,10 @@ extension _DesktopLayout on _DesktopHomeState {
         child: Container(
           height: 32,
           color: Theme.of(context).colorScheme.surface.withValues(alpha: .52),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 7),
-                child: Icon(Icons.auto_awesome, size: 15),
-              ),
+              Image.asset('assets/xingxun.png', width: 19, height: 19),
               menu(
                 _ui(context, '星巡 AI 智能运维'),
                 () => [
@@ -131,7 +128,7 @@ extension _DesktopLayout on _DesktopHomeState {
                 ],
                 bold: true,
               ),
-              menu('Edit', () {
+              menu(_ui(context, '编辑'), () {
                 final focused = FocusManager.instance.primaryFocus?.context;
                 final copy = focused == null
                     ? null
@@ -156,17 +153,18 @@ extension _DesktopLayout on _DesktopHomeState {
                 ];
               }),
               menu(
-                'View',
+                _ui(context, '显示'),
                 () => [
                   item('亮色', () => app?.changeAppearance(night: false)),
                   item('暗色', () => app?.changeAppearance(night: true)),
                   MacMenuEntry.divider(),
+                  item('桌面与外观', _openSettings),
                   item('更换壁纸…', chooseWallpaper),
                   item('恢复默认壁纸', resetWallpaper),
                 ],
               ),
               menu(
-                'Window',
+                _ui(context, '窗口'),
                 () => [
                   item(
                     '新建窗口',
@@ -190,7 +188,20 @@ extension _DesktopLayout on _DesktopHomeState {
                     ),
                 ],
               ),
-              menu('Help', () => [item('使用帮助', help)]),
+              menu(_ui(context, '帮助'), () => [item('使用帮助', help)]),
+              const Spacer(),
+              IconButton(
+                tooltip: _ui(context, '桌面与外观'),
+                onPressed: _openSettings,
+                icon: const Icon(Icons.tune_rounded, size: 18),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 34,
+                  height: 30,
+                ),
+              ),
+              const SizedBox(width: 8),
+              const _MenuClock(),
             ],
           ),
         ),
@@ -218,15 +229,21 @@ extension _DesktopLayout on _DesktopHomeState {
       .title;
 
   Widget _desktopDock() => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
+    padding: const EdgeInsets.only(bottom: 12),
     child: ClipRRect(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(23),
       child: BackdropFilter(
         filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
         child: Container(
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface.withValues(alpha: .32),
-            borderRadius: BorderRadius.circular(20),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: Theme.of(context).brightness == Brightness.dark
+                  ? const [Color(0x88232329), Color(0x661e1f27)]
+                  : const [Color(0x66edf1ff), Color(0x36dddfe8)],
+            ),
+            borderRadius: BorderRadius.circular(23),
             border: Border.all(color: Colors.white.withValues(alpha: .5)),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -285,7 +302,10 @@ extension _DesktopLayout on _DesktopHomeState {
                   orElse: () => _apps.last,
                 );
                 final enabled =
-                    settings || section == 'servers' || _activeServer != null;
+                    settings ||
+                    section == 'servers' ||
+                    section == 'system' ||
+                    _activeServer != null;
                 return ReorderableDragStartListener(
                   key: ValueKey('dock-$section'),
                   index: index,
@@ -349,60 +369,31 @@ extension _DesktopLayout on _DesktopHomeState {
   );
 }
 
-/// 桌面壁纸：自定义图片优先，否则用内置的金门大桥照片。
-///
-/// The supplied image is 4096 x 2160, with photo content in its top 1664 rows.
+const _wallpapers = {
+  'golden': '金门大桥日落',
+  'sonoma': 'Sonoma',
+  'dusk': '暮色山丘',
+  'neopanic': '霞光山峦',
+};
+const _defaultWallpaper = 'neopanic';
+
 class _DesktopWallpaper extends StatelessWidget {
   const _DesktopWallpaper({this.path});
-
-  /// 自定义壁纸文件路径；为空或读不到时用内置图片。
   final String? path;
 
-  Widget? _custom() {
-    final file = path;
-    if (file == null || file.isEmpty || !File(file).existsSync()) return null;
+  @override
+  Widget build(BuildContext context) {
+    final choice = path ?? _defaultWallpaper;
+    if (_wallpapers.containsKey(choice)) return _WallpaperArt(preset: choice);
+    const fallback = _WallpaperArt(preset: _defaultWallpaper);
+    if (choice.isEmpty || !File(choice).existsSync()) return fallback;
     return Image.file(
-      File(file),
+      File(choice),
       key: const ValueKey('custom-wallpaper'),
       fit: BoxFit.cover,
       width: double.infinity,
       height: double.infinity,
-      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final custom = _custom();
-    if (custom != null) return ColoredBox(color: Colors.black, child: custom);
-    return LayoutBuilder(
-      builder: (_, bounds) {
-        final width = max(bounds.maxWidth, bounds.maxHeight * 4096 / 1664);
-        final photoHeight = width * 1664 / 4096;
-        return ClipRect(
-          child: OverflowBox(
-            alignment: Alignment.center,
-            maxWidth: double.infinity,
-            maxHeight: double.infinity,
-            child: SizedBox(
-              width: width,
-              height: photoHeight,
-              child: ClipRect(
-                child: OverflowBox(
-                  alignment: Alignment.topCenter,
-                  maxHeight: double.infinity,
-                  child: Image.asset(
-                    'assets/golden-gate-photo.png',
-                    width: width,
-                    height: width * 2160 / 4096,
-                    fit: BoxFit.fill,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+      errorBuilder: (_, _, _) => fallback,
     );
   }
 }
@@ -413,4 +404,66 @@ class DesktopWallpaperForTest extends StatelessWidget {
   final String? path;
   @override
   Widget build(BuildContext context) => _DesktopWallpaper(path: path);
+}
+
+/// Refresh only the clock at minute boundaries, including after sleep.
+class _MenuClock extends StatefulWidget {
+  const _MenuClock();
+  @override
+  State<_MenuClock> createState() => _MenuClockState();
+}
+
+class _MenuClockState extends State<_MenuClock> with WidgetsBindingObserver {
+  DateTime now = DateTime.now();
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _schedule();
+  }
+
+  void _schedule() {
+    timer?.cancel();
+    timer = Timer(
+      Duration(milliseconds: 60000 - now.millisecondsSinceEpoch % 60000),
+      _refresh,
+    );
+  }
+
+  void _refresh() {
+    setState(() => now = DateTime.now());
+    _schedule();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final en = _english(context);
+    final date = en
+        ? '${const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][now.weekday - 1]}, ${now.month}/${now.day}'
+        : '${now.month}月${now.day}日周${'一二三四五六日'[now.weekday - 1]}';
+    final time =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    return Text(
+      '$date $time',
+      style: const TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w500,
+        fontFeatures: [ui.FontFeature.tabularFigures()],
+      ),
+    );
+  }
 }

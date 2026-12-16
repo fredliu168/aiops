@@ -111,7 +111,7 @@ class _FileTransfer {
     for (var attempt = 0; attempt < 2; attempt++) {
       token ??=
           (await api.call({'op': 'transfer', 'file': file}))['token'] as String;
-      final req = await api._http.postUrl(api._origin.resolve('/v1/data'));
+      final req = await api._http.postUrl(api._endpoint('/v1/data'));
       req.followRedirects = false;
       req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       req.headers.set('X-Offset', offset.toString());

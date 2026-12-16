@@ -20,6 +20,7 @@ import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_svg/flutter_svg.dart' show SvgPicture;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:path_provider/path_provider.dart'
@@ -64,7 +65,9 @@ part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'settings.dart';
 part 'mcp_panel.dart';
+part 'system_panel.dart';
 part 'desktop_layout.dart';
+part 'wallpaper_art.dart';
 part 'desktop_windows.dart';
 part 'nginx_panel.dart';
 part 'shell_panel.dart';
@@ -99,9 +102,9 @@ final scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
 class _AppState extends State<XingxunDesktopApp> {
   String language = 'zh';
-  bool dark = false, desktop = false;
+  bool dark = false, desktop = true;
 
-  /// 自定义壁纸的本地路径（拷进应用支持目录，避免沙盒授权失效）。
+  // A built-in preset ID, or the persistent path of an imported image.
   String? wallpaper;
   @override
   void initState() {
@@ -115,7 +118,7 @@ class _AppState extends State<XingxunDesktopApp> {
       setState(() {
         language = prefs.getString('ui.language') == 'en' ? 'en' : 'zh';
         dark = prefs.getBool('ui.dark') ?? false;
-        desktop = prefs.getBool('ui.desktop') ?? false;
+        desktop = prefs.getBool('ui.desktop') ?? true;
         wallpaper = prefs.getString('ui.wallpaper');
       });
     }
@@ -125,16 +128,18 @@ class _AppState extends State<XingxunDesktopApp> {
   ///
   /// 沙盒应用重启后原路径的授权可能失效，所以统一拷进应用容器。
   Future<void> chooseWallpaper() async {
-    final picked = await FilePicker.pickFile(dialogTitle: '选择壁纸图片');
+    final picked = await FilePicker.pickFile(
+      dialogTitle: '选择壁纸图片',
+      type: FileType.image,
+    );
     final source = picked?.path;
     if (source == null || !mounted) return;
     try {
       final dir = await getApplicationSupportDirectory();
       final saved = await importWallpaper(File(source), dir);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('ui.wallpaper', saved);
-      if (!mounted) return;
-      setState(() => wallpaper = saved);
+      // A second import with the same extension replaces the cached file.
+      await FileImage(File(saved)).evict();
+      if (mounted) await selectWallpaper(saved);
     } catch (error) {
       if (!mounted) return;
       final messenger = scaffoldMessengerKey.currentState;
@@ -142,11 +147,18 @@ class _AppState extends State<XingxunDesktopApp> {
     }
   }
 
-  Future<void> resetWallpaper() async {
+  Future<void> resetWallpaper() => selectWallpaper(null);
+
+  Future<void> selectWallpaper(String? value) async {
+    if (!desktop && value != null)
+      unawaited(changeAppearance(desktopStyle: true));
+    setState(() => wallpaper = value);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('ui.wallpaper');
-    if (!mounted) return;
-    setState(() => wallpaper = null);
+    if (value == null) {
+      await prefs.remove('ui.wallpaper');
+    } else {
+      await prefs.setString('ui.wallpaper', value);
+    }
   }
 
   Future<void> changeAppearance({
@@ -210,8 +222,26 @@ class _AppState extends State<XingxunDesktopApp> {
         ),
       ),
     ),
+    builder: (_, child) =>
+        _Appearance(desktop: desktop, wallpaper: wallpaper, child: child!),
     home: DesktopHome(createApi: widget.createApi),
   );
+}
+
+// Notify both the home route and settings overlay when the selection changes.
+class _Appearance extends InheritedWidget {
+  const _Appearance({
+    required this.desktop,
+    required this.wallpaper,
+    required super.child,
+  });
+  final bool desktop;
+  final String? wallpaper;
+  static _Appearance? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Appearance>();
+  @override
+  bool updateShouldNotify(_Appearance old) =>
+      desktop != old.desktop || wallpaper != old.wallpaper;
 }
 
 class ServerProfile {
@@ -228,6 +258,8 @@ class ServerProfile {
   final String id;
   final String name;
   final String origin;
+  Uri endpoint(String path) =>
+      Uri.parse(origin.replaceFirst(RegExp(r'/+$'), '') + path);
   final String caCertPath;
   final String caData;
   final bool allowInvalidCertificate;
@@ -282,6 +314,7 @@ class ServerApi {
   final List<int> _secret;
   late final HttpClient _http;
   Uri get _origin => Uri.parse(profile.origin);
+  Uri _endpoint(String path) => profile.endpoint(path);
 
   static List<int> _decodeHex(String value) {
     if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(value)) {
@@ -297,7 +330,7 @@ class ServerApi {
     String path, {
     Map<String, Object?>? body,
   }) async {
-    final request = await _http.postUrl(_origin.resolve(path));
+    final request = await _http.postUrl(_endpoint(path));
     request.headers.contentType = ContentType.json;
     if (body != null) request.add(utf8.encode(jsonEncode(body)));
     final response = await request.close();
@@ -316,7 +349,7 @@ class ServerApi {
   }
 
   Future<bool> checkHealth() async {
-    final request = await _http.getUrl(_origin.resolve('/health'));
+    final request = await _http.getUrl(_endpoint('/health'));
     final response = await request.close();
     await response.drain<void>();
     return response.statusCode == 200;
@@ -455,6 +488,7 @@ class _DesktopHomeState extends State<DesktopHome> {
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
   final _ephemeralKeys = <String, String>{};
+  final _pendingKeyReads = <String, Future<String?>>{};
   final _online = <String, bool?>{};
   List<ServerProfile> _servers = [];
   ServerProfile? _activeServer;
@@ -479,6 +513,7 @@ class _DesktopHomeState extends State<DesktopHome> {
   void dispose() {
     _closeFloatingEditors();
     _api?.close();
+    _ephemeralKeys.clear();
     super.dispose();
   }
 
@@ -515,60 +550,67 @@ class _DesktopHomeState extends State<DesktopHome> {
     );
   }
 
-  Future<String?> _secretFor(ServerProfile server) async =>
-      _ephemeralKeys[server.id] ??
-      (server.rememberSecret
-          ? await _secureStorage.read(key: 'server-key-${server.id}')
-          : null);
+  Future<String?> _secretFor(ServerProfile server) async {
+    final id = server.id;
+    final cached = _ephemeralKeys[id];
+    if (cached != null || !server.rememberSecret) return cached;
+
+    // 连接与编辑共享同一次授权。只在当前会话复用成功读取的密钥。
+    return _pendingKeyReads.putIfAbsent(id, () async {
+      try {
+        final key = await _secureStorage.read(key: 'server-key-$id');
+        if (key == null || !mounted || !_servers.contains(server)) return null;
+        return _ephemeralKeys.putIfAbsent(id, () => key);
+      } finally {
+        _pendingKeyReads.remove(id);
+      }
+    });
+  }
 
   Future<void> _probe(ServerProfile server) async {
     if (!mounted) return;
     setState(() => _online[server.id] = null);
+    ServerApi? api;
     try {
-      final secret = await _secretFor(server);
-      final api = widget.createApi(
-        server,
-        secret ?? List.filled(64, '0').join(),
-      );
+      // GET /health 是公开接口。仅为满足构造函数的长度要求传入占位值。
+      api = widget.createApi(server, List.filled(64, '0').join());
       final online = await api.checkHealth();
-      api.close();
       if (mounted) setState(() => _online[server.id] = online);
     } catch (_) {
       if (mounted) setState(() => _online[server.id] = false);
+    } finally {
+      api?.close();
     }
   }
 
-  Future<void> _editServer([ServerProfile? existing]) async {
+  Future<void> _editServer({
+    ServerProfile? existing,
+    bool missingKey = false,
+  }) async {
+    String? initialKey;
+    if (existing != null && !missingKey) {
+      try {
+        initialKey = await _secretFor(existing);
+      } catch (error) {
+        _message('钥匙串操作失败：$error');
+        return;
+      }
+    }
+    if (!mounted || (existing != null && !_servers.contains(existing))) return;
     final name = TextEditingController(text: existing?.name ?? '');
     final address = TextEditingController();
-    final port = TextEditingController(text: '8010');
-    final secret = TextEditingController(
-      text: existing == null ? '' : await _secretFor(existing) ?? '',
-    );
-    if (!mounted) {
-      for (final controller in [name, address, port, secret]) {
-        controller.dispose();
-      }
-      return;
-    }
-    var protocol = 'https';
+    final secret = TextEditingController(text: initialKey);
     var remember = existing?.rememberSecret ?? false;
     var caData = existing?.caData ?? '';
     var caPath = existing?.caCertPath ?? '';
     var allowInvalidCertificate = existing?.allowInvalidCertificate ?? false;
-    if (existing != null) {
-      final uri = Uri.parse(existing.origin);
-      address.text = uri.host;
-      port.text =
-          '${uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80)}';
-      protocol = uri.scheme;
-    }
+    address.text = existing?.origin ?? 'https://';
 
     final result = await showMacDialog<ServerProfile>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => _DialogTextControllers(
-        controllers: [name, address, port, secret],
+        controllers: [name, address, secret],
         child: StatefulBuilder(
           builder: (context, setModalState) {
             return MacDialog(
@@ -587,48 +629,13 @@ class _DesktopHomeState extends State<DesktopHome> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ClipboardTextField(
-                              controller: address,
-                              decoration: InputDecoration(
-                                labelText: _ui(context, 'IP / 域名'),
-                                hintText: '192.168.1.20',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                            width: 128,
-                            child: ClipboardTextField(
-                              controller: port,
-                              keyboardType: TextInputType.number,
-                              decoration: InputDecoration(
-                                labelText: _ui(context, '服务端口'),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
-                        initialValue: protocol,
+                      ClipboardTextField(
+                        controller: address,
+                        keyboardType: TextInputType.url,
                         decoration: InputDecoration(
-                          labelText: _ui(context, '连接协议'),
+                          labelText: _ui(context, '服务器 URL'),
+                          hintText: 'https://example.com:9100/path',
                         ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'https',
-                            child: _UiLabel('HTTPS · 远程管理'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'http',
-                            child: _UiLabel('HTTP · 本机 SSH 隧道'),
-                          ),
-                        ],
-                        onChanged: (value) =>
-                            setModalState(() => protocol = value ?? 'https'),
                       ),
                       const SizedBox(height: 12),
                       ClipboardTextField(
@@ -699,12 +706,9 @@ class _DesktopHomeState extends State<DesktopHome> {
                             subtitle: const _UiLabel(
                               '仅用于可信网络中的临时排障；连接可能遭到中间人攻击。',
                             ),
-                            onChanged: protocol == 'https'
-                                ? (value) => setModalState(
-                                    () => allowInvalidCertificate =
-                                        value ?? false,
-                                  )
-                                : null,
+                            onChanged: (value) => setModalState(
+                              () => allowInvalidCertificate = value ?? false,
+                            ),
                           ),
                         ],
                       ),
@@ -719,38 +723,36 @@ class _DesktopHomeState extends State<DesktopHome> {
                 ),
                 FilledButton(
                   onPressed: () async {
-                    final host = address.text.trim();
-                    final portNumber = int.tryParse(port.text.trim());
+                    final uri = Uri.tryParse(address.text.trim());
                     final key = secret.text.trim();
-                    if (host.isEmpty ||
-                        host.contains(RegExp(r'[/#?@\s]')) ||
-                        portNumber == null ||
-                        portNumber < 1 ||
-                        portNumber > 65535) {
-                      _message('请检查服务器地址和端口（1–65535）');
+                    if (uri == null ||
+                        !{'https', 'http'}.contains(uri.scheme) ||
+                        uri.host.isEmpty ||
+                        uri.userInfo.isNotEmpty ||
+                        uri.hasQuery ||
+                        uri.hasFragment ||
+                        uri.port < 1 ||
+                        uri.port > 65535) {
+                      _message(
+                        '请填写完整的服务器 URL，例如 https://example.com:9100/path',
+                      );
                       return;
                     }
                     if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(key)) {
                       _message('连接密钥必须是 64 位十六进制字符');
                       return;
                     }
-                    final localHost =
-                        host == 'localhost' ||
-                        host == '::1' ||
-                        host.startsWith('127.');
-                    if (protocol == 'http' && !localHost) {
+                    if (uri.scheme == 'http' &&
+                        uri.host != 'localhost' &&
+                        InternetAddress.tryParse(uri.host)?.isLoopback !=
+                            true) {
                       _message('HTTP 仅允许用于本机 SSH 隧道，远程服务器请使用 HTTPS');
                       return;
                     }
-                    final normalizedHost =
-                        host.startsWith('[') && host.endsWith(']')
-                        ? host.substring(1, host.length - 1)
-                        : host;
-                    final origin = Uri(
-                      scheme: protocol,
-                      host: normalizedHost,
-                      port: portNumber,
-                    ).origin;
+                    final origin = uri.toString().replaceFirst(
+                      RegExp(r'/+$'),
+                      '',
+                    );
                     final id =
                         existing?.id ??
                         DateTime.now().microsecondsSinceEpoch.toString();
@@ -763,10 +765,13 @@ class _DesktopHomeState extends State<DesktopHome> {
                     }
                     try {
                       if (remember) {
-                        await _secureStorage.write(
-                          key: 'server-key-$id',
-                          value: key,
-                        );
+                        if (existing?.rememberSecret != true ||
+                            initialKey != key) {
+                          await _secureStorage.write(
+                            key: 'server-key-$id',
+                            value: key,
+                          );
+                        }
                       } else if (existing?.rememberSecret == true) {
                         await _secureStorage.delete(key: 'server-key-$id');
                       }
@@ -828,7 +833,15 @@ class _DesktopHomeState extends State<DesktopHome> {
       ),
     );
     if (ok != true) return;
-    await _secureStorage.delete(key: 'server-key-${server.id}');
+    if (server.rememberSecret) {
+      try {
+        await _secureStorage.delete(key: 'server-key-${server.id}');
+      } catch (error) {
+        _message('钥匙串操作失败：$error');
+        return;
+      }
+    }
+    if (!mounted) return;
     _ephemeralKeys.remove(server.id);
     _closeFloatingEditors();
     _api?.close();
@@ -851,8 +864,9 @@ class _DesktopHomeState extends State<DesktopHome> {
     ServerApi? api;
     try {
       final key = await _secretFor(server);
+      if (!mounted || !_servers.contains(server)) return;
       if (key == null) {
-        if (mounted) await _editServer(server);
+        await _editServer(existing: server, missingKey: true);
         return;
       }
       api = widget.createApi(server, key);
@@ -918,8 +932,8 @@ class _DesktopHomeState extends State<DesktopHome> {
 
   @override
   Widget build(BuildContext context) {
-    final desktop =
-        context.findAncestorStateOfType<_AppState>()?.desktop ?? false;
+    final appearance = _Appearance.of(context);
+    final desktop = appearance?.desktop ?? false;
     final content = Column(
       children: [
         _topBar(),
@@ -943,14 +957,10 @@ class _DesktopHomeState extends State<DesktopHome> {
         fit: StackFit.expand,
         children: [
           Positioned.fill(
-            child: _DesktopWallpaper(
-              path: (context.findAncestorStateOfType<_AppState>()?.wallpaper),
+            child: RepaintBoundary(
+              child: _DesktopWallpaper(path: appearance?.wallpaper),
             ),
           ),
-          if (_activeServer == null)
-            Positioned.fill(
-              child: ColoredBox(color: Colors.black.withValues(alpha: .35)),
-            ),
           Column(
             children: [
               _desktopMenuBar(),
@@ -975,6 +985,7 @@ class _DesktopHomeState extends State<DesktopHome> {
 
   Widget _desktopPanel(String section) {
     final api = _api;
+    if (section == 'system') return _systemPanel();
     if (section == 'servers' || api == null) return _serverPage();
     return Padding(
       padding: section == 'shell' ? EdgeInsets.zero : const EdgeInsets.all(8),
@@ -989,7 +1000,6 @@ class _DesktopHomeState extends State<DesktopHome> {
           autoConnect: true,
           serverAddress: _activeServer?.origin,
         ),
-        'system' => PortsPanel(api: api),
         'browser' => BrowserPanel(api: api),
         _ => _OverviewPanel(
           api: api,
@@ -999,6 +1009,13 @@ class _DesktopHomeState extends State<DesktopHome> {
       },
     );
   }
+
+  Widget _systemPanel() => _SystemPanel(
+    key: ObjectKey(_api),
+    active: _activeServer,
+    servers: _servers,
+    api: _api,
+  );
 
   Future<void> _reorderDock(int oldIndex, int newIndex) async {
     setState(() {
@@ -1019,6 +1036,7 @@ class _DesktopHomeState extends State<DesktopHome> {
 
   void _openSettings() => showMacDialog<void>(
     context: context,
+    barrierColor: Colors.black.withValues(alpha: .06),
     builder: (_) => _SettingsDialog(
       server: _activeServer,
       api: _api,
@@ -1061,6 +1079,8 @@ class _DesktopHomeState extends State<DesktopHome> {
           ),
         ),
         const SizedBox(width: 18),
+        const _MenuClock(),
+        const SizedBox(width: 20),
         const Icon(Icons.account_circle, color: brandBlue, size: 27),
         const SizedBox(width: 8),
         const _UiLabel('本机管理员', style: TextStyle(color: muted)),
@@ -1356,7 +1376,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                   ),
                   PopupMenuButton<String>(
                     onSelected: (value) => value == 'edit'
-                        ? _editServer(server)
+                        ? _editServer(existing: server)
                         : _removeServer(server),
                     itemBuilder: (context) => const [
                       PopupMenuItem(value: 'edit', child: _UiLabel('编辑服务器')),
@@ -1484,7 +1504,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                   switch (_section) {
                     'files' => _FilesPanel(api: _api!, notify: _message),
                     'nginx' => _NginxPanel(key: ObjectKey(_api), api: _api!),
-                    'system' => PortsPanel(api: _api!),
+                    'system' => _systemPanel(),
                     'browser' => BrowserPanel(api: _api!),
                     'docker' => DockerPanel(api: _api!, notify: _message),
                     _ => _OverviewPanel(
@@ -1516,7 +1536,7 @@ class _EmptyServers extends StatelessWidget {
       ),
       const SizedBox(height: 4),
       const _UiLabel(
-        '点击右上角「添加服务器」，填写地址、端口和连接密钥。',
+        '点击右上角「添加服务器」，填写服务器 URL 和连接密钥。',
         style: TextStyle(color: muted),
       ),
     ],

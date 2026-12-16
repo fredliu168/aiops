@@ -64,6 +64,20 @@ final class PreviewSizeController: NSObject {
 
 class MainFlutterWindow: NSWindow {
   private var previewSizeController: PreviewSizeController?
+  private var clockTimer: Timer?
+
+  private func updateTitleTime() {
+    let now = Date()
+    let parts = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute, .second], from: now)
+    title = String(format: "星巡 AI 智能运维   ·   %02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    clockTimer?.invalidate()
+    let timer = Timer(timeInterval: Double(60 - (parts.second ?? 0)), repeats: false) { [weak self] _ in
+      self?.updateTitleTime()
+    }
+    clockTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
 
   @objc private func closePreview(_ sender: NSButton) {
     if let sheet = sender.window { endSheet(sheet) }
@@ -158,6 +172,7 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+    updateTitleTime()
   }
 }
 

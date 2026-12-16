@@ -25,7 +25,7 @@ class PlaygroundStream {
       secretKey: await api._derive(challenge, 'request'),
     );
     final key = await api._derive(challenge, 'response');
-    final req = await api._http.postUrl(api._origin.resolve('/v1/playground'));
+    final req = await api._http.postUrl(api._endpoint('/v1/playground'));
     req.followRedirects = false;
     req.headers.contentType = ContentType.json;
     req.add(

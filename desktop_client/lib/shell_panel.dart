@@ -150,9 +150,8 @@ class _ShellPanelState extends State<_ShellPanel> {
           );
       final out = await derive('c2s'), incoming = await derive('s2c');
       if (!active()) return;
-      final uri = api._origin.replace(
+      final uri = api._endpoint('/v1/term').replace(
         scheme: api._origin.scheme == 'https' ? 'wss' : 'ws',
-        path: '/v1/term',
         queryParameters: {'s': ticket['session'] as String},
       );
       final ws = await WebSocket.connect(
