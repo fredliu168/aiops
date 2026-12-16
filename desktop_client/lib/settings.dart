@@ -662,7 +662,11 @@ const _englishLabels = <String, String>{
   '复制选中内容': 'Copy selection',
   '访问': 'Go',
   '服务器出口': 'Server gateway',
-  '内置浏览器当前支持 macOS': 'The built-in browser requires macOS',
+  '内置浏览器支持 macOS 和 Windows': 'The built-in browser supports macOS and Windows',
+  '请安装 Microsoft Edge WebView2 运行时后重试':
+      'Install Microsoft Edge WebView2 Runtime and try again',
+  '复制下载链接': 'Copy download link',
+  '浏览器初始化失败': 'Browser initialization failed',
   '正在准备服务器代理…': 'Preparing server proxy…',
   '关闭提示': 'Dismiss',
   '开始浏览': 'Start browsing',

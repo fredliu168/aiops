@@ -1,7 +1,15 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
+
+import 'desktop_chrome_test.dart' show DesktopApi;
+import 'support/desktop.dart';
 
 const _channel = MethodChannel('test/browser-tabs');
 const _url = 'https://example.invalid/docs';
@@ -89,7 +97,61 @@ TextEditingController _controller(WidgetTester tester) =>
     tester.widget<TextField>(_address).controller!;
 
 void main() {
-  final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+  final platforms = TargetPlatformVariant({
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+  });
+
+  for (final desktop in [true, false]) {
+    testWidgets('Windows 连接后从${desktop ? 'Dock' : '侧栏'}打开浏览器', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const profile = ServerProfile(
+        id: 'test',
+        name: '测试服务器',
+        origin: 'http://localhost',
+        rememberSecret: true,
+      );
+      SharedPreferences.setMockInitialValues({
+        'xingxun.desktop.servers.v1': jsonEncode([profile.toJson()]),
+        'ui.desktop': desktop,
+      });
+      FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
+      await tester.pumpWidget(
+        XingxunDesktopApp(createApi: (server, _) => DesktopApi(server)),
+      );
+      await tester.pumpAndSettle();
+      final entry = desktop
+          ? find.byKey(const Key('dock-browser'))
+          : find.text('浏览器');
+      if (desktop) {
+        final icon = find.descendant(
+          of: entry,
+          matching: find.byType(IconButton),
+        );
+        expect(tester.widget<IconButton>(icon).onPressed, isNull);
+        await openServersFromDesktop(tester);
+      } else {
+        final button = find.ancestor(
+          of: entry,
+          matching: find.byWidgetPredicate((w) => w is TextButton),
+        );
+        expect(tester.widget<TextButton>(button).onPressed, isNull);
+      }
+      await _tap(tester, find.text(profile.name).hitTestable());
+      await tester.tap(entry);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(BrowserPanel), findsOneWidget);
+      expect(find.byType(BrowserStartPage), findsOneWidget);
+      expect(_address, findsOneWidget);
+      expect(_tab(0), findsOneWidget);
+      expect(find.textContaining('当前支持 macOS'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
 
   testWidgets('切换标签保留地址草稿和页面历史，后台更新不会接管当前页', (tester) async {
     final calls = await _open(tester);
@@ -123,9 +185,9 @@ void main() {
     expect(_tab(2), findsOneWidget);
     expect(_controller(tester).text, isEmpty);
     expect(find.byType(BrowserStartPage), findsOneWidget);
-  }, variant: mac);
+  }, variant: platforms);
 
-  testWidgets('WebKit 新开子标签不重复加载，关闭后丢弃迟到的事件', (tester) async {
+  testWidgets('网页新开子标签不重复加载，关闭后丢弃迟到的事件', (tester) async {
     final calls = await _open(tester);
     await _visit(tester);
     calls.clear();
@@ -164,16 +226,30 @@ void main() {
           .arguments['tabId'],
       -1,
     );
-  }, variant: mac);
+  }, variant: platforms);
 
-  testWidgets('地址栏支持 ⌘T、⌘W、⌘L 和 Ctrl+Tab', (tester) async {
+  testWidgets('地址栏支持平台对应的新建、关闭、全选地址和正反向切换快捷键', (tester) async {
     await _open(tester);
-    Future<void> press(LogicalKeyboardKey key, {bool ctrl = false}) async {
-      final modifier = ctrl
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    if (windows) {
+      final status = find.descendant(
+        of: find.byKey(const Key('browser-status-bar')),
+        matching: find.byType(Text),
+      );
+      final shortcuts = tester.widget<Text>(status).data!;
+      expect(shortcuts, matches(RegExp(r'Ctrl\+T\b')));
+      expect(shortcuts, contains('Ctrl+W'));
+      expect(shortcuts, contains('Ctrl+Tab'));
+      expect(shortcuts, isNot(contains('⌘')));
+    }
+    Future<void> press(LogicalKeyboardKey key, {bool shift = false}) async {
+      final modifier = windows || key == LogicalKeyboardKey.tab
           ? LogicalKeyboardKey.controlLeft
           : LogicalKeyboardKey.metaLeft;
       await tester.sendKeyDownEvent(modifier);
+      if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyEvent(key);
+      if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyUpEvent(modifier);
       await tester.pumpAndSettle();
     }
@@ -184,13 +260,19 @@ void main() {
     await press(LogicalKeyboardKey.keyT);
     expect(_tab(1), findsOneWidget);
     await tester.enterText(_address, 'second');
-    await press(LogicalKeyboardKey.tab, ctrl: true);
+    await press(LogicalKeyboardKey.keyT);
+    await tester.enterText(_address, 'third');
+    await press(LogicalKeyboardKey.tab, shift: true);
+    expect(_controller(tester).text, 'second');
+    await press(LogicalKeyboardKey.tab);
+    expect(_controller(tester).text, 'third');
+    await press(LogicalKeyboardKey.tab);
     expect(_controller(tester).text, 'first');
     await _tap(tester, _address);
     await press(LogicalKeyboardKey.keyW);
     expect(_tab(0), findsNothing);
     expect(_controller(tester).text, 'second');
-  }, variant: mac);
+  }, variant: platforms);
 
   testWidgets('窄窗口打开多个标签后，新建与当前标签的关闭按钮仍可见', (tester) async {
     await _open(tester, size: const Size(420, 300));
@@ -208,7 +290,7 @@ void main() {
     await _tap(tester, first);
     expect(_tab(0).hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
-  }, variant: mac);
+  }, variant: platforms);
 
   testWidgets('开始页搜索词独立保留，回到首页时忽略旧页面的回调', (tester) async {
     final calls = await _open(tester);
@@ -228,5 +310,5 @@ void main() {
     expect(_controller(tester).text, isEmpty);
     expect(find.text('Old'), findsNothing);
     expect(query, findsOneWidget);
-  }, variant: mac);
+  }, variant: platforms);
 }

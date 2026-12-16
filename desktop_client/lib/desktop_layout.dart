@@ -99,7 +99,7 @@ extension _DesktopLayout on _DesktopHomeState {
           '拖动 Dock 图标调整顺序。拖动标题栏移动窗口，拖动边缘调整大小。点击桌面空白处最小化全部窗口，点击 Dock 图标恢复。\n'
           '单击选中，再单击一次改名。双击或回车打开。${modifier}C 复制到本机，${modifier}V 粘贴上传，Tab 补全路径。\n'
           '从「显示」更换壁纸和切换深浅色。在 Dock 的「系统配置」中可复制 MCP 地址和配置。'
-          '${mac ? '\n在 Dock 的「浏览器」中输入网址即可浏览网页。' : ''}',
+          '\n连接服务器后，打开 Dock 的「浏览器」，用 ${modifier}T 新建标签页，${modifier}L 定位地址栏。',
         ),
         actions: [
           TextButton(

@@ -54,7 +54,7 @@ macOS 风格桌面模式：把文件/文件夹拖出窗口即自动下载到本�
 - **大图**模式下可双击缩放、拖动平移，用左右方向键或底部缩略图切换图片。
 - **幻灯片**从选中的图片开始循环播放。点播放按钮或按空格开始，空格暂停或继续，Esc 退出。默认每张显示 3 秒，也可选 2、5 或 10 秒。
 
-桌面 Dock 里带一个**浏览器**应用：点开后可输入网址浏览网页（`http`/`https` 都支持，裸域名自动补 `https://`，本机/内网地址补 `http://`，非网址内容用 Bing 搜索），带前进、后退、刷新/停止和加载进度。页面由系统 **WKWebView** 原生渲染（`xingxun/web` 通道，macOS 端实现在 `MainFlutterWindow.swift`），不是 iframe/pseudo 实现；原生视图只在浏览器窗口位于最前时显示，最小化或切到别的窗口会自动隐藏，避免盖住其它界面。
+**内置浏览器**支持 Windows 和 macOS。连接服务器后，从 Dock 或侧栏打开「浏览器」。输入网址或搜索词即可访问。支持 HTTP、HTTPS、前进、后退、刷新、停止、多标签页和独立窗口。Windows 用 Ctrl+T 新建标签页、Ctrl+W 关闭当前标签页、Ctrl+L 选中地址，Ctrl+Tab 和 Ctrl+Shift+Tab 切换标签页。macOS 前三个快捷键使用 ⌘。
 
 文件管理支持**框选**：在列表空白处按下鼠标拖动，会画出选择矩形，扫过的条目一起选中（按住 ⌘ 或 Shift 则是在原有选择上追加）；从行上按下拖动仍然是拖动文件（跨窗口移动 / 拖出下载）。
 
@@ -186,12 +186,13 @@ node tests/mcp.mjs
 
 ### 桌面内置浏览器（本地渲染、服务器出口）
 
-macOS 14 及以上客户端使用本地 WKWebView，浏览器窗口单独配置认证 SOCKS5 代理，不改变系统代理。网页、脚本、图片及 HTTPS 连接经加密 WebSocket 通道 `/v1/browser-proxy` 转发，由所选服务器解析域名、建立 TCP 连接。HTTPS 仍由客户端与目标网站完成握手，保留目标网站的证书校验；代理失败时禁止直连回退。浏览器使用临时独立数据存储，并禁用页面 WebRTC 接口，避免 UDP 绕过 TCP 代理。
+Windows 客户端通过 Microsoft Edge WebView2 渲染网页。若提示缺少运行时，请从[微软官网](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)安装 Evergreen WebView2 Runtime，然后在浏览器底栏点「重试」。从源码构建 Windows 客户端还需把 [NuGet CLI](https://www.nuget.org/downloads) 加入 PATH。使用已打包的 ZIP 时请完整解压，保留应用旁的 WebView2Loader.dll 和插件 DLL。
 
-该功能需要配套升级 Rust 服务。代理票据通过现有加密 API 的 `browserproxy` 操作签发，30 秒过期、只能使用一次，收发帧分别派生 AES-GCM 密钥并验证序号。不需要启动服务端 Chromium、VNC 或额外开放代理端口。反向代理应保留 Host、Origin，并为 `/v1/browser-proxy` 转发 WebSocket Upgrade。
+Windows 使用本机回环 HTTP 代理，HTTPS 使用 CONNECT 隧道。macOS 14 及以上使用 WKWebView 和 SOCKS5 代理。每个浏览器窗口单独配置代理和临时数据目录，标签页共享其所在窗口的环境。客户端不改系统代理。网页请求通过加密 WebSocket 通道 `/v1/browser-proxy` 发送给所选服务器，由服务器解析域名并建立 TCP 连接。HTTPS 的证书由本机浏览器校验。代理连接失败时，客户端不会主动切回本地直连。
 
-访问 `127.0.0.1`、`localhost` 或 `::1` 时，客户端会为对应端口建立仅监听本机回环地址的 TCP 映射，再经同一加密通道访问服务器回环服务。同一服务器的多个浏览器窗体共享映射，最后一个窗体关闭时释放端口；本机端口已被占用或已映射到另一服务器时会明确报错，不会误访问本机服务。
+需要支持浏览器代理的 Rust 服务。客户端优先批量申请一次性票据，兼容旧版按目标签发的 `browserproxy` 操作。票据 30 秒过期，收发帧分别派生 AES-GCM 密钥并验证序号。反向代理应保留 Host、Origin，并为 `/v1/browser-proxy` 转发 WebSocket Upgrade。
 
+浏览器中输入 `http://127.0.0.1:8080` 可访问所选服务器上的 8080 端口。Windows 会把回环地址交给代理处理。macOS 会为回环服务建立本机端口映射，同一服务器的多个浏览器窗口共享映射，最后一个窗口关闭时释放端口。本机端口已被占用或已映射到另一服务器时会报错。
 
 ### 桌面自动构建、发布与管理入口
 

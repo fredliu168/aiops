@@ -70,6 +70,7 @@ import 'archive_tool.dart';
 import 'excel_file.dart';
 import 'load_monitor.dart';
 import 'network_monitor.dart';
+import 'windows_browser.dart';
 
 part 'file_editor.dart';
 part 'gallery_image.dart';

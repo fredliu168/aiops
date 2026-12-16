@@ -57,6 +57,22 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# The plugin restores NuGet packages via a separate target. Order it before
+# compilation even when MSBuild is running targets in parallel on a clean host.
+if(TARGET flutter_inappwebview_windows_plugin)
+  if(NOT NUGET)
+    message(FATAL_ERROR
+      "Building the Windows browser requires nuget.exe on PATH. "
+      "Download the NuGet CLI from https://www.nuget.org/downloads")
+  endif()
+  add_dependencies(flutter_inappwebview_windows_plugin flutter_inappwebview_windows_DEPS)
+
+  # The WebView2 SDK links its loader dynamically. Flutter copies the plugin
+  # DLL alone, so also install the matching loader beside the application EXE.
+  list(APPEND PLUGIN_BUNDLED_LIBRARIES
+    "${CMAKE_BINARY_DIR}/packages/Microsoft.Web.WebView2/build/native/${CMAKE_VS_PLATFORM_NAME}/WebView2Loader.dll")
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

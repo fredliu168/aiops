@@ -18,8 +18,10 @@ def main():
     args = parser.parse_args()
     app, output = args.app.resolve(), args.output.resolve()
     for relative in ['xingxun_desktop.exe', 'flutter_windows.dll', 'data/icudtl.dat',
+                     'flutter_inappwebview_windows_plugin.dll', 'WebView2Loader.dll',
                      'data/flutter_assets/assets/neopanic-wallpaper.svg',
                      'data/flutter_assets/assets/golden-gate-photo.png',
+                     'data/flutter_assets/assets/macos-icons/browser.png',
                      'data/flutter_assets/assets/macos-icons/system.png',
                      'data/flutter_assets/assets/macos-icons/files.png',
                      'data/flutter_assets/assets/macos-icons/folder.png',
@@ -53,7 +55,11 @@ def main():
                     bundle.write(path, 'xingxun-desktop/' + path.relative_to(app).as_posix())
             bundle.writestr('xingxun-desktop/安装说明.txt',
                             '请完整解压后运行 xingxun_desktop.exe。\n'
-                            '请保留同目录的 DLL 和 data 文件夹，不要仅复制 EXE。\n')
+                            '请保留同目录的 DLL 和 data 文件夹，不要仅复制 EXE。\n\n'
+                            '内置浏览器需要 Microsoft Edge WebView2 Runtime。\n'
+                            '如果提示缺少运行时，请从微软官网下载 Evergreen 安装程序，'
+                            '安装后重新打开内置浏览器。其他功能可照常使用。\n'
+                            'https://developer.microsoft.com/microsoft-edge/webview2/#download-section\n')
         with zipfile.ZipFile(archive) as bundle:
             if bundle.testzip() is not None:
                 raise SystemExit('ZIP integrity check failed')

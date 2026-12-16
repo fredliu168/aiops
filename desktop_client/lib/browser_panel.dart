@@ -88,20 +88,25 @@ extension on Stopwatch {
   Duration elapsedGetter() => elapsed;
 }
 
-/// Loopback-only authenticated SOCKS5. DNS and TCP connections are made remotely.
+/// Authenticated loopback proxy. WebKit uses SOCKS5, WebView2 uses HTTP.
+/// Both send destination names and TCP traffic through the same remote tunnel.
 class BrowserProxyServer {
   BrowserProxyServer(this.api, {this.onError});
   final ServerApi api;
   final void Function(String)? onError;
-  final String password = base64UrlEncode(
-    List.generate(24, (_) => Random.secure().nextInt(256)),
-  );
+  static String _randomToken() {
+    final random = Random.secure();
+    return base64UrlEncode(List.generate(24, (_) => random.nextInt(256)));
+  }
+
+  final String password = _randomToken();
+  final String realm = 'Xingxun-${_randomToken()}';
   ServerSocket? _listener;
   final _clients = <Socket>{};
   final _tunnels = <WebSocket>{};
   bool _closed = false;
   int get port => _listener!.port;
-  Future<void> start() async {
+  Future<void> start({bool http = false}) async {
     _listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     if (_closed) {
       await _listener!.close();
@@ -109,7 +114,7 @@ class BrowserProxyServer {
     }
     _listener!.listen((socket) {
       _clients.add(socket);
-      unawaited(_handle(socket));
+      unawaited(_handle(socket, http: http));
     });
   }
 
@@ -140,6 +145,7 @@ class BrowserProxyServer {
 
   Future<void> _handle(
     Socket client, {
+    bool http = false,
     String? directHost,
     int? directPort,
   }) async {
@@ -164,9 +170,34 @@ class BrowserProxyServer {
       }
       final String host;
       final int targetPort;
+      _BrowserHttpRequest? request;
       if (directHost != null && directPort != null) {
         host = directHost;
         targetPort = directPort;
+      } else if (http) {
+        try {
+          request = await _BrowserHttpRequest.read(
+            reader,
+            password,
+          ).timeout(const Duration(seconds: 30));
+        } on TimeoutException {
+          // An unused preconnection hasn't contacted the server.
+          return;
+        } on FormatException {
+          await writeLocal(_httpError('400 Bad Request'));
+          return;
+        }
+        if (request == null) {
+          await writeLocal(
+            _httpError(
+              '407 Proxy Authentication Required',
+              challenge: 'Proxy-Authenticate: Basic realm="$realm"\r\n',
+            ),
+          );
+          return;
+        }
+        host = request.host;
+        targetPort = request.port;
       } else {
         final hello = await reader.take(2);
         if (hello[0] != 5) throw StateError('SOCKS 版本错误');
@@ -185,11 +216,11 @@ class BrowserProxyServer {
           return;
         }
         await writeLocal([1, 0]);
-        final request = await reader.take(4);
-        if (request[0] != 5 || request[1] != 1 || request[2] != 0) {
+        final command = await reader.take(4);
+        if (command[0] != 5 || command[1] != 1 || command[2] != 0) {
           throw StateError('仅支持 TCP 代理');
         }
-        switch (request[3]) {
+        switch (command[3]) {
           case 1:
             host = (await reader.take(4)).join('.');
           case 3:
@@ -275,11 +306,26 @@ class BrowserProxyServer {
       }
       final response = utf8.decode(await decode(frames.current));
       if (response != 'OK') throw StateError('$host:$targetPort $response');
-      if (directHost == null) {
+      if (request != null) {
+        if (request.connect) {
+          await writeLocal(
+            ascii.encode('HTTP/1.1 200 Connection Established\r\n\r\n'),
+          );
+        } else {
+          await send(request.head);
+        }
+      } else if (directHost == null) {
         await writeLocal([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
       }
       granted = true;
       Future<void> upload() async {
+        if (request != null && !request.connect) {
+          await request.sendBody(reader, send);
+          // Only the first request was authenticated and rewritten. Never
+          // forward a pipelined request or its credentials to this origin.
+          while (await reader.next() != null) {}
+          return;
+        }
         while (true) {
           final bytes = await reader.next();
           if (bytes == null) break;
@@ -295,7 +341,7 @@ class BrowserProxyServer {
 
       await Future.any([upload(), download()]);
     } catch (error) {
-      // WebKit cancels speculative connections and old requests on navigation.
+      // Browsers cancel speculative connections and old requests on navigation.
       // Those local cancellations are not failures of the configured server.
       if (!_closed && error is! _BrowserClientDisconnected) {
         onError?.call(
@@ -305,7 +351,11 @@ class BrowserProxyServer {
       }
       if (!granted && directHost == null) {
         try {
-          client.add([5, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
+          client.add(
+            http
+                ? _httpError('502 Bad Gateway')
+                : [5, 1, 0, 1, 0, 0, 0, 0, 0, 0],
+          );
           await client.flush();
         } catch (_) {}
       }
@@ -324,6 +374,167 @@ class BrowserProxyServer {
       unawaited(reader.close());
     }
   }
+
+  static List<int> _httpError(
+    String status, {
+    String challenge = '',
+  }) => ascii.encode(
+    'HTTP/1.1 $status\r\n${challenge}Content-Length: 0\r\nConnection: close\r\n\r\n',
+  );
+}
+
+/// WebView2 uses an HTTP proxy because Chromium does not negotiate SOCKS5
+/// passwords. CONNECT becomes a tunnel only after the remote server accepts.
+/// Plain HTTP is forwarded as exactly one origin-form request per socket.
+class _BrowserHttpRequest {
+  _BrowserHttpRequest(this.host, this.port, this.head, this.length);
+  final String host;
+  final int port;
+  final List<int> head;
+  final int? length; // null for a chunked upload
+  bool get connect => head.isEmpty;
+
+  static final _token = RegExp(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+
+  static Future<_BrowserHttpRequest?> read(
+    _BrowserSocketReader reader,
+    String password,
+  ) async {
+    const invalid = FormatException('无效的代理请求');
+    const limit = 64 * 1024;
+    final start = await reader.line(limit);
+    final parts = start.split(' ');
+    if (parts.length != 3 ||
+        !_token.hasMatch(parts.first) ||
+        (parts.last != 'HTTP/1.1' && parts.last != 'HTTP/1.0')) {
+      throw invalid;
+    }
+    final headers = <String, List<String>>{};
+    var remaining = limit - start.length - 2;
+    while (true) {
+      final line = await reader.line(remaining);
+      if (line.isEmpty) break;
+      remaining -= line.length + 2;
+      final colon = line.indexOf(':');
+      if (colon < 1 || !_token.hasMatch(line.substring(0, colon))) {
+        throw invalid;
+      }
+      final key = line.substring(0, colon).toLowerCase();
+      (headers[key] ??= []).add(line.substring(colon + 1).trim());
+    }
+    final auth = headers['proxy-authorization'];
+    final expected = base64Encode(ascii.encode('browser:$password'));
+    if (auth == null ||
+        auth.length != 1 ||
+        !auth.single.toLowerCase().startsWith('basic ') ||
+        auth.single.substring(6) != expected) {
+      return null;
+    }
+
+    final method = parts.first;
+    final connect = method == 'CONNECT';
+    final target = parts[1];
+    final uri = Uri.tryParse(connect ? '//$target' : target);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment ||
+        uri.port < 1 ||
+        uri.port > 65535 ||
+        !RegExp(r'^[0-9A-Za-z._:-]+$').hasMatch(uri.host)) {
+      throw invalid;
+    }
+    final sizes = headers['content-length'];
+    final encoding = headers['transfer-encoding'];
+    if (connect) {
+      if (!uri.hasPort ||
+          uri.path.isNotEmpty ||
+          uri.hasQuery ||
+          encoding != null ||
+          (sizes != null && (sizes.length != 1 || sizes.single != '0'))) {
+        throw invalid;
+      }
+      return _BrowserHttpRequest(uri.host, uri.port, const [], 0);
+    }
+    if (uri.scheme != 'http') throw invalid;
+    int? length = 0;
+    if (encoding != null) {
+      if (sizes != null ||
+          encoding.length != 1 ||
+          encoding.single.toLowerCase() != 'chunked') {
+        throw invalid;
+      }
+      length = null;
+    } else if (sizes != null) {
+      if (sizes.length != 1 ||
+          !RegExp(r'^[0-9]{1,18}$').hasMatch(sizes.single)) {
+        throw invalid;
+      }
+      length = int.parse(sizes.single);
+    }
+
+    final skip = {
+      'host',
+      'connection',
+      'keep-alive',
+      'te',
+      'trailer',
+      'upgrade',
+      'content-length',
+      'transfer-encoding',
+      for (final value in headers['connection'] ?? const <String>[])
+        for (final item in value.split(',')) item.trim().toLowerCase(),
+    };
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    final query = uri.hasQuery ? '?${uri.query}' : '';
+    final head = [
+      '$method $path$query HTTP/1.1',
+      'Host: ${uri.authority}',
+      'Connection: close',
+      if (length == null) 'Transfer-Encoding: chunked',
+      if (sizes != null) 'Content-Length: $length',
+      for (final header in headers.entries)
+        if (!skip.contains(header.key) && !header.key.startsWith('proxy-'))
+          for (final value in header.value) '${header.key}: $value',
+      '',
+      '',
+    ].join('\r\n');
+    return _BrowserHttpRequest(uri.host, uri.port, latin1.encode(head), length);
+  }
+
+  Future<void> sendBody(
+    _BrowserSocketReader reader,
+    Future<void> Function(List<int>) send,
+  ) async {
+    Future<void> copy(int count) async {
+      while (count > 0) {
+        final bytes = await reader.take(min(count, 64 * 1024));
+        await send(bytes);
+        count -= bytes.length;
+      }
+    }
+
+    if (length != null) return copy(length!);
+    while (true) {
+      final line = await reader.line(4096);
+      final size = line.split(';').first;
+      if (!RegExp(r'^[0-9a-fA-F]{1,15}$').hasMatch(size)) {
+        throw const FormatException('无效的分块大小');
+      }
+      final count = int.parse(size, radix: 16);
+      if (count == 0) {
+        // End the request here. Don't pass trailers or another proxy request.
+        await send(ascii.encode('0\r\n\r\n'));
+        return;
+      }
+      await send(ascii.encode('$size\r\n'));
+      await copy(count);
+      if ((await reader.line(2)).isNotEmpty) {
+        throw const FormatException('无效的分块结尾');
+      }
+      await send(const [13, 10]);
+    }
+  }
 }
 
 class _BrowserClientDisconnected implements Exception {
@@ -334,7 +545,9 @@ class _BrowserSocketReader {
   _BrowserSocketReader(Socket socket)
     : iterator = StreamIterator<Uint8List>(socket);
   final StreamIterator<Uint8List> iterator;
-  List<int> pending = [];
+  final pending = <int>[];
+  int _offset = 0;
+
   Future<bool> advance() async {
     try {
       return await iterator.moveNext();
@@ -343,22 +556,55 @@ class _BrowserSocketReader {
     }
   }
 
-  Future<List<int>> take(int count) async {
-    while (pending.length < count) {
-      if (!await advance().timeout(const Duration(seconds: 30))) {
-        throw const _BrowserClientDisconnected();
-      }
-      pending.addAll(iterator.current);
+  // Compact only when receiving a new packet, not for each header line.
+  Future<void> _fill() async {
+    if (_offset != 0) {
+      pending.removeRange(0, _offset);
+      _offset = 0;
     }
-    final bytes = pending.sublist(0, count);
-    pending = pending.sublist(count);
+    if (!await advance().timeout(const Duration(seconds: 30))) {
+      throw const _BrowserClientDisconnected();
+    }
+    pending.addAll(iterator.current);
+  }
+
+  Future<String> line(int limit) async {
+    var scanned = 0;
+    while (true) {
+      final end = pending.indexOf(10, _offset + scanned);
+      if (end >= 0) {
+        if (end <= _offset ||
+            end - _offset >= limit ||
+            pending[end - 1] != 13) {
+          throw const FormatException('代理请求行无效');
+        }
+        final line = String.fromCharCodes(pending, _offset, end - 1);
+        _offset = end + 1;
+        if (line.contains(RegExp(r'[\x00-\x08\x0a-\x1f\x7f]'))) {
+          throw const FormatException('代理请求包含控制字符');
+        }
+        return line;
+      }
+      scanned = pending.length - _offset;
+      if (scanned >= limit) throw const FormatException('代理请求头过长');
+      await _fill();
+    }
+  }
+
+  Future<List<int>> take(int count) async {
+    while (pending.length - _offset < count) {
+      await _fill();
+    }
+    final bytes = pending.sublist(_offset, _offset + count);
+    _offset += count;
     return bytes;
   }
 
   Future<List<int>?> next() async {
-    if (pending.isNotEmpty) {
-      final bytes = pending;
-      pending = [];
+    if (_offset < pending.length) {
+      final bytes = pending.sublist(_offset);
+      pending.clear();
+      _offset = 0;
       return bytes;
     }
     return await advance() ? iterator.current : null;
@@ -391,7 +637,11 @@ class _BrowserPanelState extends State<BrowserPanel> {
   final panelFocus = FocusNode();
   BrowserProxyServer? proxy;
   MethodChannel? channel;
+  WindowsBrowser? windows;
+  bool get enabled => channel != null || windows != null;
+  bool get useWindows => defaultTargetPlatform == TargetPlatform.windows;
   bool ready = false;
+  bool runtimeMissing = false;
   String? proxyError;
   Timer? proxyTimer;
 
@@ -402,27 +652,49 @@ class _BrowserPanelState extends State<BrowserPanel> {
     super.initState();
     if (widget.channel != null) {
       channel = widget.channel!..setMethodCallHandler(_receive);
-    } else if (Platform.isMacOS) {
-      final instance = BrowserProxyServer(widget.api, onError: _proxyError);
-      proxy = instance;
-      unawaited(_prepare(instance));
+    } else if (Platform.isMacOS || useWindows) {
+      unawaited(_prepare());
     }
   }
 
-  Future<void> _prepare(BrowserProxyServer instance) async {
+  Future<void> _prepare() async {
+    final instance = BrowserProxyServer(widget.api, onError: _proxyError);
+    proxy = instance;
     try {
-      await instance.start();
+      await instance.start(http: useWindows);
       if (!mounted) return;
+      if (useWindows) {
+        final browser = await WindowsBrowser.open(
+          port: instance.port,
+          realm: instance.realm,
+          password: instance.password,
+          receive: _receive,
+        );
+        if (!mounted) {
+          await browser.close();
+          return;
+        }
+        windows = browser;
+      }
       unawaited(BrowserProxyTickets.forApi(widget.api).warm());
       setState(() => ready = true);
     } catch (e) {
-      if (mounted) setState(() => proxyError = '代理启动失败：$e');
+      await instance.close();
+      if (!mounted) return;
+      setState(() {
+        proxy = null;
+        runtimeMissing = e is WebViewRuntimeMissing;
+        proxyError = runtimeMissing
+            ? _ui(context, '请安装 Microsoft Edge WebView2 运行时后重试')
+            : '${_ui(context, '浏览器初始化失败')} · $e';
+      });
     }
   }
 
   @override
   void dispose() {
     channel?.setMethodCallHandler(null);
+    unawaited(windows?.close());
     unawaited(proxy?.close());
     proxyTimer?.cancel();
     addressFocus.dispose();
@@ -461,7 +733,14 @@ class _BrowserPanelState extends State<BrowserPanel> {
 
   Future<void> _send(String method, _BrowserTab tab, {String? url}) async {
     try {
-      await channel?.invokeMethod<void>(method, {'tabId': tab.id, 'url': ?url});
+      if (windows != null) {
+        await windows!.send(method, tab.id, url: url);
+      } else {
+        await channel?.invokeMethod<void>(method, {
+          'tabId': tab.id,
+          'url': ?url,
+        });
+      }
     } catch (error) {
       tab.loading = false;
       _showError(tab, '$error');
@@ -531,8 +810,8 @@ class _BrowserPanelState extends State<BrowserPanel> {
     if (id is! int) return null;
     final tab = tabs.where((item) => item.id == id).firstOrNull;
     if (call.method == 'newTab') {
-      // WebKit already owns this popup and its original request. Never
-      // reconstruct a URLRequest here (it could be a POST or window.open).
+      // The native browser owns the popup and its original request, including
+      // any POST body or window.open relationship.
       if (id >= 0 || tab != null) return null;
       final child = _BrowserTab(id);
       final source = tabs.indexWhere(
@@ -622,7 +901,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
   }
 
   void _navigate([String? value]) {
-    if (channel == null) return;
+    if (!enabled) return;
     final tab = current;
     final url = browserUrlFrom(value ?? tab.address.text);
     final uri = Uri.tryParse(url);
@@ -735,7 +1014,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
             ),
             const SizedBox(width: 5),
             FilledButton(
-              onPressed: channel == null ? null : _navigate,
+              onPressed: enabled ? _navigate : null,
               style: FilledButton.styleFrom(
                 foregroundColor: Colors.white,
                 backgroundColor: const Color(0xff087af0),
@@ -760,9 +1039,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
     return Stack(
       fit: StackFit.expand,
       children: [
+        if (windows != null)
+          windows!.viewport(context, tab.id)
         // The same AppKit view hosts all tabs for the lifetime of this window.
-        // Offstage preserves it even while a new tab displays the start page.
-        if (ready)
+        else if (ready)
           Offstage(
             offstage: !tab.hasPage,
             child: MouseRegion(
@@ -800,7 +1080,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
             key: ValueKey(tab.id),
             server: server,
             queryController: tab.search,
-            enabled: channel != null,
+            enabled: enabled,
             onNavigate: _navigate,
           ),
         if (tab.loading)
@@ -819,12 +1099,14 @@ class _BrowserPanelState extends State<BrowserPanel> {
     final color = error == null
         ? theme.colorScheme.onSurfaceVariant
         : theme.colorScheme.error;
-    final status = channel != null
+    final modifier = useWindows ? 'Ctrl+' : '⌘';
+    final control = useWindows ? 'Ctrl+' : '⌃';
+    final status = enabled
         ? tab.hasPage
               ? '${_ui(context, '服务器出口')}  $server'
-              : '⌘T  ${_ui(context, '新建标签页')}      ⌘W  ${_ui(context, '关闭标签页')}      ⌃Tab  ${_ui(context, '切换标签页')}'
-        : !Platform.isMacOS
-        ? _ui(context, '内置浏览器当前支持 macOS')
+              : '${modifier}T  ${_ui(context, '新建标签页')}      ${modifier}W  ${_ui(context, '关闭标签页')}      ${control}Tab  ${_ui(context, '切换标签页')}'
+        : !Platform.isMacOS && !useWindows
+        ? _ui(context, '内置浏览器支持 macOS 和 Windows')
         : _ui(context, '正在准备服务器代理…');
     return Container(
       key: const ValueKey('browser-status-bar'),
@@ -853,7 +1135,27 @@ class _BrowserPanelState extends State<BrowserPanel> {
               style: TextStyle(fontSize: 11, color: color),
             ),
           ),
-          if (error != null)
+          if (runtimeMissing)
+            TextButton(
+              onPressed: () => Clipboard.setData(
+                const ClipboardData(
+                  text: 'https://developer.microsoft.com/microsoft-edge/webview2/#download-section',
+                ),
+              ),
+              child: const _UiLabel('复制下载链接'),
+            ),
+          if (!enabled && proxy == null && proxyError != null)
+            TextButton(
+              onPressed: () {
+                setState(() {
+                  runtimeMissing = false;
+                  proxyError = null;
+                });
+                unawaited(_prepare());
+              },
+              child: const _UiLabel('重试'),
+            )
+          else if (error != null)
             IconButton(
               tooltip: _ui(context, '关闭提示'),
               onPressed: () => setState(() {
