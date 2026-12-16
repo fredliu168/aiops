@@ -45,27 +45,12 @@ class _SettingsDialog extends StatefulWidget {
 }
 
 class _SettingsDialogState extends State<_SettingsDialog> {
-  bool zoomed = false;
   bool general = false;
-  Offset offset = Offset.zero;
 
   @override
   Widget build(BuildContext context) {
     final app = context.findAncestorStateOfType<_AppState>()!;
     final appearance = _Appearance.of(context)!;
-    final night = Theme.of(context).brightness == Brightness.dark;
-    final size = MediaQuery.sizeOf(context);
-    final width = min(zoomed ? 860.0 : 680.0, size.width - 48);
-    final height = min(zoomed ? 660.0 : 556.0, size.height - 48);
-    final dx = (size.width - width) / 2 - 8;
-    final dy = (size.height - height) / 2 - 8;
-    Offset constrain(Offset value) =>
-        Offset(value.dx.clamp(-dx, dx), value.dy.clamp(-dy, dy));
-    void close() => Navigator.pop(context);
-    void zoom() => setState(() {
-      zoomed = !zoomed;
-      offset = Offset.zero;
-    });
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -75,149 +60,76 @@ class _SettingsDialogState extends State<_SettingsDialog> {
               child: _DesktopWallpaper(path: appearance.wallpaper),
             ),
           ),
-        Center(
-          child: Transform.translate(
-            offset: constrain(offset),
-            child: Material(
-              color: night ? const Color(0xff242427) : Colors.white,
-              elevation: 22,
-              shadowColor: const Color(0x66303850),
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(13),
-                side: BorderSide(color: night ? Colors.white24 : Colors.white),
-              ),
-              child: SizedBox(
-                width: width,
-                height: height,
-                child: Column(
-                  children: [
-                    GestureDetector(
-                      onDoubleTap: zoom,
-                      onPanUpdate: (e) =>
-                          setState(() => offset = constrain(offset + e.delta)),
-                      child: Container(
-                        height: 44,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: night
-                              ? const Color(0xff303034)
-                              : const Color(0xffefeff0),
-                          border: const Border(
-                            bottom: BorderSide(color: Color(0x14000000)),
-                          ),
-                        ),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: _TrafficLights(
-                                dots: [
-                                  _TrafficDot(
-                                    label: _ui(context, '关闭'),
-                                    color: const Color(0xffff6059),
-                                    glyph: '×',
-                                    action: close,
-                                  ),
-                                  _TrafficDot(
-                                    label: _ui(context, '最小化'),
-                                    color: const Color(0xffffbd2e),
-                                    glyph: '−',
-                                    action: close,
-                                  ),
-                                  _TrafficDot(
-                                    label: _ui(
-                                      context,
-                                      zoomed ? '还原窗口' : '最大化',
-                                    ),
-                                    color: const Color(0xff28c840),
-                                    glyph: '+',
-                                    action: zoom,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            _UiLabel(
-                              '设置',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: night
-                                    ? Colors.white70
-                                    : const Color(0xff595960),
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                                onPressed: close,
-                                child: const _UiLabel('完成'),
-                              ),
-                            ),
-                          ],
-                        ),
+        _MacPanelWindow(
+          title: _ui(context, '设置'),
+          size: const Size(680, 556),
+          trailing: TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const _UiLabel('完成'),
+          ),
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final width = c.maxWidth;
+              return Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      key: ValueKey(general),
+                      padding: EdgeInsets.fromLTRB(
+                        width < 540 ? 18 : 36,
+                        28,
+                        width < 540 ? 18 : 36,
+                        12,
                       ),
-                    ),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        key: ValueKey(general),
-                        padding: EdgeInsets.fromLTRB(
-                          width < 540 ? 18 : 36,
-                          28,
-                          width < 540 ? 18 : 36,
-                          12,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _UiLabel(
-                              general ? '通用设置' : '桌面与外观',
-                              style: const TextStyle(
-                                fontSize: 23,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            if (general)
-                              ..._generalSettings(app)
-                            else
-                              ..._appearanceSettings(app, appearance),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          TextButton.icon(
-                            onPressed: () => setState(() => general = !general),
-                            icon: Icon(
-                              general
-                                  ? Icons.arrow_back_ios_new
-                                  : Icons.tune_rounded,
-                              size: 15,
+                          _UiLabel(
+                            general ? '通用设置' : '桌面与外观',
+                            style: const TextStyle(
+                              fontSize: 23,
+                              fontWeight: FontWeight.w700,
                             ),
-                            label: _UiLabel(general ? '桌面与外观' : '通用设置'),
                           ),
-                          const Spacer(),
-                          if (!general)
-                            Flexible(
-                              child: TextButton(
-                                onPressed:
-                                    widget.api == null || widget.server == null
-                                    ? () => setState(() => general = true)
-                                    : _openMcp,
-                                child: const _UiLabel('AI 访问密钥（MCP）'),
-                              ),
-                            ),
+                          if (general)
+                            ..._generalSettings(app)
+                          else
+                            ..._appearanceSettings(app, appearance),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
+                    child: Row(
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => setState(() => general = !general),
+                          icon: Icon(
+                            general
+                                ? Icons.arrow_back_ios_new
+                                : Icons.tune_rounded,
+                            size: 15,
+                          ),
+                          label: _UiLabel(general ? '桌面与外观' : '通用设置'),
+                        ),
+                        const Spacer(),
+                        if (!general)
+                          Flexible(
+                            child: TextButton(
+                              onPressed:
+                                  widget.api == null || widget.server == null
+                                  ? () => setState(() => general = true)
+                                  : _openMcp,
+                              child: const _UiLabel('AI 访问密钥（MCP）'),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ],
@@ -609,8 +521,10 @@ const _englishLabels = <String, String>{
   '请使用有效的管理员账号登录。': 'Sign in with a valid administrator account.',
   '服务端尚未配置管理员账号': 'No administrator account is configured on this server.',
   '认证尝试过多，请五分钟后重试': 'Too many attempts. Try again in five minutes.',
-  '管理员会话已失效，已切换为普通用户。': 'Administrator session expired. You are now a regular user.',
-  '已切换为普通用户，服务端未确认注销。': 'Switched to regular user. The server did not confirm sign-out.',
+  '管理员会话已失效，已切换为普通用户。':
+      'Administrator session expired. You are now a regular user.',
+  '已切换为普通用户，服务端未确认注销。':
+      'Switched to regular user. The server did not confirm sign-out.',
   '我的服务器': 'My servers',
   '系统配置': 'System configuration',
   '文件管理': 'Files',

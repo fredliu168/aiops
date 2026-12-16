@@ -222,29 +222,6 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
         _DesktopLayout._apps
             .firstWhere((a) => a.section == window.section)
             .title;
-    // 三个交通灯按钮：鼠标移到这一组上时才显示 × − +（和 macOS 一样）。
-    final lights = _TrafficLights(
-      dots: [
-        _TrafficDot(
-          label: _ui(context, '关闭'),
-          color: const Color(0xffff6059),
-          glyph: '×',
-          action: () => setState(() => windows.remove(window)),
-        ),
-        _TrafficDot(
-          label: _ui(context, '最小化'),
-          color: const Color(0xffffbd2e),
-          glyph: '−',
-          action: () => setState(() => window.minimized = true),
-        ),
-        _TrafficDot(
-          label: _ui(context, window.maximized ? '还原窗口' : '最大化'),
-          color: const Color(0xff28c840),
-          glyph: '+',
-          action: () => setState(() => window.maximized = !window.maximized),
-        ),
-      ],
-    );
 
     /// 最大化状态下开始拖动：先还原成普通窗口。
     ///
@@ -258,136 +235,56 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       });
     }
 
-    final content = Container(
+    final panel = _DesktopWindowTitleScope(
+      onTitleChanged: (title) {
+        if (!mounted ||
+            !windows.contains(window) ||
+            window.pageTitle == title) {
+          return;
+        }
+        setState(() => window.pageTitle = title);
+      },
+      child: widget.builder(window.section),
+    );
+    final content = _MacWindowFrame(
       key: ValueKey('desktop-window-${window.id}'),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: windows.last == window
-              ? Colors.white.withValues(alpha: .8)
-              : Colors.white.withValues(alpha: .35),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: .22),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-        ],
+      titleKey: ValueKey('window-title-${window.id}'),
+      title: Text(_ui(context, title)),
+      active: windows.last == window,
+      zoomed: window.maximized,
+      onClose: () => setState(() => windows.remove(window)),
+      onMinimize: () => setState(() => window.minimized = true),
+      onZoom: () => setState(() => window.maximized = !window.maximized),
+      onMoveStart: () {
+        focus(window);
+        restoreForDrag();
+      },
+      onMove: (delta) => setState(() {
+        window.rect = fitted(window.rect.shift(delta), size);
+      }),
+      trailing: IconButton(
+        tooltip: _ui(context, '新建窗口'),
+        icon: const Icon(Icons.add, size: 17),
+        onPressed: () => open(window.section, duplicate: true),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Column(
-          children: [
-            Container(
-              key: ValueKey('window-title-${window.id}'),
-              height: 43,
-              decoration: BoxDecoration(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0xff303034)
-                    : const Color(0xffefeff0),
-                border: const Border(
-                  bottom: BorderSide(color: Color(0x14000000)),
+      // The native browser handles its own scrolling and selection gestures.
+      child: window.section == 'browser'
+          ? panel
+          : LayoutBuilder(
+              builder: (_, c) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: max(900, c.maxWidth),
+                  height: c.maxHeight,
+                  child: SingleChildScrollView(
+                    child: SizedBox(
+                      height: max(500, c.maxHeight),
+                      child: panel,
+                    ),
+                  ),
                 ),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                children: [
-                  lights,
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      // 双击标题栏切换最大化。
-                      onDoubleTap: () =>
-                          setState(() => window.maximized = !window.maximized),
-                      onPanStart: (_) {
-                        focus(window);
-                        restoreForDrag();
-                      },
-                      onPanUpdate: (event) => setState(
-                        () => window.rect = fitted(
-                          window.rect.shift(event.delta),
-                          size,
-                        ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          _ui(context, title),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color:
-                                Theme.of(context).brightness == Brightness.dark
-                                ? const Color(0xffceced4)
-                                : const Color(0xff58585f),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 72,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: IconButton(
-                        tooltip: _ui(context, '新建窗口'),
-                        icon: const Icon(Icons.add, size: 17),
-                        onPressed: () => open(window.section, duplicate: true),
-                      ),
-                    ),
-                  ),
-                ],
               ),
             ),
-            // Native browser handles its own scrolling and text-selection drags.
-            if (window.section == 'browser')
-              Expanded(
-                child: _DesktopWindowTitleScope(
-                  onTitleChanged: (title) {
-                    if (!mounted ||
-                        !windows.contains(window) ||
-                        window.pageTitle == title) {
-                      return;
-                    }
-                    setState(() => window.pageTitle = title);
-                  },
-                  child: widget.builder(window.section),
-                ),
-              )
-            else
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (_, c) => SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: max(900, c.maxWidth),
-                      height: c.maxHeight,
-                      child: SingleChildScrollView(
-                        child: SizedBox(
-                          height: max(500, c.maxHeight),
-                          child: _DesktopWindowTitleScope(
-                            onTitleChanged: (title) {
-                              if (!mounted ||
-                                  !windows.contains(window) ||
-                                  window.pageTitle == title) {
-                                return;
-                              }
-                              setState(() => window.pageTitle = title);
-                            },
-                            child: widget.builder(window.section),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
     return Positioned(
       key: ValueKey(window.id),
@@ -535,80 +432,6 @@ class _DiagonalResizeSession extends MouseCursorSession {
 
   @override
   void dispose() {}
-}
-
-/// 一个交通灯按钮的外观与行为。
-class _TrafficDot {
-  const _TrafficDot({
-    required this.label,
-    required this.color,
-    required this.glyph,
-    required this.action,
-  });
-
-  final String label;
-  final Color color;
-  final String glyph;
-  final VoidCallback action;
-}
-
-/// 窗口左上角的三个交通灯按钮。
-///
-/// 只在鼠标进入这一组时显示 × − +，移开就隐藏，和 macOS 的观感一致。
-class _TrafficLights extends StatefulWidget {
-  const _TrafficLights({required this.dots});
-  final List<_TrafficDot> dots;
-  @override
-  State<_TrafficLights> createState() => _TrafficLightsState();
-}
-
-class _TrafficLightsState extends State<_TrafficLights> {
-  bool hovering = false;
-
-  @override
-  Widget build(BuildContext context) => MouseRegion(
-    onEnter: (_) => setState(() => hovering = true),
-    onExit: (_) => setState(() => hovering = false),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final dot in widget.dots)
-          Tooltip(
-            message: dot.label,
-            child: InkResponse(
-              onTap: dot.action,
-              radius: 14,
-              child: SizedBox(
-                width: 24,
-                height: 30,
-                child: Center(
-                  child: Container(
-                    width: 12,
-                    height: 12,
-                    decoration: BoxDecoration(
-                      color: dot.color,
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: hovering
-                        ? Text(
-                            dot.glyph,
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 1,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.black.withValues(alpha: .55),
-                            ),
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    ),
-  );
 }
 
 class _DesktopWindowTitleScope extends InheritedWidget {

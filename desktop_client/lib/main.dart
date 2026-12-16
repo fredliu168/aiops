@@ -65,6 +65,7 @@ part 'files_panel.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'settings.dart';
+part 'about_content.dart';
 part 'account.dart';
 part 'mcp_panel.dart';
 part 'system_panel.dart';
@@ -78,6 +79,7 @@ part 'network_panel.dart';
 part 'archive_panel.dart';
 part 'excel_panel.dart';
 part 'mac_menu.dart';
+part 'mac_window.dart';
 part 'mac_dialog.dart';
 part 'clipboard_text_field.dart';
 part 'browser_panel.dart';
@@ -1124,10 +1126,15 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         const MacMenuEntry.divider(),
         MacMenuEntry.item(
           _ui(context, '关于'),
-          onSelected: () => showAboutDialog(
+          onSelected: () => showMacDialog<void>(
             context: context,
-            applicationName: _ui(context, '星巡 AI 智能运维'),
-            applicationIcon: const Image(image: icon, width: 48, height: 48),
+            barrierColor: Colors.transparent,
+            builder: (context) => _MacPanelWindow(
+              frameKey: const ValueKey('about-window'),
+              title: _english(context) ? 'Xingxun' : '星巡',
+              size: const Size(680, 422),
+              child: const _AboutContent(),
+            ),
           ),
         ),
       ],

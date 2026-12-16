@@ -3,17 +3,56 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
+  final bytes = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',
+  );
+
+  testWidgets('桌面图片窗口能单独最小化，Dock 恢复时保留原有状态', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({'ui.desktop': true});
+    await tester.pumpWidget(const XingxunDesktopApp());
+    await tester.pumpAndSettle();
+    final context = tester.element(
+      find.byKey(const ValueKey('desktop-surface')),
+    );
+    for (final name in ['first.png', 'second.png']) {
+      openImageFileWindow(context, name: name, path: '/$name', bytes: bytes);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    final second = find.byWidgetPredicate(
+      (w) => w is FileImageWindow && w.name == 'second.png',
+    );
+    final state = tester.state(second);
+    await tester.tap(
+      find.descendant(of: second, matching: find.byTooltip('最小化')),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(second, findsNothing);
+    expect(find.byType(FileImageWindow), findsOneWidget);
+    await tester.tap(find.byTooltip('second.png'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.state(second), same(state));
+    expect(find.byType(FileImageWindow), findsNWidgets(2));
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(find.byType(FileImageWindow), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('图片可多开、拖动移动、调整大小并独立关闭', (tester) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final bytes = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',
-    );
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -45,14 +84,21 @@ void main() {
     final second = find.byWidgetPredicate(
       (widget) => widget is FileImageWindow && widget.name == 'second.png',
     );
-    final frame = find
-        .descendant(of: second, matching: find.byType(ClipRRect))
-        .first;
+    final frame = find.descendant(
+      of: second,
+      matching: find.byKey(const ValueKey('file-window-frame')),
+    );
     final title = find.descendant(
       of: second,
       matching: find.byKey(const ValueKey('file-window-title')),
     );
     final initial = tester.getRect(frame);
+    expect(tester.getSize(title).height, 44);
+    final caption = find.descendant(
+      of: title,
+      matching: find.text('second.png'),
+    );
+    expect(tester.getCenter(caption).dx, closeTo(initial.center.dx, 1));
     await tester.dragFrom(tester.getCenter(title), const Offset(-65, -45));
     await tester.pump(const Duration(milliseconds: 300));
     final moved = tester.getRect(frame);

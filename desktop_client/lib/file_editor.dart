@@ -221,8 +221,7 @@ class _WindowKeysState extends State<_WindowKeys> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// mac 风格文件窗体外壳：左上角红点关闭、绿点最大化，标题居中，
-/// 右上角明暗切换与自定义动作，底部是路径和状态栏。
+/// 文件窗口沿用桌面窗框，保留独立配色、文件状态与编辑操作。
 class MacFileWindow extends StatelessWidget {
   const MacFileWindow({
     super.key,
@@ -268,17 +267,15 @@ class MacFileWindow extends StatelessWidget {
   /// 有未保存修改时在标题后显示星号。
   final bool modified;
 
-  static const _red = Color(0xFFFF5F57);
-  static const _green = Color(0xFF28C840);
-  static const _darkBar = Color(0xFF24262B);
   static const _darkLine = Color(0xFF34373D);
   static const _darkFoot = Color(0xFF1E2023);
-  static const _lightBar = Color(0xFFF2F3F6);
   static const _lightLine = Color(0xFFE1E6EF);
   static const _lightFoot = Color(0xFFFAFBFC);
 
   @override
   Widget build(BuildContext context) {
+    final floating = context
+        .dependOnInheritedWidgetOfExactType<_FloatingEditorScope>();
     return _WindowKeys(
       onClose: onClose,
       onSave: onSave,
@@ -286,37 +283,30 @@ class MacFileWindow extends StatelessWidget {
         large: large,
         maxWidth: maxWidth,
         maxHeight: maxHeight,
-        builder: (move) => ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: ColoredBox(
-            color: background ?? (dark ? _darkBar : Colors.white),
-            child: Column(
-              children: [
-                _titleBar(move),
-                if (error != null) _errorBar(),
-                Expanded(child: child),
-                _footer(),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _titleBar(ValueChanged<Offset> move) => Container(
-    key: const ValueKey('file-window-title'),
-    height: 48,
-    decoration: BoxDecoration(
-      color: dark ? _darkBar : _lightBar,
-      border: Border(bottom: BorderSide(color: dark ? _darkLine : _lightLine)),
-    ),
-    child: Stack(
-      children: [
-        Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 170),
-            child: Row(
+        builder: (move, width) {
+          final statusLabel = status == null || statusColor == null
+              ? null
+              : Text(
+                  status!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: statusColor,
+                  ),
+                );
+          // 窄窗口将编辑操作放在单独一行，标题和未保存标记仍然居中。
+          final compact = width < 600;
+          return _MacWindowFrame(
+            key: const ValueKey('file-window-frame'),
+            titleKey: const ValueKey('file-window-title'),
+            titleInset: compact
+                ? 80
+                : actions.length > 2
+                ? 236
+                : 156,
+            title: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
@@ -324,18 +314,12 @@ class MacFileWindow extends StatelessWidget {
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: dark ? const Color(0xFFE8EAED) : ink,
-                    ),
                   ),
                 ),
                 if (modified)
                   Text(
                     ' *',
                     style: TextStyle(
-                      fontSize: 13,
                       fontWeight: FontWeight.w700,
                       color: dark
                           ? const Color(0xFFE0A44A)
@@ -344,88 +328,65 @@ class MacFileWindow extends StatelessWidget {
                   ),
               ],
             ),
-          ),
-        ),
-        // 空白区域（标题文字之上、按钮之下）负责拖动和双击最大化，
-        // 这样点按钮不会被双击识别器抢走。
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onDoubleTap: onToggleLarge,
-            onPanUpdate: (event) => move(event.delta),
-          ),
-        ),
-        Positioned(
-          left: 12,
-          top: 0,
-          bottom: 0,
-          child: Row(
-            children: [
-              _traffic(_red, '关闭', onClose),
-              const SizedBox(width: 4),
-              _traffic(_green, large ? '还原' : '最大化', onToggleLarge),
-              if (status != null && statusColor != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 10),
-                  child: Text(
-                    status!,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: statusColor,
+            dark: dark,
+            background: background,
+            active: floating?.active ?? true,
+            zoomed: large,
+            restoreLabel: '还原',
+            onClose: onClose,
+            onMinimize: floating?.minimize,
+            onZoom: onToggleLarge,
+            onMove: move,
+            leadingAccessory: compact || statusLabel == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 68),
+                      child: statusLabel,
                     ),
                   ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!compact) ...actions,
+                IconButton(
+                  onPressed: onToggleDark,
+                  tooltip: dark ? '切换明亮模式' : '切换暗色模式',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  color: dark ? const Color(0xFFBFC4CC) : muted,
+                  icon: Icon(
+                    dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  ),
                 ),
-            ],
-          ),
-        ),
-        Positioned(
-          right: 8,
-          top: 0,
-          bottom: 0,
-          child: Row(
-            children: [
-              ...actions,
-              IconButton(
-                onPressed: onToggleDark,
-                tooltip: dark ? '切换明亮模式' : '切换暗色模式',
-                iconSize: 18,
-                visualDensity: VisualDensity.compact,
-                color: dark ? const Color(0xFFBFC4CC) : muted,
-                icon: Icon(
-                  dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _traffic(Color color, String tip, VoidCallback onTap) => Semantics(
-    button: true,
-    label: tip,
-    child: Tooltip(
-      message: tip,
-      child: InkResponse(
-        onTap: onTap,
-        radius: 16,
-        child: Padding(
-          padding: const EdgeInsets.all(5),
-          child: Container(
-            width: 13,
-            height: 13,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: color,
-              border: Border.all(color: const Color(0x14000000)),
+              ],
             ),
-          ),
-        ),
+            child: Column(
+              children: [
+                if (compact && (actions.isNotEmpty || statusLabel != null))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 3,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(child: statusLabel ?? const SizedBox.shrink()),
+                        ...actions,
+                      ],
+                    ),
+                  ),
+                if (error != null) _errorBar(),
+                Expanded(child: child),
+                _footer(),
+              ],
+            ),
+          );
+        },
       ),
-    ),
-  );
+    );
+  }
 
   Widget _errorBar() => Container(
     width: double.infinity,
@@ -953,7 +914,7 @@ class _MovableFileFrame extends StatefulWidget {
   });
   final bool large;
   final double maxWidth, maxHeight;
-  final Widget Function(ValueChanged<Offset>) builder;
+  final Widget Function(ValueChanged<Offset>, double width) builder;
   @override
   State<_MovableFileFrame> createState() => _MovableFileFrameState();
 }
@@ -1010,83 +971,78 @@ class _MovableFileFrameState extends State<_MovableFileFrame> {
             top: rect.top,
             width: rect.width,
             height: rect.height,
-            child: Material(
-              color: Colors.transparent,
-              elevation: 18,
-              borderRadius: BorderRadius.circular(12),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  widget.builder((delta) {
-                    if (!widget.large) {
-                      setState(() => normal = fit(rect.shift(delta)));
-                    }
-                  }),
-                  if (!widget.large)
-                    for (final edge in const [
-                      Alignment.topLeft,
-                      Alignment.topCenter,
-                      Alignment.topRight,
-                      Alignment.centerLeft,
-                      Alignment.centerRight,
-                      Alignment.bottomLeft,
-                      Alignment.bottomCenter,
-                      Alignment.bottomRight,
-                    ])
-                      Align(
-                        alignment: edge,
-                        child: MouseRegion(
-                          cursor: edge.x == 0
-                              ? SystemMouseCursors.resizeUpDown
-                              : edge.y == 0
-                              ? SystemMouseCursors.resizeLeftRight
-                              : _DiagonalResizeCursor(edge.x != edge.y),
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onPanUpdate: (e) => setState(() {
-                              final l = edge.x < 0
-                                  ? (rect.left + e.delta.dx).clamp(
-                                      0.0,
-                                      rect.right - min(360.0, area.width),
-                                    )
-                                  : rect.left;
-                              final t = edge.y < 0
-                                  ? (rect.top + e.delta.dy).clamp(
-                                      0.0,
-                                      rect.bottom - min(260.0, area.height),
-                                    )
-                                  : rect.top;
-                              final r = edge.x > 0
-                                  ? (rect.right + e.delta.dx).clamp(
-                                      rect.left + min(360.0, area.width),
-                                      area.width,
-                                    )
-                                  : rect.right;
-                              final b = edge.y > 0
-                                  ? (rect.bottom + e.delta.dy).clamp(
-                                      rect.top + min(260.0, area.height),
-                                      area.height,
-                                    )
-                                  : rect.bottom;
-                              normal = Rect.fromLTRB(l, t, r, b);
-                            }),
-                            child: SizedBox(
-                              width: edge.x == 0
-                                  ? max(0, rect.width - 36)
-                                  : edge.y == 0
-                                  ? 6
-                                  : 18,
-                              height: edge.y == 0
-                                  ? max(0, rect.height - 36)
-                                  : edge.x == 0
-                                  ? 6
-                                  : 18,
-                            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                widget.builder((delta) {
+                  if (!widget.large) {
+                    setState(() => normal = fit(rect.shift(delta)));
+                  }
+                }, rect.width),
+                if (!widget.large)
+                  for (final edge in const [
+                    Alignment.topLeft,
+                    Alignment.topCenter,
+                    Alignment.topRight,
+                    Alignment.centerLeft,
+                    Alignment.centerRight,
+                    Alignment.bottomLeft,
+                    Alignment.bottomCenter,
+                    Alignment.bottomRight,
+                  ])
+                    Align(
+                      alignment: edge,
+                      child: MouseRegion(
+                        cursor: edge.x == 0
+                            ? SystemMouseCursors.resizeUpDown
+                            : edge.y == 0
+                            ? SystemMouseCursors.resizeLeftRight
+                            : _DiagonalResizeCursor(edge.x != edge.y),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanUpdate: (e) => setState(() {
+                            final l = edge.x < 0
+                                ? (rect.left + e.delta.dx).clamp(
+                                    0.0,
+                                    rect.right - min(360.0, area.width),
+                                  )
+                                : rect.left;
+                            final t = edge.y < 0
+                                ? (rect.top + e.delta.dy).clamp(
+                                    0.0,
+                                    rect.bottom - min(260.0, area.height),
+                                  )
+                                : rect.top;
+                            final r = edge.x > 0
+                                ? (rect.right + e.delta.dx).clamp(
+                                    rect.left + min(360.0, area.width),
+                                    area.width,
+                                  )
+                                : rect.right;
+                            final b = edge.y > 0
+                                ? (rect.bottom + e.delta.dy).clamp(
+                                    rect.top + min(260.0, area.height),
+                                    area.height,
+                                  )
+                                : rect.bottom;
+                            normal = Rect.fromLTRB(l, t, r, b);
+                          }),
+                          child: SizedBox(
+                            width: edge.x == 0
+                                ? max(0, rect.width - 36)
+                                : edge.y == 0
+                                ? 6
+                                : 18,
+                            height: edge.y == 0
+                                ? max(0, rect.height - 36)
+                                : edge.x == 0
+                                ? 6
+                                : 18,
                           ),
                         ),
                       ),
-                ],
-              ),
+                    ),
+              ],
             ),
           ),
         ],
@@ -1101,6 +1057,8 @@ final _editorDock = ValueNotifier<int>(0);
 final _editorTitles = <OverlayEntry, String>{};
 final _editorIcons = <OverlayEntry, String>{};
 final _editorRaise = <OverlayEntry, VoidCallback>{};
+// 单独最小化的文件只在用户从 Dock 或「窗口」菜单选中它时才恢复。
+final _minimizedEditors = <OverlayEntry>{};
 
 /// 浮层编辑器是否被「点桌面」收起。收起时用 Offstage 隐藏，不销毁状态。
 final _editorsHidden = ValueNotifier<bool>(false);
@@ -1126,11 +1084,13 @@ void _closeFloatingEditors() {
 class _FloatingEditorScope extends InheritedWidget {
   const _FloatingEditorScope({
     required this.close,
+    required this.minimize,
     required this.offset,
     required this.active,
     required super.child,
   });
   final ValueChanged<bool> close;
+  final VoidCallback? minimize;
   final Offset offset;
   final bool active;
   @override
@@ -1158,17 +1118,29 @@ void _openFloatingEditor(
   );
   late OverlayEntry entry;
   var closed = false;
+  void focusPrevious() {
+    if (_activeEditor.value != entry) return;
+    _activeEditor.value = _floatingEditors.keys
+        .where((other) => !_minimizedEditors.contains(other))
+        .lastOrNull;
+  }
+
+  void minimize() {
+    if (closed || !_minimizedEditors.add(entry)) return;
+    focusPrevious();
+    entry.markNeedsBuild();
+  }
+
   void close([bool saved = false]) {
     if (closed) return;
     closed = true;
     _floatingEditors.remove(entry);
+    _minimizedEditors.remove(entry);
     _editorTitles.remove(entry);
     _editorIcons.remove(entry);
     _editorRaise.remove(entry);
     _editorDock.value++;
-    if (_activeEditor.value == entry) {
-      _activeEditor.value = _floatingEditors.keys.lastOrNull;
-    }
+    focusPrevious();
     entry.remove();
     entry.dispose();
     onClosed?.call(saved);
@@ -1178,11 +1150,20 @@ void _openFloatingEditor(
     builder: (_) => inherited.wrap(
       ValueListenableBuilder<bool>(
         valueListenable: _editorsHidden,
-        builder: (_, hidden, child) => Offstage(offstage: hidden, child: child),
+        builder: (_, hidden, child) {
+          final offstage = hidden || _minimizedEditors.contains(entry);
+          return Offstage(
+            offstage: offstage,
+            child: ExcludeFocus(excluding: offstage, child: child!),
+          );
+        },
         child: ValueListenableBuilder<OverlayEntry?>(
           valueListenable: _activeEditor,
           builder: (_, active, child) => _FloatingEditorScope(
             close: close,
+            minimize: overlay == _desktopOverlayKey.currentState
+                ? minimize
+                : null,
             offset: offset,
             active: active == entry,
             child: FocusScope(
@@ -1210,6 +1191,7 @@ void _openFloatingEditor(
   _editorIcons[entry] = iconAsset;
   _editorRaise[entry] = () {
     _showFloatingEditors();
+    if (_minimizedEditors.remove(entry)) entry.markNeedsBuild();
     overlay.rearrange([entry], below: entry);
     _activeEditor.value = entry;
   };
