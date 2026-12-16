@@ -22,6 +22,24 @@ targets:
       - path: ../web/vendor
         includes: [xterm.js, addon-fit.js, xterm.css]
         buildPhase: resources
+      - path: ../desktop_client/assets
+        includes:
+          - golden-gate-photo.png
+          - app_icon.png
+          - macos-icons/servers.png
+          - macos-icons/overview.png
+          - macos-icons/files.png
+          - macos-icons/docker.png
+          - macos-icons/shell.png
+          - macos-icons/playground.png
+          - macos-icons/folder.png
+          - macos-icons/file.png
+          - macos-icons/text.png
+          - macos-icons/image.png
+          - macos-icons/code.png
+          - macos-icons/config.png
+          - macos-icons/archive.png
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xingxun.aiops.pad

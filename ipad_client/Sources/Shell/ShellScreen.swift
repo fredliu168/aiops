@@ -66,6 +66,37 @@ struct ShellHistory {
     mutating func clear() { entries.removeAll() }
 }
 
+// Match the desktop terminal even when the surrounding window is in light mode.
+enum TerminalPalette {
+    static let background = Color(white: 30 / 255)
+    static let bar = Color(red: 37 / 255, green: 38 / 255, blue: 43 / 255)
+    static let field = Color(red: 41 / 255, green: 43 / 255, blue: 49 / 255)
+    static let line = Color(red: 52 / 255, green: 54 / 255, blue: 61 / 255)
+    static let text = Color(red: 216 / 255, green: 222 / 255, blue: 233 / 255)
+    static let secondary = Color(red: 162 / 255, green: 169 / 255, blue: 185 / 255)
+    static let green = Color(red: 122 / 255, green: 203 / 255, blue: 145 / 255)
+    static let red = Color(red: 237 / 255, green: 170 / 255, blue: 170 / 255)
+}
+
+// Keep the desktop-sized keycaps inside a larger touch target.
+struct TerminalKeyStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.footnote.monospaced())
+            .foregroundStyle(TerminalPalette.text)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 42, minHeight: 29)
+            .background(.white.opacity(configuration.isPressed ? 0.21 : 0.075),
+                        in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.09)) }
+            .opacity(enabled ? 1 : 0.45)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
+
 struct ShellScreen: View {
     let api: PadAPI?
     @State private var history = ShellHistory()
@@ -79,22 +110,24 @@ struct ShellScreen: View {
     private let samples = ["pwd", "uptime", "df -h", "hostname", "ls -lah", "cd /tmp"]
 
     var body: some View {
-        GeometryReader { geometry in
-            Group {
-                if let terminalID, let api {
-                    TerminalPane(api: api, close: { self.terminalID = nil }, reconnect: { self.terminalID = UUID() })
-                        .id(terminalID)
-                } else {
-                    VStack(spacing: 12) {
-                        header
-                        outputPanel
-                        commandBar
-                    }
+        Group {
+            if let terminalID, let api {
+                TerminalPane(api: api, close: { self.terminalID = nil }, reconnect: { self.terminalID = UUID() })
+                    .id(terminalID)
+            } else {
+                VStack(spacing: 0) {
+                    header
+                    outputPanel
+                    commandBar
                 }
             }
-            .padding(geometry.size.width < 540 ? 14 : 24)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(TerminalPalette.background)
+        .foregroundStyle(TerminalPalette.text)
+        .environment(\.colorScheme, .dark)
+        .macWindowToolbar {
+            if terminalID == nil { historyMenu }
+        }
         .task(id: pending) {
             guard let command = pending else { return }
             defer { pending = nil }
@@ -115,37 +148,47 @@ struct ShellScreen: View {
         }
     }
 
-    private var header: some View {
-        HStack {
-            Label(history.cwd ?? "主目录", systemImage: "folder")
-                .lineLimit(1).truncationMode(.middle)
-                .font(.subheadline.monospaced()).textSelection(.enabled)
-            Spacer()
-            Menu {
-                Button("返回主目录", systemImage: "house") { history.cwd = nil }
-                    .disabled(history.cwd == nil)
-                Button("清空记录", systemImage: "trash", role: .destructive) { history.clear() }
-                    .disabled(history.entries.isEmpty)
-                Section("填入历史命令") {
-                    ForEach(history.entries.reversed()) { entry in
-                        Button { draft = entry.command } label: { Text(verbatim: entry.command) }
-                    }
+    private var historyMenu: some View {
+        Menu {
+            Button("返回主目录", systemImage: "house") { history.cwd = nil }
+                .disabled(history.cwd == nil)
+            Button("清空记录", systemImage: "trash", role: .destructive) { history.clear() }
+                .disabled(history.entries.isEmpty)
+            Section("填入历史命令") {
+                ForEach(history.entries.reversed()) { entry in
+                    Button { draft = entry.command } label: { Text(verbatim: entry.command) }
                 }
-            } label: {
-                Label("命令历史", systemImage: "clock.arrow.circlepath")
-                    .labelStyle(.iconOnly).frame(width: 40, height: 44)
             }
-            if api != nil {
-                Button("连接终端", systemImage: "terminal") {
-                    editing = false
-                    terminalID = UUID()
-                }
-                .buttonStyle(.bordered).layoutPriority(1)
-            } else {
-                Label("离线演示", systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary)
-            }
+        } label: {
+            Label("命令历史", systemImage: "clock.arrow.circlepath")
         }
         .disabled(pending != nil)
+    }
+
+    private var header: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "folder.fill").foregroundStyle(Color.blue)
+            Text(history.cwd ?? "主目录").font(.footnote.monospaced())
+                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if api != nil {
+                Button {
+                    editing = false
+                    terminalID = UUID()
+                } label: {
+                    Label("连接终端", systemImage: "terminal")
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless).tint(TerminalPalette.text)
+                .disabled(pending != nil).layoutPriority(1)
+            } else {
+                Label("离线演示", systemImage: "wifi.slash").foregroundStyle(TerminalPalette.secondary)
+            }
+        }
+        .font(.footnote)
+        .padding(.horizontal, 14).frame(minHeight: 44)
+        .background(TerminalPalette.bar)
+        .overlay(alignment: .bottom) { TerminalPalette.line.frame(height: 1) }
     }
 
     private var outputPanel: some View {
@@ -153,20 +196,19 @@ struct ShellScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if history.entries.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("单次命令", systemImage: "terminal").font(.headline).foregroundStyle(.mint)
-                            Text(api == nil
-                                 ? "选择下方的示例并点执行。演示不会连接服务器。"
-                                 : "每次使用独立的 Shell，保留工作目录。使用交互式程序时请连接终端。")
-                                .font(.subheadline).foregroundStyle(.white.opacity(0.74))
-                        }
+                        Label("单次命令", systemImage: "terminal")
+                            .font(.subheadline.weight(.semibold))
+                        Text(api == nil
+                             ? "选择下方的示例并点执行。演示不会连接服务器。"
+                             : "每次使用独立的 Shell，保留工作目录。使用交互式程序时请连接终端。")
+                            .font(.footnote).foregroundStyle(TerminalPalette.secondary)
                     }
                     ForEach(history.entries) { entry in
                         commandOutput(entry).id(entry.id)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
+                .padding(14)
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: history.entries.last?.id) { _, latest in
@@ -174,15 +216,15 @@ struct ShellScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundStyle(.white)
-        .background(Color(red: 17 / 255, green: 35 / 255, blue: 51 / 255), in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func commandOutput(_ entry: ShellHistory.Entry) -> some View {
         let result = entry.result
-        return VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
-                Text(verbatim: "$ " + entry.command).foregroundStyle(.mint).textSelection(.enabled)
+                Text(verbatim: "$ " + entry.command)
+                    .fontWeight(.semibold).foregroundStyle(TerminalPalette.green)
+                    .textSelection(.enabled)
                 Spacer()
                 Button("填入命令", systemImage: "arrow.uturn.backward") { draft = entry.command }
                     .disabled(pending != nil)
@@ -192,12 +234,15 @@ struct ShellScreen: View {
                 }
                 .disabled(result.stdout.isEmpty && result.stderr.isEmpty)
             }
-            .labelStyle(.iconOnly).buttonStyle(.borderless).tint(.mint)
+            .labelStyle(.iconOnly).buttonStyle(.borderless).tint(TerminalPalette.secondary)
             output(result.stdout)
-            output(result.stderr).foregroundStyle(Color(red: 1, green: 0.65, blue: 0.58))
-            Text(result.status).font(.caption).foregroundStyle(result.code == 0 && !result.timedOut ? .mint : .orange)
+            output(result.stderr).foregroundStyle(TerminalPalette.red)
+            Text(result.status)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(result.code == 0 && !result.timedOut ? TerminalPalette.secondary : .orange)
         }
-        .font(.callout.monospaced())
+        .font(.subheadline.monospaced())
+        .lineSpacing(3)
     }
 
     @ViewBuilder
@@ -212,39 +257,51 @@ struct ShellScreen: View {
     }
 
     private var commandBar: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text("$").bold().foregroundStyle(TerminalPalette.green).accessibilityHidden(true)
+                TextField("输入命令", text: $draft, axis: .vertical)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .focused($editing).lineLimit(1...4)
+                    .padding(.vertical, 10)
+                    .accessibilityIdentifier("shell.command")
+                if pending != nil {
+                    ProgressView().controlSize(.small).frame(width: 44)
+                } else {
+                    Button {
+                        guard !empty, pending == nil else { return }
+                        editing = false
+                        pending = draft
+                    } label: {
+                        Label("执行", systemImage: "return")
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.borderless).layoutPriority(1)
+                    .accessibilityIdentifier("shell.execute")
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(empty)
+                }
+            }
+            .font(.subheadline.monospaced())
+            .padding(.horizontal, 12)
+            .background(TerminalPalette.field, in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(editing ? Color.accentColor : .white.opacity(0.14), lineWidth: editing ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+            .padding(10)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
+                HStack(spacing: 7) {
                     ForEach(samples, id: \.self) { command in
                         Button(command) { draft = command }
                     }
                 }
-                .buttonStyle(.bordered).font(.callout.monospaced())
+                .buttonStyle(TerminalKeyStyle()).padding(.horizontal, 10)
             }
-            HStack(spacing: 10) {
-                Text("$").bold().foregroundStyle(.tint).accessibilityHidden(true)
-                TextField("输入命令", text: $draft, axis: .vertical)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .focused($editing).lineLimit(1...4)
-                    .accessibilityIdentifier("shell.command")
-                if pending != nil {
-                    ProgressView().padding(.horizontal, 12)
-                } else {
-                    Button("执行", systemImage: "arrow.up") {
-                        guard !empty, pending == nil else { return }
-                        editing = false
-                        pending = draft
-                    }
-                    .accessibilityIdentifier("shell.execute")
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .labelStyle(.iconOnly).buttonBorderShape(.circle)
-                    .disabled(empty)
-                }
-            }
-            .font(.body.monospaced())
-            .padding(.leading, 16).padding(8)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+            .background(TerminalPalette.bar)
+            .overlay(alignment: .top) { TerminalPalette.line.frame(height: 1) }
         }
         .disabled(pending != nil)
     }

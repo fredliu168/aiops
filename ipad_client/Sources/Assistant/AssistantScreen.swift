@@ -12,38 +12,32 @@ struct AssistantScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { reader in
-                ScrollView {
-                    VStack(spacing: 22) {
-                        if turns.isEmpty { introduction }
-                        ForEach(turns) { turn in
-                            message(turn.text, user: turn.role == .user)
+            GeometryReader { viewport in
+                ScrollViewReader { reader in
+                    ScrollView {
+                        if turns.isEmpty {
+                            introduction
+                                .padding()
+                                .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                        } else {
+                            transcript
                         }
-                        if request != nil {
-                            if !partial.isEmpty { message(partial, user: false) }
-                            HStack {
-                                ProgressView().controlSize(.small)
-                                Text(status).font(.callout).foregroundStyle(.secondary)
-                                Spacer()
-                            }
-                        }
-                        if let error {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.red).font(.callout)
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
                     }
-                    .frame(maxWidth: 760).padding(20)
-                    .frame(maxWidth: .infinity)
+                    .onChange(of: turns.count) { _, _ in reader.scrollTo("bottom") }
+                    .onChange(of: partial) { _, _ in reader.scrollTo("bottom") }
+                    .scrollDismissesKeyboard(.interactively)
                 }
-                .onChange(of: turns.count) { _, _ in reader.scrollTo("bottom") }
-                .onChange(of: partial) { _, _ in reader.scrollTo("bottom") }
-                .scrollDismissesKeyboard(.interactively)
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(.red)
+                    .padding(.horizontal, 16)
             }
             composer
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .toolbar {
+        .background(MacStyle.surface)
+        .foregroundStyle(MacStyle.text)
+        .macWindowToolbar {
             Button("新对话", systemImage: "square.and.pencil") {
                 turns.removeAll()
                 question = ""
@@ -55,74 +49,128 @@ struct AssistantScreen: View {
     }
 
     private var introduction: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "sparkles").font(.system(size: 40)).foregroundStyle(Color.accentColor)
-            Text("想检查什么？").font(.title.bold())
+        VStack(spacing: 9) {
+            Image(desktop: "playground").resizable().scaledToFit()
+                .frame(width: 68, height: 68).accessibilityHidden(true)
+            Text("想检查什么？").font(.title2.weight(.semibold))
             Text(api == nil ? "离线演示使用示例回复，不会连接模型。" :
                  "使用服务端默认模型。发送后，问题和相关的只读诊断数据会提供给该模型。")
-                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .font(.footnote).foregroundStyle(MacStyle.secondary)
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 8) {
-                suggestion("检查主机负载和内存", icon: "memorychip")
-                suggestion("分析系统盘使用情况", icon: "internaldrive")
-                suggestion("查看备份容器的状态", icon: "shippingbox")
+            VStack(spacing: 0) {
+                suggestion("检查主机负载和内存", icon: "memorychip", color: .purple)
+                MacStyle.separator.frame(height: 1).padding(.leading, 46)
+                suggestion("分析系统盘使用情况", icon: "internaldrive", color: .blue)
+                MacStyle.separator.frame(height: 1).padding(.leading, 46)
+                suggestion("查看备份容器的状态", icon: "shippingbox", color: .cyan)
             }
-            .padding(.top, 12)
+            .frame(maxWidth: 348)
+            .background(MacStyle.canvas, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(MacStyle.separator) }
+            .padding(.top, 10)
         }
-        .frame(maxWidth: 450)
-        .padding(.top, 46)
+        .frame(maxWidth: 390)
     }
 
-    private func suggestion(_ prompt: String, icon: String) -> some View {
+    private func suggestion(_ prompt: String, icon: String, color: Color) -> some View {
         Button {
             question = prompt
             editing = true
         } label: {
-            HStack {
-                Label(prompt, systemImage: icon)
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(color)
+                    .font(.body).frame(width: 20)
+                Text(prompt).multilineTextAlignment(.leading)
                 Spacer()
-                Image(systemName: "arrow.down.left")
+                Image(systemName: "arrow.up.left")
+                    .font(.footnote).foregroundStyle(MacStyle.secondary)
             }
-            .padding().background(Color(uiColor: .secondarySystemGroupedBackground),
-                                  in: RoundedRectangle(cornerRadius: 16))
+            .font(.subheadline)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(prompt)
     }
 
-    private func message(_ text: String, user: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !user {
-                Label(api == nil ? "示例回复" : "AI 诊断", systemImage: "sparkles")
-                    .font(.subheadline.bold()).foregroundStyle(Color.accentColor)
+    private var transcript: some View {
+        VStack(spacing: 18) {
+            ForEach(turns) { turn in
+                if turn.role == .user {
+                    Text(verbatim: turn.text).textSelection(.enabled)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Color(red: 0, green: 113 / 255, blue: 227 / 255),
+                                    in: UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16,
+                                                               bottomTrailingRadius: 5, topTrailingRadius: 16))
+                        .padding(.leading, 28)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    answer(turn.text)
+                }
             }
-            Text(verbatim: text).textSelection(.enabled).lineSpacing(5)
+            if request != nil {
+                if !partial.isEmpty { answer(partial) }
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(status).font(.footnote).foregroundStyle(MacStyle.secondary)
+                    Spacer()
+                }
+            }
+            Color.clear.frame(height: 1).id("bottom")
+        }
+        .font(.subheadline).lineSpacing(4)
+        .frame(maxWidth: 760).padding(18)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func answer(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(api == nil ? "示例回复" : "AI 诊断", systemImage: "sparkles")
+                .font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor)
+            Text(verbatim: text).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding()
-        .background(user ? Color.accentColor.opacity(0.13) : Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16))
-        .frame(maxWidth: .infinity, alignment: user ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom) {
+        HStack(alignment: .bottom, spacing: 6) {
             TextField("询问服务器状态…", text: $question, axis: .vertical)
+                .font(.subheadline)
                 .lineLimit(1...5).focused($editing)
-                .padding(.leading, 10).padding(.vertical, 11)
+                .padding(.leading, 10).padding(.vertical, 12)
                 .disabled(request != nil).accessibilityIdentifier("assistant.question")
             if let request {
-                Button("停止接收", systemImage: "stop.circle.fill") { request.cancel() }
-                    .labelStyle(.iconOnly).font(.largeTitle).frame(width: 44, height: 44)
+                Button { request.cancel() } label: {
+                    Label("停止接收", systemImage: "stop.circle.fill")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .tint(MacStyle.text)
             } else {
-                Button("发送", systemImage: "arrow.up.circle.fill", action: submit)
-                    .labelStyle(.iconOnly).font(.largeTitle).frame(width: 44, height: 44)
-                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .accessibilityIdentifier("assistant.send")
+                Button(action: submit) {
+                    Label("发送", systemImage: "arrow.up.circle.fill")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityIdentifier("assistant.send")
             }
         }
-        .padding(8)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
-        .frame(maxWidth: 760).padding([.horizontal, .bottom])
+        .labelStyle(.iconOnly).font(.title).buttonStyle(.borderless)
+        .padding(5)
+        .background(MacStyle.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(editing ? Color.accentColor : MacStyle.text.opacity(0.18))
+                .allowsHitTesting(false)
+        }
+        .shadow(color: editing ? Color.accentColor.opacity(0.22) : .black.opacity(0.08),
+                radius: editing ? 2 : 4, y: editing ? 0 : 2)
+        .frame(maxWidth: 760)
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14)
     }
 
     private func submit() {

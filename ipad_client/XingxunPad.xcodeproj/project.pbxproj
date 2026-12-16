@@ -9,19 +9,37 @@
 /* Begin PBXBuildFile section */
 		01B4F83E67A4ABC04661D533 /* PadAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D92AE17B1E9A81E5C98EB83 /* PadAPI.swift */; };
 		0A9B06260F6E55B1EE9319FE /* ConnectScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F659ABE984D9E5908ABD061 /* ConnectScreen.swift */; };
+		13DE124E23527CF457D85F05 /* app_icon.png in Resources */ = {isa = PBXBuildFile; fileRef = 4B32DEDD49D4E92F0744E5D3 /* app_icon.png */; };
+		16B197C3DD3633115AB3B4CA /* text.png in Resources */ = {isa = PBXBuildFile; fileRef = 27294433FB962237E92D04C6 /* text.png */; };
 		1E3B030978FF5DE53459FB81 /* TerminalConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11D1CBB5D71C0D0764F9148 /* TerminalConnection.swift */; };
 		2ECA875B086965C5792A47A4 /* ChatTurn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E5899A08C0D9D51CD75B5EB /* ChatTurn.swift */; };
 		32741C2FD804571124E18CBA /* WorkbenchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56C5FCED14534CD188BAD19E /* WorkbenchTests.swift */; };
+		3800F945351B3A3A632BEB42 /* DesktopState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3DFE1BD0AE8E3C092E11DFB /* DesktopState.swift */; };
+		47715D569AF4F0B12BA35149 /* archive.png in Resources */ = {isa = PBXBuildFile; fileRef = 671485AE1207570DED9E1170 /* archive.png */; };
+		4BA050DE3CD508F6A7F965FB /* file.png in Resources */ = {isa = PBXBuildFile; fileRef = BC68B9565D3C1F87C6D22F08 /* file.png */; };
 		4FB831CFF4207EAB69EC7A2D /* XingxunPad.swift in Sources */ = {isa = PBXBuildFile; fileRef = B35DBC09E97DA18C0E3EDCDF /* XingxunPad.swift */; };
+		51762631375002DBF4C8CB51 /* playground.png in Resources */ = {isa = PBXBuildFile; fileRef = 39574AC2C0CE887693F1AE05 /* playground.png */; };
+		5951167DCA1B89661A0C2FEB /* image.png in Resources */ = {isa = PBXBuildFile; fileRef = 3305979733D7EC893C24D6EC /* image.png */; };
+		5A5504D6639758E85DE295B7 /* golden-gate-photo.png in Resources */ = {isa = PBXBuildFile; fileRef = CBA2516F1F40C3ADC811A503 /* golden-gate-photo.png */; };
+		6166981B7DED78E3A17335D7 /* MacWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04DCBA12C92EBF52572218BB /* MacWindow.swift */; };
 		68BAD8C68C83A9E2CEAA8ED6 /* TerminalPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0880F35EB9E63E7113769EF /* TerminalPane.swift */; };
+		68C70D8A016FA1D1A704999E /* folder.png in Resources */ = {isa = PBXBuildFile; fileRef = 6CAAAB5541B07CC04012E1D5 /* folder.png */; };
+		6C9C559269CAE3396044F63F /* code.png in Resources */ = {isa = PBXBuildFile; fileRef = F61476764A470F9A0CEFAC1E /* code.png */; };
 		6EC0384812230DB4C8D7C5C4 /* ShellScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F481AD877DBE462060F3B7A /* ShellScreen.swift */; };
+		731F82BB1C364E476D7DE3DE /* overview.png in Resources */ = {isa = PBXBuildFile; fileRef = 52AA98BA56AFA7A440FDEB82 /* overview.png */; };
 		754C28FCF5214351AEBF8C10 /* addon-fit.js in Resources */ = {isa = PBXBuildFile; fileRef = 04E8387DF4E344C1D2AF36B6 /* addon-fit.js */; };
+		75F647CCA48E061BC0614525 /* docker.png in Resources */ = {isa = PBXBuildFile; fileRef = 78D43FAA26FB82FA36DB4972 /* docker.png */; };
 		7651268754852F2EB7057586 /* PadAPITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60F9526076B83E8BF061C6DD /* PadAPITests.swift */; };
+		7E71A8AC400F27D864410048 /* DesktopStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033AEBE59D7280749C6DCAF6 /* DesktopStateTests.swift */; };
 		83CC17FDAA7B17B7CB366F24 /* Terminal.js in Resources */ = {isa = PBXBuildFile; fileRef = 95BD192C85ED2F9821C89E12 /* Terminal.js */; };
 		88941013EC746A7C5254ADEA /* OverviewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3CF11E084B9CA475EBC67D3 /* OverviewScreen.swift */; };
+		89558A7818C88EA031D17058 /* shell.png in Resources */ = {isa = PBXBuildFile; fileRef = 38B764E10BD2F0F3D871F433 /* shell.png */; };
+		8A1D900B28C8035BC6C041C1 /* servers.png in Resources */ = {isa = PBXBuildFile; fileRef = 2AEBC4C70DE365899DEFC603 /* servers.png */; };
 		9B6AD59992B50E9CA554AD3D /* MonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 567134028010C0963D099D9E /* MonitorTests.swift */; };
 		A56BDF1D23F2977E08E149F1 /* AssistantScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D84E2E60822D1C01231D8D85 /* AssistantScreen.swift */; };
 		A6ED905808161440E75E15BF /* ContainersScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B624F89978D739939311A770 /* ContainersScreen.swift */; };
+		A8D10F85CD4964538CBDD683 /* files.png in Resources */ = {isa = PBXBuildFile; fileRef = A7EBA4AD5320C936D8AEA425 /* files.png */; };
+		B70734658CCA047C63220CDD /* MacStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9C517586C1B795AD517013A /* MacStyle.swift */; };
 		BDDA7457BDB4052858FFD0B7 /* ShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA5A8283E9FCB80ACF307FB /* ShellTests.swift */; };
 		C4D0C8E2995D1D6D3A92E430 /* FilesScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18E79AFEB3E6D98020566DE3 /* FilesScreen.swift */; };
 		D59FDE045C2373080DE8B8B3 /* Terminal.html in Resources */ = {isa = PBXBuildFile; fileRef = 79943C0BC7253A773D0DC0FF /* Terminal.html */; };
@@ -30,6 +48,7 @@
 		E78E197EA8F21825AB95C54D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 00B1505C994049703CD88CD0 /* Assets.xcassets */; };
 		E962FB7347D7AE8F340719A9 /* xterm.js in Resources */ = {isa = PBXBuildFile; fileRef = 4FB923BDBEB0D4B5FBBDBA53 /* xterm.js */; };
 		F20E2FB187EDFA1EC1F5049E /* Metrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AA37D5D1DB6841B507A71C6 /* Metrics.swift */; };
+		F6757A3952673DFF501546DA /* config.png in Resources */ = {isa = PBXBuildFile; fileRef = 104AE6BB2A0750160407E7CC /* config.png */; };
 		FB1F877A186F48E26561A0ED /* WorkspaceFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162CC5F6849C423A4BFB8E70 /* WorkspaceFiles.swift */; };
 /* End PBXBuildFile section */
 
@@ -52,19 +71,32 @@
 
 /* Begin PBXFileReference section */
 		00B1505C994049703CD88CD0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		033AEBE59D7280749C6DCAF6 /* DesktopStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopStateTests.swift; sourceTree = "<group>"; };
+		04DCBA12C92EBF52572218BB /* MacWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWindow.swift; sourceTree = "<group>"; };
 		04E8387DF4E344C1D2AF36B6 /* addon-fit.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "addon-fit.js"; sourceTree = "<group>"; };
 		0A91FB919EF31333C1538791 /* xterm.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = xterm.css; sourceTree = "<group>"; };
+		104AE6BB2A0750160407E7CC /* config.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = config.png; sourceTree = "<group>"; };
 		162CC5F6849C423A4BFB8E70 /* WorkspaceFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFiles.swift; sourceTree = "<group>"; };
 		18E79AFEB3E6D98020566DE3 /* FilesScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesScreen.swift; sourceTree = "<group>"; };
 		1AA37D5D1DB6841B507A71C6 /* Metrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metrics.swift; sourceTree = "<group>"; };
 		1E5899A08C0D9D51CD75B5EB /* ChatTurn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTurn.swift; sourceTree = "<group>"; };
+		27294433FB962237E92D04C6 /* text.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = text.png; sourceTree = "<group>"; };
+		2AEBC4C70DE365899DEFC603 /* servers.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = servers.png; sourceTree = "<group>"; };
+		3305979733D7EC893C24D6EC /* image.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = image.png; sourceTree = "<group>"; };
 		36184C28DAA669637DD470D7 /* XingxunPadUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = XingxunPadUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		38B764E10BD2F0F3D871F433 /* shell.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = shell.png; sourceTree = "<group>"; };
+		39574AC2C0CE887693F1AE05 /* playground.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = playground.png; sourceTree = "<group>"; };
+		4B32DEDD49D4E92F0744E5D3 /* app_icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = app_icon.png; sourceTree = "<group>"; };
 		4FB923BDBEB0D4B5FBBDBA53 /* xterm.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = xterm.js; sourceTree = "<group>"; };
+		52AA98BA56AFA7A440FDEB82 /* overview.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = overview.png; sourceTree = "<group>"; };
 		567134028010C0963D099D9E /* MonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorTests.swift; sourceTree = "<group>"; };
 		56C5FCED14534CD188BAD19E /* WorkbenchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkbenchTests.swift; sourceTree = "<group>"; };
 		5F659ABE984D9E5908ABD061 /* ConnectScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectScreen.swift; sourceTree = "<group>"; };
 		60F9526076B83E8BF061C6DD /* PadAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadAPITests.swift; sourceTree = "<group>"; };
+		671485AE1207570DED9E1170 /* archive.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = archive.png; sourceTree = "<group>"; };
+		6CAAAB5541B07CC04012E1D5 /* folder.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = folder.png; sourceTree = "<group>"; };
 		725476191068621CFAC26544 /* XingxunPad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XingxunPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		78D43FAA26FB82FA36DB4972 /* docker.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = docker.png; sourceTree = "<group>"; };
 		79943C0BC7253A773D0DC0FF /* Terminal.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = Terminal.html; sourceTree = "<group>"; };
 		7F0D7E25C20D5160A84B3A9B /* FilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesTests.swift; sourceTree = "<group>"; };
 		8D92AE17B1E9A81E5C98EB83 /* PadAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadAPI.swift; sourceTree = "<group>"; };
@@ -73,14 +105,40 @@
 		9F481AD877DBE462060F3B7A /* ShellScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellScreen.swift; sourceTree = "<group>"; };
 		A11D1CBB5D71C0D0764F9148 /* TerminalConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalConnection.swift; sourceTree = "<group>"; };
 		A63AA0C8B93765EDDC702DDC /* XingxunPadTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = XingxunPadTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A7EBA4AD5320C936D8AEA425 /* files.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = files.png; sourceTree = "<group>"; };
 		B35DBC09E97DA18C0E3EDCDF /* XingxunPad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XingxunPad.swift; sourceTree = "<group>"; };
 		B624F89978D739939311A770 /* ContainersScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContainersScreen.swift; sourceTree = "<group>"; };
+		BC68B9565D3C1F87C6D22F08 /* file.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = file.png; sourceTree = "<group>"; };
+		C3DFE1BD0AE8E3C092E11DFB /* DesktopState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopState.swift; sourceTree = "<group>"; };
+		C9C517586C1B795AD517013A /* MacStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStyle.swift; sourceTree = "<group>"; };
+		CBA2516F1F40C3ADC811A503 /* golden-gate-photo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "golden-gate-photo.png"; sourceTree = "<group>"; };
 		D84E2E60822D1C01231D8D85 /* AssistantScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantScreen.swift; sourceTree = "<group>"; };
 		E3CF11E084B9CA475EBC67D3 /* OverviewScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewScreen.swift; sourceTree = "<group>"; };
 		F0880F35EB9E63E7113769EF /* TerminalPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPane.swift; sourceTree = "<group>"; };
+		F61476764A470F9A0CEFAC1E /* code.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = code.png; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		00B7F7810E48C838AF1A781D /* macos-icons */ = {
+			isa = PBXGroup;
+			children = (
+				671485AE1207570DED9E1170 /* archive.png */,
+				F61476764A470F9A0CEFAC1E /* code.png */,
+				104AE6BB2A0750160407E7CC /* config.png */,
+				78D43FAA26FB82FA36DB4972 /* docker.png */,
+				BC68B9565D3C1F87C6D22F08 /* file.png */,
+				A7EBA4AD5320C936D8AEA425 /* files.png */,
+				6CAAAB5541B07CC04012E1D5 /* folder.png */,
+				3305979733D7EC893C24D6EC /* image.png */,
+				52AA98BA56AFA7A440FDEB82 /* overview.png */,
+				39574AC2C0CE887693F1AE05 /* playground.png */,
+				2AEBC4C70DE365899DEFC603 /* servers.png */,
+				38B764E10BD2F0F3D871F433 /* shell.png */,
+				27294433FB962237E92D04C6 /* text.png */,
+			);
+			path = "macos-icons";
+			sourceTree = "<group>";
+		};
 		0CB122073E2F1528B8DFAF13 /* Monitor */ = {
 			isa = PBXGroup;
 			children = (
@@ -91,9 +149,21 @@
 			path = Monitor;
 			sourceTree = "<group>";
 		};
+		2488FE5C89A3CAEF88CF74AB /* assets */ = {
+			isa = PBXGroup;
+			children = (
+				4B32DEDD49D4E92F0744E5D3 /* app_icon.png */,
+				CBA2516F1F40C3ADC811A503 /* golden-gate-photo.png */,
+				00B7F7810E48C838AF1A781D /* macos-icons */,
+			);
+			name = assets;
+			path = ../desktop_client/assets;
+			sourceTree = "<group>";
+		};
 		346601D0BDAA43B9503ED8C3 = {
 			isa = PBXGroup;
 			children = (
+				2488FE5C89A3CAEF88CF74AB /* assets */,
 				648F0169448AA365B9CEA966 /* Resources */,
 				857E05ADEBE49FFBFEA9A19E /* Sources */,
 				D9A0DDD17DFF44A75EDEE0EB /* Tests */,
@@ -148,6 +218,9 @@
 			isa = PBXGroup;
 			children = (
 				5F659ABE984D9E5908ABD061 /* ConnectScreen.swift */,
+				C3DFE1BD0AE8E3C092E11DFB /* DesktopState.swift */,
+				C9C517586C1B795AD517013A /* MacStyle.swift */,
+				04DCBA12C92EBF52572218BB /* MacWindow.swift */,
 				B35DBC09E97DA18C0E3EDCDF /* XingxunPad.swift */,
 			);
 			path = App;
@@ -191,6 +264,7 @@
 		D9A0DDD17DFF44A75EDEE0EB /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				033AEBE59D7280749C6DCAF6 /* DesktopStateTests.swift */,
 				7F0D7E25C20D5160A84B3A9B /* FilesTests.swift */,
 				567134028010C0963D099D9E /* MonitorTests.swift */,
 				60F9526076B83E8BF061C6DD /* PadAPITests.swift */,
@@ -319,6 +393,21 @@
 				D59FDE045C2373080DE8B8B3 /* Terminal.html in Resources */,
 				83CC17FDAA7B17B7CB366F24 /* Terminal.js in Resources */,
 				754C28FCF5214351AEBF8C10 /* addon-fit.js in Resources */,
+				13DE124E23527CF457D85F05 /* app_icon.png in Resources */,
+				47715D569AF4F0B12BA35149 /* archive.png in Resources */,
+				6C9C559269CAE3396044F63F /* code.png in Resources */,
+				F6757A3952673DFF501546DA /* config.png in Resources */,
+				75F647CCA48E061BC0614525 /* docker.png in Resources */,
+				4BA050DE3CD508F6A7F965FB /* file.png in Resources */,
+				A8D10F85CD4964538CBDD683 /* files.png in Resources */,
+				68C70D8A016FA1D1A704999E /* folder.png in Resources */,
+				5A5504D6639758E85DE295B7 /* golden-gate-photo.png in Resources */,
+				5951167DCA1B89661A0C2FEB /* image.png in Resources */,
+				731F82BB1C364E476D7DE3DE /* overview.png in Resources */,
+				51762631375002DBF4C8CB51 /* playground.png in Resources */,
+				8A1D900B28C8035BC6C041C1 /* servers.png in Resources */,
+				89558A7818C88EA031D17058 /* shell.png in Resources */,
+				16B197C3DD3633115AB3B4CA /* text.png in Resources */,
 				DAD736BE2D159A497230CCB7 /* xterm.css in Resources */,
 				E962FB7347D7AE8F340719A9 /* xterm.js in Resources */,
 			);
@@ -331,6 +420,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7E71A8AC400F27D864410048 /* DesktopStateTests.swift in Sources */,
 				D68E7B8ABF31523CE896C41D /* FilesTests.swift in Sources */,
 				9B6AD59992B50E9CA554AD3D /* MonitorTests.swift in Sources */,
 				7651268754852F2EB7057586 /* PadAPITests.swift in Sources */,
@@ -354,7 +444,10 @@
 				2ECA875B086965C5792A47A4 /* ChatTurn.swift in Sources */,
 				0A9B06260F6E55B1EE9319FE /* ConnectScreen.swift in Sources */,
 				A6ED905808161440E75E15BF /* ContainersScreen.swift in Sources */,
+				3800F945351B3A3A632BEB42 /* DesktopState.swift in Sources */,
 				C4D0C8E2995D1D6D3A92E430 /* FilesScreen.swift in Sources */,
+				B70734658CCA047C63220CDD /* MacStyle.swift in Sources */,
+				6166981B7DED78E3A17335D7 /* MacWindow.swift in Sources */,
 				F20E2FB187EDFA1EC1F5049E /* Metrics.swift in Sources */,
 				88941013EC746A7C5254ADEA /* OverviewScreen.swift in Sources */,
 				01B4F83E67A4ABC04661D533 /* PadAPI.swift in Sources */,

@@ -3,12 +3,13 @@
 const pty = document.getElementById("pty");
 const term = new Terminal({
     cursorBlink: true,
-    fontFamily: "ui-monospace, Menlo, monospace",
+    fontFamily: "Menlo, ui-monospace, monospace",
     fontSize: 15,
     scrollback: 4000,
     theme: {
-        background: "#112333", foreground: "#e9f2fa",
-        cursor: "#61e9c8", selectionBackground: "#365574"
+        background: "#1e1e1e", foreground: "#d8dee9",
+        cursor: "#d8dee9", cursorAccent: "#1e1e1e",
+        selectionBackground: "#28558a"
     }
 });
 const fit = new FitAddon.FitAddon();

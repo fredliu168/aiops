@@ -160,8 +160,8 @@ struct TerminalPane: View {
     ]
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
                 switch controller.phase {
                 case .connecting:
                     ProgressView().controlSize(.small)
@@ -169,29 +169,35 @@ struct TerminalPane: View {
                     Spacer()
                     Button("取消", action: close)
                 case .active:
-                    Label("已连接", systemImage: "terminal").foregroundStyle(.tint)
-                    Text("\(controller.columns) × \(controller.rows)").monospacedDigit().foregroundStyle(.secondary)
+                    Circle().fill(TerminalPalette.green).frame(width: 8, height: 8)
+                    Text("已连接")
+                    Text("\(controller.columns) × \(controller.rows)")
+                        .font(.footnote.monospaced()).foregroundStyle(TerminalPalette.secondary)
                     Spacer()
-                    Button("断开", role: .destructive) { showConfirmation = true }
+                    Button("断开", systemImage: "stop.circle", role: .destructive) { showConfirmation = true }
+                        .tint(TerminalPalette.red)
                 case .ended(let message):
-                    Text(message).foregroundStyle(.secondary)
+                    Text(message).foregroundStyle(TerminalPalette.secondary)
                     Spacer()
-                    Button("重新连接", action: reconnect)
-                    Button("返回", action: close)
+                    Button("重新连接", action: reconnect).layoutPriority(1)
+                    Button("返回", action: close).layoutPriority(1)
                 }
             }
-            .font(.subheadline)
-            .buttonStyle(.bordered)
+            .font(.footnote)
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .background(TerminalPalette.bar)
+            .overlay(alignment: .bottom) { TerminalPalette.line.frame(height: 1) }
             .fixedSize(horizontal: false, vertical: true)
 
             TerminalDisplay(controller: controller)
-                .background(Color(red: 17 / 255, green: 35 / 255, blue: 51 / 255))
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(TerminalPalette.background)
                 .allowsHitTesting(controller.phase != .connecting)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
                     Button("复制", systemImage: "doc.on.doc", action: controller.copy)
                         .accessibilityHint("复制选中的文本或当前屏幕的内容")
+                    Divider().frame(height: 18)
                     Group {
                         ForEach(keys, id: \.0) { title, value in
                             Button(title) { controller.send(value) }
@@ -202,10 +208,11 @@ struct TerminalPane: View {
                     }
                     .disabled(controller.phase != .active)
                 }
-                .buttonStyle(.bordered)
-                .font(.callout.monospaced())
-                .controlSize(.large)
+                .buttonStyle(TerminalKeyStyle())
+                .padding(.horizontal, 10)
             }
+            .background(TerminalPalette.bar)
+            .overlay(alignment: .top) { TerminalPalette.line.frame(height: 1) }
         }
         .alert("断开交互终端？", isPresented: $showConfirmation) {
             Button("断开", role: .destructive, action: close)
