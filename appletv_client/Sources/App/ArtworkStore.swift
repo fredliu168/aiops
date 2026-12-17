@@ -51,6 +51,9 @@ actor ArtworkStore {
                 if !wide, let data = try? await server.smallFile(path: path, limit: 6 * 1024 * 1024),
                    let image = Self.decode(data, edge: edge) { return image }
             }
+            if !wide, let data = try? await server.smallFile(path: PosterCache.sitePath(for: movie),
+                                                              limit: PosterCache.maxBytes),
+               let image = Self.decode(data, edge: edge) { return image }
             if let url = online, let data = await Self.remoteData(for: url, server: server),
                let image = Self.decode(data, edge: edge) { return image }
             // AVPlayer cannot parse Matroska metadata or frames without transcoding.

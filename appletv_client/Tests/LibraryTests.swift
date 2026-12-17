@@ -71,6 +71,20 @@ final class LibraryTests: XCTestCase {
         }
     }
 
+    func testSitePosterCacheNameFollowsMoviePath() {
+        let movie = TVMovie(path: "Multimedia/Movie/Film.mkv", title: "Film")
+        let name = PosterCache.siteFileName(for: movie)
+        XCTAssertEqual(name.count, 68)
+        XCTAssertTrue(name.hasSuffix(".jpg"))
+        XCTAssertTrue(name.dropLast(4).allSatisfy(\.isHexDigit))
+        XCTAssertEqual(PosterCache.sitePath(for: movie), ".xingxun/posters/" + name)
+        var retitled = movie
+        retitled.title = "Another Title"
+        XCTAssertEqual(PosterCache.siteFileName(for: retitled), name)
+        let moved = TVMovie(path: "Multimedia/Movie/Other.mkv", title: "Film")
+        XCTAssertNotEqual(PosterCache.siteFileName(for: moved), name)
+    }
+
     func testLibraryCacheRoundTripAndRemoval() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }

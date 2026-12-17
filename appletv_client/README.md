@@ -73,6 +73,8 @@ Movies/
 
 匹配到的海报和宽幅背景会在后台自动下载，并缓存到服务端工作目录下的隐藏文件夹 `.xingxun/posters`。缓存按图片地址命名，同一服务器上的 Apple TV 共用；重新启动或重新扫描时会直接从 NAS 读取，不再重复向 TMDB 下载。图片只写入这个缓存目录，不改动影片所在目录。服务端不可写或图片超过 3 MiB 时仍会直接从 TMDB 加载。需要清理缓存时，可在服务器删除该隐藏文件夹。
 
+也可以把其他来源的海报预先放入同一个缓存目录，命名为 `<影片路径的 SHA-256>.jpg`（例如影片路径为 `Multimedia/Movie/Film.mkv`，就保存为 `.xingxun/posters/` 下对应摘要加 `.jpg`）。客户端显示封面时会优先使用这份海报，无需 TMDB 令牌。
+
 图片和元数据来自 [TMDB](https://www.themoviedb.org/)。This product uses the TMDB API but is not endorsed or certified by TMDB. 使用及发布前请核对 [TMDB 授权与署名要求](https://developer.themoviedb.org/docs/faq)。
 
 ## 自动字幕

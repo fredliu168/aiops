@@ -25,4 +25,17 @@ enum PosterCache {
         guard let fileName = fileName(for: remote) else { return nil }
         return directory + "/" + fileName
     }
+
+    /// Posters imported from another source can be dropped into the same cache
+    /// folder and named by the movie path. The movie file does not need to
+    /// change for the poster to be found, and the cache is shared per server.
+    static func siteFileName(for movie: TVMovie) -> String {
+        let digest = SHA256.hash(data: Data(movie.path.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return hex + ".jpg"
+    }
+
+    static func sitePath(for movie: TVMovie) -> String {
+        directory + "/" + siteFileName(for: movie)
+    }
 }
