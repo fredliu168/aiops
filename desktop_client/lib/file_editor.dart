@@ -1,7 +1,9 @@
 part of 'main.dart';
 
-/// 已知的二进制后缀：这些文件不进代码编辑器，改走图片窗口或原生预览。
-const binaryFileExtensions = {
+const _heifExtensions = {'heic', 'heif'};
+
+/// 内置图片窗口使用 Flutter 解码器，HEIC / HEIF 由系统图像解码器处理。
+const imageFileExtensions = {
   'png',
   'jpg',
   'jpeg',
@@ -9,8 +11,13 @@ const binaryFileExtensions = {
   'webp',
   'bmp',
   'wbmp',
+  ..._heifExtensions,
+};
+
+/// 已知的二进制后缀：这些文件不进代码编辑器，改走图片窗口或原生预览。
+const binaryFileExtensions = {
+  ...imageFileExtensions,
   'ico',
-  'heic',
   'tif',
   'tiff',
   'psd',
@@ -87,17 +94,6 @@ const binaryFileExtensions = {
   'parquet',
   'orc',
   'avro',
-};
-
-/// Flutter 图像解码器支持的图片后缀，可在内置窗口里直接查看。
-const imageFileExtensions = {
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'bmp',
-  'wbmp',
 };
 
 /// 按文件名挑选语法高亮规则，未知类型按纯文本处理。

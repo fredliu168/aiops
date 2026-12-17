@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingxun_desktop/main.dart';
@@ -21,6 +22,7 @@ class _ThumbnailApi extends CrossWindowApi {
   final bool modern, large;
   final previews = <String>[];
   int nanoseconds = 1720000000000000001;
+  String photo = 'photo.PNG';
   String? failure;
   final reads = <String>[];
   int modified = 1;
@@ -57,7 +59,7 @@ class _ThumbnailApi extends CrossWindowApi {
         else ...[
           {
             'kind': 'file',
-            'name': 'photo.PNG',
+            'name': photo,
             'bytes': large ? 24 * 1024 * 1024 : png.length,
             'modified': modified,
             if (modern) 'modified_ns': nanoseconds,
@@ -157,7 +159,7 @@ Future<void> _openAlbum(WidgetTester tester, _ThumbnailApi api) async {
     );
     await tester.pumpAndSettle();
   }
-  if (api.failure == null) await _expectDecoded(tester, 'photo.PNG');
+  if (api.failure == null) await _expectDecoded(tester, api.photo);
 }
 
 void main() {
@@ -227,6 +229,63 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   }, variant: platforms);
+
+  testWidgets('HEIC 可进入图库和空格预览，格式回退不影响其他文件的服务端缩略图', (tester) async {
+    // 使用已有图标验证读取路径，不依赖运行测试的机器是否安装 HEIF 解码器。
+    final api = _ThumbnailApi(_png(), modern: true)
+      ..photo = 'photo.HEIC'
+      ..failure = '不支持的图片格式';
+    await _openAlbum(tester, api);
+    await _expectDecoded(tester, api.photo);
+    expect(api.previews, ['album/photo.HEIC']);
+    expect(api.reads, ['album/photo.HEIC']);
+    expect(find.byTooltip('浏览图片'), findsOneWidget);
+    await tester.tap(find.text(api.photo));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('file-quick-look')), findsOneWidget);
+    expect(api.reads.last, 'album/photo.HEIC');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    api.reads.clear();
+    api.failure = null;
+    api.photo = 'next.jpg';
+    await tester.tap(
+      find.descendant(of: filesWindows(), matching: find.byTooltip('刷新')),
+    );
+    await tester.pumpAndSettle();
+    await _expectDecoded(tester, api.photo);
+    expect(api.previews.last, 'album/next.jpg');
+    expect(api.reads, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: platforms);
+
+  testWidgets('HEIF 缩略图遵守权限和大小限制，普通格式失败不回退', (tester) async {
+    final api = _ThumbnailApi(_png(), modern: true)
+      ..photo = 'photo.HeIf'
+      ..failure = '没有读取权限';
+    await _openAlbum(tester, api);
+    expect(api.previews, ['album/photo.HeIf']);
+    expect(api.reads, isEmpty);
+    expect(find.byTooltip('没有读取权限'), findsOneWidget);
+    api.photo = 'photo.jpg';
+    api.failure = '不支持的图片格式';
+    await tester.tap(
+      find.descendant(of: filesWindows(), matching: find.byTooltip('刷新')),
+    );
+    await tester.pumpAndSettle();
+    expect(api.previews.last, 'album/photo.jpg');
+    expect(api.reads, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    final large = _ThumbnailApi(_png(), modern: true, large: true)
+      ..photo = 'large.heif'
+      ..failure = '不支持的图片格式';
+    await _openAlbum(tester, large);
+    expect(large.previews, ['album/large.heif']);
+    expect(large.reads, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('服务端拒绝时不下载原图，刷新可重试失败的缩略图', (tester) async {
     final api = _ThumbnailApi(_png(), modern: true)..failure = '没有读取权限';

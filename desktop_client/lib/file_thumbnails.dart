@@ -98,9 +98,14 @@ class _RemoteThumbnails {
         }
         return base64Decode(data);
       } on StateError catch (error) {
-        // 只有旧服务端不识别操作时才回退。读取失败不能触发原图下载。
-        if (error.message != '请求格式无效') rethrow;
-        _legacy = true;
+        if (error.message == '请求格式无效') {
+          _legacy = true;
+        } else if (error.message != '不支持的图片格式' ||
+            !_heifExtensions.contains(path.split('.').last.toLowerCase())) {
+          rethrow;
+        }
+        // 服务器缺少 HEIF 解码器时，只对这张图走下方受限的加密读取。
+        // 权限、超时和文件损坏错误不触发原图下载，也不影响其它图片。
       }
     }
     if (!active()) throw StateError('已取消');

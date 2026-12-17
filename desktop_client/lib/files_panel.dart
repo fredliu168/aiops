@@ -1347,16 +1347,22 @@ class _FilesPanelState extends State<_FilesPanel> {
       selectionAnchor = name;
       renaming = name;
       renameController.text = name;
-      // 默认只选中主文件名，扩展名保持不动，减少误改后缀。
-      final dot = name.lastIndexOf('.');
-      final end = dot > 0 ? dot : name.length;
-      renameController.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: end,
-      );
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && renaming == name) renameFocus.requestFocus();
+      if (!mounted || renaming != name) return;
+      renameFocus.requestFocus();
+      // 通过挂载后的编辑器选中主文件名，让 macOS 首次右键也能显示文本菜单。
+      final dot = name.lastIndexOf('.');
+      final selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: dot > 0 ? dot : name.length,
+      );
+      renameFocus.context
+          ?.findAncestorStateOfType<EditableTextState>()
+          ?.userUpdateTextEditingValue(
+            renameController.value.copyWith(selection: selection),
+            SelectionChangedCause.keyboard,
+          );
     });
   }
 
@@ -1413,6 +1419,7 @@ class _FilesPanelState extends State<_FilesPanel> {
           controller: renameController,
           focusNode: renameFocus,
           autofocus: true,
+          selectAllOnFocus: false,
           style: const TextStyle(fontSize: 13),
           decoration: InputDecoration(
             isDense: true,
@@ -1963,6 +1970,8 @@ class _FilesPanelState extends State<_FilesPanel> {
     required bool dir,
     required bool editable,
   }) async {
+    // 右键按住时行的手势可能先于文本框响应，避免文件菜单盖住选区菜单。
+    if (parent == path && renaming == name) return;
     if (relativeToWorkspace(parent) == null || busy) return;
     final picked = await showMacMenu<String>(
       context: context,
@@ -2679,13 +2688,12 @@ class _FilesPanelState extends State<_FilesPanel> {
     if (_quickLookFiles(event)) return KeyEventResult.handled;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final keyboard = HardwareKeyboard.instance;
-    // 不接管正在编辑的路径、搜索词或文件名。
-    if (defaultTargetPlatform == TargetPlatform.windows &&
-        !busy &&
-        renaming == null &&
+    final editing =
+        renaming != null ||
         FocusManager.instance.primaryFocus?.context
-                ?.findAncestorWidgetOfExactType<EditableText>() ==
-            null) {
+                ?.findAncestorWidgetOfExactType<EditableText>() !=
+            null;
+    if (defaultTargetPlatform == TargetPlatform.windows && !busy && !editing) {
       final action = switch ((
         event.logicalKey,
         keyboard.isControlPressed,
@@ -2724,6 +2732,8 @@ class _FilesPanelState extends State<_FilesPanel> {
         return KeyEventResult.handled;
       }
     }
+    // 让文本框处理回车和复制粘贴，避免改名时下载文件或触发粘贴上传。
+    if (editing) return KeyEventResult.ignored;
     final plain =
         !keyboard.isMetaPressed &&
         !keyboard.isControlPressed &&
@@ -2731,9 +2741,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     if (plain &&
         (event.logicalKey == LogicalKeyboardKey.enter ||
             event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-      if (renaming != null || selected.length != 1) {
-        return KeyEventResult.ignored;
-      }
+      if (selected.length != 1) return KeyEventResult.ignored;
       final name = selected.single;
       final row = rows.where((e) => e['name'] == name).firstOrNull;
       if (row == null) return KeyEventResult.ignored;
@@ -2947,14 +2955,10 @@ class _FilesPanelState extends State<_FilesPanel> {
   }
 
   (IconData, String) _fileCategory(String ext) => switch (ext) {
-    'jpg' ||
-    'jpeg' ||
-    'png' ||
-    'gif' ||
-    'bmp' ||
-    'webp' ||
-    'svg' ||
-    'heic' => (Icons.image_outlined, '图片'),
+    _ when imageFileExtensions.contains(ext) || ext == 'svg' => (
+      Icons.image_outlined,
+      '图片',
+    ),
     _ when audioExtensions.contains(ext) => (Icons.audiotrack, '音频'),
     'mp4' || 'mov' || 'mkv' || 'avi' || 'webm' => (Icons.movie_outlined, '视频'),
     'pdf' => (Icons.picture_as_pdf, 'PDF'),
