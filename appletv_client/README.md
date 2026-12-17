@@ -76,21 +76,21 @@ Movies/
 
 也可以把其他来源的海报预先放入同一个缓存目录，命名为 `<影片路径的 SHA-256>.jpg`（例如影片路径为 `Multimedia/Movie/Film.mkv`，就保存为 `.xingxun/posters/` 下对应摘要加 `.jpg`）。客户端显示封面时会优先使用这份海报，无需 TMDB 令牌。
 
-影片分类同样可以从服务端缓存补充：在 `.xingxun/metadata.json` 中按影片路径写入 `genres`，例如：
+影片名称、分类和 IMDb 编号同样可以从服务端缓存补充：在 `.xingxun/metadata.json` 中按影片路径写入 `title`、`genres` 和 `imdb`，例如：
 
 ```json
-{"version":1,"movies":{"Multimedia/Movie/Film.mkv":{"genres":["电影","剧情","科幻"]}}}
+{"version":1,"movies":{"Multimedia/Movie/Film.mkv":{"title":"星际穿越 Interstellar","genres":["电影","剧情","科幻"],"imdb":"tt0816692"}}}
 ```
 
-每次扫描或刷新片库时会读取该文件，并与 NFO、目录标签和 TMDB 匹配得到的分类合并。分类只影响影片库筛选，不会改动服务器上的影片文件。
+每次扫描或刷新片库时会读取该文件；`title` 用于修订影片显示名称，`imdb` 用于字幕匹配，`genres` 与 NFO、目录标签和 TMDB 匹配得到的分类合并。名称和分类只影响影片库显示，不会改动服务器上的影片文件。
 
 图片和元数据来自 [TMDB](https://www.themoviedb.org/)。This product uses the TMDB API but is not endorsed or certified by TMDB. 使用及发布前请核对 [TMDB 授权与署名要求](https://developer.themoviedb.org/docs/faq)。
 
 ### 自动同步新增影片的分类和海报
 
-`Tools/site-sync.mjs` 可以定时扫描服务端片库：发现 `.xingxun/metadata.json` 中还没有记录的新影片时，使用本地配置的站点账号搜索，把分类写回该文件，并把海报下载到 `.xingxun/posters`。没有新影片时不会启动浏览器。
+`Tools/site-sync.mjs` 可以定时扫描服务端片库：发现 `.xingxun/metadata.json` 中还没有记录的新影片时，使用本地配置的站点账号搜索，把名称、分类和 IMDb 编号写回该文件，把海报下载到 `.xingxun/posters`，并从 The Subtitle Database 查找中文字幕缓存到 `.xingxun/subtitles`。没有新影片时不会启动浏览器，但仍会检查缺少字幕缓存的影片。
 
-运行前在 `Tools` 目录执行 `npm install`，并准备一个本地 JSON 配置文件（不要提交到仓库），字段包括 `siteBase`、`username`、`password`、`serverBase`、`keyFile`、`rootFolder`、`metadataPath`、`posterDir` 和 `chrome`。例如：
+运行前在 `Tools` 目录执行 `npm install`，并准备一个本地 JSON 配置文件（不要提交到仓库），字段包括 `siteBase`、`username`、`password`、`serverBase`、`keyFile`、`rootFolder`、`metadataPath`、`posterDir` 和 `chrome`；可选 `subtitleDir`、`subtitleStatePath`、`subtitleBase`。例如：
 
 ```sh
 cd Tools
@@ -98,7 +98,7 @@ npm install
 node site-sync.mjs --config "$HOME/Library/Application Support/Xingxun/site-sync.json"
 ```
 
-需要系统已安装 Google Chrome。服务端使用私有 CA 时，启动前设置 `NODE_EXTRA_CA_CERTS` 指向服务端的 `rootCA.pem`。在 macOS 上可以用 LaunchAgent 每 5 分钟运行一次，这样新增影片扫描后会自动补齐分类和海报。
+需要系统已安装 Google Chrome。服务端使用私有 CA 时，启动前设置 `NODE_EXTRA_CA_CERTS` 指向服务端的 `rootCA.pem`。在 macOS 上可以用 LaunchAgent 每 5 分钟运行一次，这样新增影片扫描后会自动补齐名称、分类、海报和字幕。
 
 ## 自动字幕
 
@@ -106,9 +106,9 @@ node site-sync.mjs --config "$HOME/Library/Application Support/Xingxun/site-sync
 
 1. 服务端隐藏缓存目录 `.xingxun/subtitles` 中这部影片之前下载的字幕。
 2. 影片所在目录的同名外挂字幕，支持 SRT、ASS、SSA 和 WebVTT，例如 `电影.mkv` 对应的 `电影.srt`、`电影.zh.srt`、`电影.chs&eng.ass`。优先选择简体中文或中英双语版本。
-3. 通过 [The Subtitle Database](https://thesubtitledb.org) 按 TMDB 编号、发布名和片名自动下载匹配字幕。优先中文和双语字幕；下载结果会转换为 WebVTT 并缓存到服务端 `.xingxun/subtitles`，之后直接从 NAS 读取。
+3. 通过 [The Subtitle Database](https://thesubtitledb.org) 按 IMDb 编号、TMDB 编号、发布名和片名自动下载匹配字幕。逐种语言查询，优先中文和双语字幕；下载结果会转换为 WebVTT 并缓存到服务端 `.xingxun/subtitles`，之后直接从 NAS 读取。Mac 上的同步工具也会在后台提前为影片补上这份缓存。
 
-字幕默认显示，可在播放器菜单的「字幕」中关闭或重新打开。在线查询只发送片名、年份、文件名和 TMDB 编号，不会发送服务器地址或连接密钥。没有网络、服务端不可写或找不到匹配时不会显示字幕，也不影响播放。MKV 内嵌字幕暂不读取；需要字幕时请使用同名外挂字幕或在线下载。
+字幕默认显示，可在播放器菜单的「字幕」中关闭或重新打开。在线查询只发送片名、年份、文件名、IMDb 和 TMDB 编号，不会发送服务器地址或连接密钥。没有网络、服务端不可写或找不到匹配时不会显示字幕，也不影响播放。MKV 内嵌字幕暂不读取；需要字幕时请使用同名外挂字幕或在线下载。
 
 ## 开发
 

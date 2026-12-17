@@ -88,21 +88,26 @@ final class LibraryTests: XCTestCase {
     func testServerMetadataAddsGenresByMoviePath() throws {
         let data = Data("""
             {"version":1,"movies":{
-              "Movies/A.mkv":{"genres":["电影","剧情","科幻"]},
+              "Movies/A.mkv":{"title":"星际穿越 Interstellar","genres":["电影","剧情","科幻"]},
               "Movies/B.mkv":{"genres":["动作"]},
-              "Movies/C.mkv":{"genres":[]}
+              "Movies/C.mkv":{"genres":[]},
+              "Movies/D.mkv":{"title":"只有片名"}
             }}
             """.utf8)
         let metadata = try JSONDecoder().decode(ServerMetadata.self, from: data)
         let a = TVMovie(path: "Movies/A.mkv", title: "A", genres: ["未分类"])
         let b = TVMovie(path: "Movies/B.mkv", title: "B", genres: ["电视剧"])
         let c = TVMovie(path: "Movies/C.mkv", title: "C")
+        let d = TVMovie(path: "Movies/D.mkv", title: "D", genres: ["动作"])
         let other = TVMovie(path: "Movies/Other.mkv", title: "Other")
-        let result = metadata.applying(to: [a, b, c, other])
+        let result = metadata.applying(to: [a, b, c, d, other])
+        XCTAssertEqual(result[0].title, "星际穿越 Interstellar")
         XCTAssertEqual(result[0].genres, ["电影", "剧情", "科幻"])
         XCTAssertEqual(result[1].genres, ["电视剧", "动作"])
         XCTAssertEqual(result[2].genres, [])
-        XCTAssertEqual(result[3].genres, [])
+        XCTAssertEqual(result[3].title, "只有片名")
+        XCTAssertEqual(result[3].genres, ["动作"])
+        XCTAssertEqual(result[4].title, "Other")
         let future = try JSONDecoder().decode(ServerMetadata.self,
                                               from: Data(#"{"version":99,"movies":{"Movies/A.mkv":{"genres":["动作"]}}}"#.utf8))
         XCTAssertEqual(future.applying(to: [a]), [a])

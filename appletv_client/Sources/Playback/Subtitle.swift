@@ -225,22 +225,32 @@ enum SubtitleOnline {
     static func lookupURLs(for movie: TVMovie, apiBase: URL = baseURL) -> [URL] {
         let drill = seasonEpisode(for: movie).map { "/season/\($0.0)/episode/\($0.1)" } ?? ""
         let isSeries = movie.seriesTitle != nil
-        var urls: [URL] = []
+        var tiers: [(path: String, query: [URLQueryItem])] = []
+        if let imdb = movie.imdbID?.lowercased(),
+           imdb.range(of: #"^tt\d{6,9}$"#, options: .regularExpression) != nil {
+            tiers.append(("/v1/by-imdb/\(imdb)\(drill)", []))
+        }
         if let tmdb = movie.tmdbID {
             let path = isSeries ? "/v1/by-tmdb/tv/\(tmdb)\(drill)" : "/v1/by-tmdb/movie/\(tmdb)"
-            if let url = makeURL(apiBase, path: path, query: paging()) { urls.append(url) }
+            tiers.append((path, []))
         }
         let stem = ((movie.path as NSString).lastPathComponent as NSString).deletingPathExtension
-        if !stem.isEmpty,
-           let url = makeURL(apiBase, path: "/v1/by-releasename\(drill)",
-                             query: paging() + [URLQueryItem(name: "release", value: stem)]) {
-            urls.append(url)
+        if !stem.isEmpty {
+            tiers.append(("/v1/by-releasename\(drill)", [URLQueryItem(name: "release", value: stem)]))
         }
         let title = movie.seriesTitle ?? movie.title
-        if !title.isEmpty,
-           let url = makeURL(apiBase, path: "/v1/by-title\(drill)",
-                             query: paging() + [URLQueryItem(name: "q", value: title)]) {
-            urls.append(url)
+        if !title.isEmpty {
+            tiers.append(("/v1/by-title\(drill)", [URLQueryItem(name: "q", value: title)]))
+        }
+        var urls: [URL] = []
+        // One request per language keeps Chinese ahead of English; a combined
+        // lang list is sorted by the API and can fill the limit with English.
+        for language in ["zh", "ze", "zt", "en"] {
+            for tier in tiers {
+                if let url = makeURL(apiBase, path: tier.path, query: paging(language: language) + tier.query) {
+                    urls.append(url)
+                }
+            }
         }
         return urls
     }
@@ -249,6 +259,7 @@ enum SubtitleOnline {
         guard let lookup = try? JSONDecoder().decode(Lookup.self, from: data),
               let title = lookup.title, let name = title.name, !name.isEmpty,
               let items = lookup.subtitles?.items else { return nil }
+        guard titleMatches(name, movie: movie) else { return nil }
         let expected = movie.seriesTitle == nil ? "movie" : "tv"
         if let type = title.media_type?.lowercased(), type != expected { return nil }
         if let year = movie.year, let found = title.year, abs(year - found) > 1 { return nil }
@@ -298,8 +309,8 @@ enum SubtitleOnline {
         return nil
     }
 
-    private static func paging() -> [URLQueryItem] {
-        [URLQueryItem(name: "lang", value: "zh,ze,zt,en"),
+    private static func paging(language: String) -> [URLQueryItem] {
+        [URLQueryItem(name: "lang", value: language),
          URLQueryItem(name: "limit", value: "20"),
          URLQueryItem(name: "client", value: client)]
     }
@@ -337,5 +348,56 @@ enum SubtitleOnline {
         }
         if current.count >= 2 { tokens.insert(current) }
         return tokens
+    }
+
+    private static let stopWords: Set<String> = [
+        "the", "a", "an", "of", "and", "or", "in", "on", "to", "you", "i", "my", "your",
+        "is", "for", "with", "at", "by", "from", "this", "that", "are", "it"
+    ]
+
+    private static func titleTokens(_ text: String) -> Set<String> {
+        var tokens = Set<String>()
+        var current = ""
+        for character in text.lowercased() {
+            if character.isLetter || character.isNumber {
+                current.append(character)
+            } else if !current.isEmpty {
+                if current.count >= 2 { tokens.insert(current) }
+                current = ""
+            }
+        }
+        if current.count >= 2 { tokens.insert(current) }
+        return tokens
+    }
+
+    private static func compactTitle(_ text: String) -> String {
+        text.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// A release-name lookup can resolve to the wrong movie. Require the
+    /// returned title to resemble the movie title or the file name before
+    /// accepting its subtitles.
+    private static func titleMatches(_ name: String, movie: TVMovie) -> Bool {
+        let candidateCompact = compactTitle(name)
+        let candidateTokens = titleTokens(name).subtracting(stopWords)
+        guard candidateCompact.count >= 2 else { return false }
+        let names = [
+            movie.title,
+            movie.seriesTitle ?? "",
+            ((movie.path as NSString).lastPathComponent as NSString).deletingPathExtension
+        ].filter { !$0.isEmpty }
+        for known in names {
+            let knownCompact = compactTitle(known)
+            if knownCompact.count >= 2
+                && (knownCompact.contains(candidateCompact) || candidateCompact.contains(knownCompact)) {
+                return true
+            }
+            let knownTokens = titleTokens(known).subtracting(stopWords)
+            if !knownTokens.isEmpty, !candidateTokens.isEmpty {
+                let overlap = knownTokens.intersection(candidateTokens).count
+                if overlap >= min(2, knownTokens.count) { return true }
+            }
+        }
+        return false
     }
 }

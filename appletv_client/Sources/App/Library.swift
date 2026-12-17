@@ -198,6 +198,7 @@ final class Library: ObservableObject {
                           old.revision == movie.revision else { return movie }
                     var copy = movie
                     copy.tmdbID = old.tmdbID
+                    copy.imdbID = old.imdbID
                     copy.remotePoster = old.remotePoster
                     copy.remoteBackdrop = old.remoteBackdrop
                     return copy
@@ -312,6 +313,7 @@ final class Library: ObservableObject {
                 let old = updated[index]
                 if old.revision == movie.revision {
                     movie.tmdbID = old.tmdbID
+                    movie.imdbID = old.imdbID
                     movie.remotePoster = old.remotePoster
                     movie.remoteBackdrop = old.remoteBackdrop
                 }

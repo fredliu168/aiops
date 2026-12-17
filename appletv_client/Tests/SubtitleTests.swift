@@ -83,13 +83,19 @@ final class SubtitleTests: XCTestCase {
         let movie = TVMovie(path: "Movies/The.Matrix.1999.1080p.BluRay.x264.mkv",
                             title: "The Matrix", year: 1999, bytes: 1, modified: 2, tmdbID: 603)
         let urls = SubtitleOnline.lookupURLs(for: movie)
-        XCTAssertEqual(urls.count, 3)
+        XCTAssertEqual(urls.count, 12)
         XCTAssertEqual(urls[0].path, "/v1/by-tmdb/movie/603")
         XCTAssertEqual(urls[1].path, "/v1/by-releasename")
         XCTAssertEqual(urls[2].path, "/v1/by-title")
+        XCTAssertEqual(urls[3].path, "/v1/by-tmdb/movie/603")
+        for (index, language) in ["zh", "ze", "zt", "en"].enumerated() {
+            let query = try XCTUnwrap(URLComponents(url: urls[index * 3], resolvingAgainstBaseURL: false)?
+                .queryItems)
+            XCTAssertEqual(query.first { $0.name == "lang" }?.value, language)
+        }
         let release = try XCTUnwrap(URLComponents(url: urls[1], resolvingAgainstBaseURL: false)?.queryItems)
         XCTAssertEqual(release.first { $0.name == "release" }?.value, "The.Matrix.1999.1080p.BluRay.x264")
-        XCTAssertEqual(release.first { $0.name == "lang" }?.value, "zh,ze,zt,en")
+        XCTAssertEqual(release.first { $0.name == "lang" }?.value, "zh")
         let title = try XCTUnwrap(URLComponents(url: urls[2], resolvingAgainstBaseURL: false)?.queryItems)
         XCTAssertEqual(title.first { $0.name == "q" }?.value, "The Matrix")
 
@@ -129,8 +135,33 @@ final class SubtitleTests: XCTestCase {
         XCTAssertEqual(SubtitleOnline.seasonEpisode(for: movie)?.0, 1)
         XCTAssertEqual(SubtitleOnline.seasonEpisode(for: movie)?.1, 2)
         let urls = SubtitleOnline.lookupURLs(for: movie)
+        XCTAssertEqual(urls.count, 12)
         XCTAssertEqual(urls[0].path, "/v1/by-tmdb/tv/1396/season/1/episode/2")
         XCTAssertEqual(urls[1].path, "/v1/by-releasename/season/1/episode/2")
         XCTAssertEqual(urls[2].path, "/v1/by-title/season/1/episode/2")
+    }
+
+    func testIMDbLookupAndRejectsWrongTitle() throws {
+        let movie = TVMovie(path: "Movies/You.Are.on.My.Mind.2022.WEB-DL.mkv",
+                            title: "你在我心上", year: 2022, bytes: 1, modified: 2,
+                            imdbID: "tt22757470")
+        let urls = SubtitleOnline.lookupURLs(for: movie)
+        XCTAssertEqual(urls.count, 12)
+        XCTAssertEqual(urls[0].path, "/v1/by-imdb/tt22757470")
+        XCTAssertEqual(urls[1].path, "/v1/by-releasename")
+        let wrong = """
+        {"title":{"name":"May-December-January","year":2022,"media_type":"movie"},
+         "subtitles":{"items":[
+          {"id":1,"language":"en","format":"srt","release_name":"May.December.January.2022","download_url":"https://api.thesubtitledb.org/get/1","hearing_impaired":false,"bytes":10}
+         ]}}
+        """
+        XCTAssertNil(SubtitleOnline.select(from: Data(wrong.utf8), movie: movie))
+        let right = """
+        {"title":{"name":"You Are on My Mind","year":2022,"media_type":"movie"},
+         "subtitles":{"items":[
+          {"id":2,"language":"zh","format":"srt","release_name":"You.Are.on.My.Mind.2022","download_url":"https://api.thesubtitledb.org/get/2","hearing_impaired":false,"bytes":10}
+         ]}}
+        """
+        XCTAssertEqual(SubtitleOnline.select(from: Data(right.utf8), movie: movie)?.id, 2)
     }
 }

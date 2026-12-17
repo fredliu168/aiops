@@ -55,6 +55,7 @@ struct TVMovie: Identifiable, Hashable, Codable, Sendable {
     var modified: Int64 = 0
     var seriesTitle: String? = nil
     var tmdbID: Int? = nil
+    var imdbID: String? = nil
     var remotePoster: URL? = nil
     var remoteBackdrop: URL? = nil
     var id: String { path }
