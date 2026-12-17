@@ -71,6 +71,8 @@ Movies/
 
 在影片库设置填入自己的 [TMDB API Read Access Token](https://developer.themoviedb.org/docs/authentication-application)，即可按片名、年份和电影或剧集类型补全图片、简介与分类。留空时只读本地资料。在线查询不会发送服务器密钥或完整目录。片名会取自 NFO 或文件名，必要时包含剧名。若同名影片有多个版本，请在文件名中注明年份，或提供本地 NFO 和海报。匹配或联网失败时仍可使用本地资料。
 
+匹配到的海报和宽幅背景会在后台自动下载，并缓存到服务端工作目录下的隐藏文件夹 `.xingxun/posters`。缓存按图片地址命名，同一服务器上的 Apple TV 共用；重新启动或重新扫描时会直接从 NAS 读取，不再重复向 TMDB 下载。图片只写入这个缓存目录，不改动影片所在目录。服务端不可写或图片超过 3 MiB 时仍会直接从 TMDB 加载。需要清理缓存时，可在服务器删除该隐藏文件夹。
+
 图片和元数据来自 [TMDB](https://www.themoviedb.org/)。This product uses the TMDB API but is not endorsed or certified by TMDB. 使用及发布前请核对 [TMDB 授权与署名要求](https://developer.themoviedb.org/docs/faq)。
 
 ## 开发

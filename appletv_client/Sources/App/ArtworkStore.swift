@@ -14,6 +14,7 @@ actor ArtworkStore {
     private var pending: [String: Task<UIImage?, Never>] = [:]
     private var active = 0
     private var queue: [CheckedContinuation<Void, Never>] = []
+    private var cachedNames: Set<String>?
 
     init(server: TVServer) {
         self.server = server
@@ -50,8 +51,7 @@ actor ArtworkStore {
                 if !wide, let data = try? await server.smallFile(path: path, limit: 6 * 1024 * 1024),
                    let image = Self.decode(data, edge: edge) { return image }
             }
-            if let url = online, let (data, reply) = try? await URLSession.shared.data(from: url),
-               (reply as? HTTPURLResponse)?.statusCode == 200,
+            if let url = online, let data = await Self.remoteData(for: url, server: server),
                let image = Self.decode(data, edge: edge) { return image }
             // AVPlayer cannot parse Matroska metadata or frames without transcoding.
             guard !wide, !Task.isCancelled, movie.container != "mkv" else { return nil }
@@ -82,6 +82,92 @@ actor ArtworkStore {
             cache.setObject(image, forKey: id as NSString, cost: cg.bytesPerRow * cg.height)
         }
         return image
+    }
+
+    /// Downloads posters and backdrops missing from the NAS cache in the
+    /// background. Local sidecar files already cover those movies, and every
+    /// failure is non-fatal because on-screen loading can still fetch TMDB.
+    func prefetch(_ movies: [TVMovie], progress: @escaping @Sendable (Int, Int) async -> Void) async {
+        var unique = Set<String>()
+        var remotes = [URL]()
+        for movie in movies {
+            if movie.posterPath == nil, let url = movie.remotePoster,
+               PosterCache.path(for: url) != nil, unique.insert(url.absoluteString).inserted {
+                remotes.append(url)
+            }
+            if movie.backdropPath == nil, let url = movie.remoteBackdrop,
+               PosterCache.path(for: url) != nil, unique.insert(url.absoluteString).inserted {
+                remotes.append(url)
+            }
+        }
+        guard !remotes.isEmpty else { return }
+        let existing = await cacheListing()
+        let missing = remotes.filter { url in
+            guard let name = PosterCache.fileName(for: url) else { return false }
+            return !existing.contains(name)
+        }
+        guard !missing.isEmpty else { return }
+        var failures = 0
+        var processed = 0
+        for (index, url) in missing.enumerated() {
+            guard !Task.isCancelled else { return }
+            await progress(index, missing.count)
+            guard !Task.isCancelled, let data = await Self.downloadRemote(url),
+                  Self.looksLikeImage(data) else {
+                // A blocked or offline TMDB image host would otherwise keep
+                // the status spinning for every movie in the library.
+                failures += 1
+                if failures >= 5 { break }
+                continue
+            }
+            failures = 0
+            if await Self.storeCached(data, for: url, server: server),
+               let name = PosterCache.fileName(for: url) {
+                cachedNames?.insert(name)
+            }
+            processed = index + 1
+        }
+        await progress(processed, missing.count)
+    }
+
+    private func cacheListing() async -> Set<String> {
+        if let cachedNames { return cachedNames }
+        let entries = (try? await server.list(path: PosterCache.directory)) ?? []
+        let names = Set(entries.compactMap { $0.kind == "file" ? $0.name : nil })
+        cachedNames = names
+        return names
+    }
+
+    private static func cachedArtwork(for remote: URL, server: TVServer) async -> Data? {
+        guard let path = PosterCache.path(for: remote) else { return nil }
+        return try? await server.smallFile(path: path, limit: PosterCache.maxBytes)
+    }
+
+    private static func downloadRemote(_ remote: URL) async -> Data? {
+        var request = URLRequest(url: remote)
+        request.timeoutInterval = 20
+        guard let (data, reply) = try? await URLSession.shared.data(for: request),
+              (reply as? HTTPURLResponse)?.statusCode == 200,
+              data.count <= PosterCache.maxBytes else { return nil }
+        return data
+    }
+
+    private static func storeCached(_ data: Data, for remote: URL, server: TVServer) async -> Bool {
+        if await server.cacheArtwork(data, for: remote) { return true }
+        // Another Apple TV may have stored the same file in the meantime.
+        return await cachedArtwork(for: remote, server: server) != nil
+    }
+
+    private static func remoteData(for remote: URL, server: TVServer) async -> Data? {
+        if let data = await cachedArtwork(for: remote, server: server) { return data }
+        guard let data = await downloadRemote(remote) else { return nil }
+        _ = await storeCached(data, for: remote, server: server)
+        return data
+    }
+
+    private static func looksLikeImage(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
+        return CGImageSourceGetCount(source) > 0
     }
 
     private static func decode(_ data: Data, edge: Int) -> UIImage? {

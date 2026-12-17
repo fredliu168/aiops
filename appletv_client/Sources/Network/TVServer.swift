@@ -29,6 +29,7 @@ private struct Command: Encodable {
     var after: String? = nil
     var hide_hidden: Bool? = nil
     var file: Download? = nil
+    var data: String? = nil
 }
 
 private struct Envelope: Codable {
@@ -43,6 +44,7 @@ private struct Reply<Value: Decodable>: Decodable {
 }
 
 private struct Attachment: Decodable { let data: Data }
+private struct Stored: Decodable { let bytes: Int }
 
 private let blockSize = 4 * 1024 * 1024
 
@@ -103,6 +105,7 @@ actor TVServer: LibrarySource {
     private let secret: SymmetricKey
     private let session: URLSession
     private let pinned: Bool
+    private var artworkDirectoryReady = false
 
     init(endpoint: URL, key: String, certificateSHA256: Data? = nil,
          configuration: URLSessionConfiguration = .ephemeral) throws {
@@ -160,6 +163,27 @@ actor TVServer: LibrarySource {
             bytes.append(try await file.read(offset: Int64(bytes.count)))
         }
         return bytes
+    }
+
+    /// Saves a TMDB image into the hidden cache folder in the server
+    /// workspace. Existing files are left untouched, so concurrent devices can
+    /// race safely and a cache hit costs no extra request.
+    func cacheArtwork(_ data: Data, for remote: URL) async -> Bool {
+        guard let path = PosterCache.path(for: remote), data.count <= PosterCache.maxBytes else { return false }
+        if !artworkDirectoryReady {
+            for folder in [PosterCache.root, PosterCache.directory] {
+                let _: Bool? = try? await call(Command(op: "mkdir", path: folder))
+            }
+            artworkDirectoryReady = true
+        }
+        let stored: Stored? = try? await call(
+            Command(op: "upload", path: path, data: data.base64EncodedString())
+        )
+        return stored?.bytes == data.count
+    }
+
+    func list(path: String) async throws -> [FileEntry] {
+        try await call(Command(op: "list", path: path))
     }
 
     func stream(path: String) async throws -> any MovieStream {

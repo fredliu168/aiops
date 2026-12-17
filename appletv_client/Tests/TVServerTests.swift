@@ -110,6 +110,19 @@ final class TVServerTests: XCTestCase {
         }
     }
 
+    func testPosterCacheIsStoredAndListedOnTheServer() async throws {
+        let server = try server()
+        let remote = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/poster.jpg"))
+        let image = Data([0xff, 0xd8, 0xff, 0xd9])
+        let stored = await server.cacheArtwork(image, for: remote)
+        XCTAssertTrue(stored)
+        let entries = try await server.list(path: PosterCache.directory)
+        XCTAssertEqual(entries.map(\.name), [try XCTUnwrap(PosterCache.fileName(for: remote))])
+        let oversized = Data(repeating: 0, count: PosterCache.maxBytes + 1)
+        let rejected = await server.cacheArtwork(oversized, for: remote)
+        XCTAssertFalse(rejected)
+    }
+
     func testLargeSeekAndFileConsistency() async throws {
         let file = try await server().stream(path: "movie.mp4")
         XCTAssertEqual(file.total, 13_809_745_920)
@@ -244,11 +257,24 @@ private final class LibraryProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private func respond(to operation: [String: Any], host: String?) throws -> Data {
-        let result: [String: Any]
+        let result: Any
         switch operation["op"] as? String {
         case "read":
             XCTAssertEqual(operation["path"] as? String, "movie.nfo")
             result = ["data": Data("<movie/>".utf8).base64EncodedString()]
+        case "mkdir":
+            XCTAssertTrue([".xingxun", ".xingxun/posters"].contains(operation["path"] as? String ?? ""))
+            result = true
+        case "upload":
+            let remote = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/poster.jpg"))
+            XCTAssertEqual(operation["path"] as? String, PosterCache.path(for: remote))
+            let payload = try XCTUnwrap(operation["data"] as? String)
+            XCTAssertEqual(Data(base64Encoded: payload), Data([0xff, 0xd8, 0xff, 0xd9]))
+            result = ["bytes": 4]
+        case "list":
+            let remote = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/poster.jpg"))
+            XCTAssertEqual(operation["path"] as? String, PosterCache.directory)
+            result = [["name": try XCTUnwrap(PosterCache.fileName(for: remote)), "kind": "file"]]
         case "thumbnail":
             XCTAssertEqual(operation["path"] as? String, "cover.png")
             result = ["data": Data([0x89, 0x50, 0x4e, 0x47]).base64EncodedString()]

@@ -26,7 +26,9 @@ final class Library: ObservableObject {
     @Published private(set) var warning = ""
     @Published private(set) var history = [String: Position]()
     @Published private(set) var loading = false
+    @Published private(set) var caching = false
     private var refreshTask: Task<Void, Never>?
+    private var posterTask: Task<Void, Never>?
     private var keys = [String: String]()
     private var genreCounts = [String: Int]()
     private(set) var genres = [String]()
@@ -59,11 +61,14 @@ final class Library: ObservableObject {
 
     private func use(_ value: Connection, server: TVServer) {
         refreshTask?.cancel()
+        posterTask?.cancel()
+        posterTask = nil
         scanFlushTask?.cancel()
         scanFlushTask = nil
         scanBuffer.removeAll()
         scanGeneration = UUID()
         loading = false
+        caching = false
         status = ""
         warning = ""
         keys.removeAll()
@@ -93,10 +98,13 @@ final class Library: ObservableObject {
         let namespace = connection?.namespace
         try ConnectionVault.remove()
         refreshTask?.cancel()
+        posterTask?.cancel()
+        posterTask = nil
         scanFlushTask?.cancel()
         scanFlushTask = nil
         scanBuffer.removeAll()
         scanGeneration = UUID()
+        caching = false
         UserDefaults.standard.removeObject(forKey: historyKey)
         if let namespace { try? LibraryCache.remove(namespace: namespace) }
         connection = nil
@@ -148,9 +156,12 @@ final class Library: ObservableObject {
     func refresh() {
         guard let server, let connection else { return }
         refreshTask?.cancel()
+        posterTask?.cancel()
+        posterTask = nil
         scanFlushTask?.cancel()
         scanFlushTask = nil
         scanBuffer.removeAll()
+        caching = false
         let generation = UUID()
         scanGeneration = generation
         let namespace = connection.namespace
@@ -196,6 +207,7 @@ final class Library: ObservableObject {
                 do {
                     try await self.match(provider, generation: generation)
                     self.persist(namespace: namespace, complete: true, generation: generation)
+                    self.startPosterCache(generation: generation)
                 } catch {
                     guard !Task.isCancelled, self.scanGeneration == generation else { return }
                     if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
@@ -208,6 +220,29 @@ final class Library: ObservableObject {
                 self.flushScanned(generation: generation)
                 self.warning = error.localizedDescription
                 self.persist(namespace: namespace, complete: false, generation: generation)
+            }
+        }
+    }
+
+    /// Matched artwork is copied to the NAS cache in the background so scanning
+    /// and browsing stay responsive. A new refresh or connection cancels it.
+    private func startPosterCache(generation: UUID) {
+        posterTask?.cancel()
+        guard let art else { return }
+        let snapshot = movies
+        guard snapshot.contains(where: { $0.remotePoster != nil || $0.remoteBackdrop != nil }) else { return }
+        caching = true
+        posterTask = Task { [weak self] in
+            await art.prefetch(snapshot) { [weak self] done, total in
+                await MainActor.run {
+                    guard let self, self.scanGeneration == generation, !Task.isCancelled else { return }
+                    self.status = "正在下载海报  \(done) / \(total)"
+                }
+            }
+            await MainActor.run {
+                guard let self, self.scanGeneration == generation, !Task.isCancelled else { return }
+                self.caching = false
+                if self.status.hasPrefix("正在下载海报") { self.status = "" }
             }
         }
     }

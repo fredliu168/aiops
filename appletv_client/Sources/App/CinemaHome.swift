@@ -105,7 +105,7 @@ struct CinemaHome: View {
                 Text("\(library.movies.count) 部").font(.system(size: 25)).foregroundStyle(.white.opacity(0.65))
             }
             Spacer()
-            if library.loading {
+            if library.loading || library.caching {
                 ProgressView().controlSize(.small)
                 Text(library.status).font(.system(size: 25))
             } else if !library.warning.isEmpty && !library.movies.isEmpty {

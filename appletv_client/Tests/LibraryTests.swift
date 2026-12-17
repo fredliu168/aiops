@@ -50,6 +50,27 @@ final class LibraryTests: XCTestCase {
         XCTAssertNotEqual(changed.bookmark, episode.bookmark)
     }
 
+    func testPosterCachePathsAreStableAndRestrictedToTMDB() throws {
+        let remote = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/right.jpg"))
+        let name = try XCTUnwrap(PosterCache.fileName(for: remote))
+        XCTAssertEqual(PosterCache.path(for: remote), ".xingxun/posters/" + name)
+        XCTAssertEqual(name, PosterCache.fileName(for: remote))
+        XCTAssertEqual(name.count, 68)
+        XCTAssertTrue(name.hasSuffix(".jpg"))
+        XCTAssertTrue(name.dropLast(4).allSatisfy(\.isHexDigit))
+        let png = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/right.png"))
+        XCTAssertTrue(try XCTUnwrap(PosterCache.fileName(for: png)).hasSuffix(".png"))
+        let plain = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/right"))
+        XCTAssertTrue(try XCTUnwrap(PosterCache.fileName(for: plain)).hasSuffix(".jpg"))
+        let backdrop = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w1280/right.jpg"))
+        XCTAssertNotEqual(name, PosterCache.fileName(for: backdrop))
+        for invalid in ["http://image.tmdb.org/t/p/w500/right.jpg",
+                        "https://image.tmdb.org.evil.example/right.jpg",
+                        "https://evil.example/right.jpg"] {
+            XCTAssertNil(PosterCache.path(for: try XCTUnwrap(URL(string: invalid))))
+        }
+    }
+
     func testLibraryCacheRoundTripAndRemoval() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }

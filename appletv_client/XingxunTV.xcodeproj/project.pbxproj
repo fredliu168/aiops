@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		053B6A54178D08B5F55A9B96 /* TVServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF427A71D4D3358AAC5BD1CD /* TVServerTests.swift */; };
+		08B214041A63ABCE12DB4D8E /* PosterCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18623A870404890038C1F86 /* PosterCache.swift */; };
 		0F49541AABCD5C32C6DB84ED /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CAC32D987BC1E13D40C5AE2 /* PlayerScreen.swift */; };
 		1452EF7E21C86E9C208049B8 /* MovieScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72E9CF67AB6485AD2422C97 /* MovieScanner.swift */; };
 		186A21C365D5AF7EDB8ABE64 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F22E92BBA545922F352B7DA /* SettingsScreen.swift */; };
@@ -60,6 +61,7 @@
 		999014535291F5340D76DB64 /* MovieGenres.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieGenres.swift; sourceTree = "<group>"; };
 		9AFC039229DA67F2F00C2F3B /* CatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogTests.swift; sourceTree = "<group>"; };
 		9C930012E364C3159FEC4802 /* XingxunTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XingxunTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A18623A870404890038C1F86 /* PosterCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterCache.swift; sourceTree = "<group>"; };
 		A3612CEA3A72D661C36380D1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BE7CFDC574F6E165ADFFD622 /* CinemaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaApp.swift; sourceTree = "<group>"; };
 		C05D205B582DF5707D5CE1D6 /* PlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackTests.swift; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 		5CA662E67663FA8BFD59BDE8 /* Network */ = {
 			isa = PBXGroup;
 			children = (
+				A18623A870404890038C1F86 /* PosterCache.swift */,
 				947971900DF2096EF6960E15 /* TVServer.swift */,
 			);
 			path = Network;
@@ -299,6 +302,7 @@
 				620A8EC16A90BE5D349E00D5 /* MovieName.swift in Sources */,
 				1452EF7E21C86E9C208049B8 /* MovieScanner.swift in Sources */,
 				0F49541AABCD5C32C6DB84ED /* PlayerScreen.swift in Sources */,
+				08B214041A63ABCE12DB4D8E /* PosterCache.swift in Sources */,
 				186A21C365D5AF7EDB8ABE64 /* SettingsScreen.swift in Sources */,
 				4915A183A718B95329F1786E /* TVServer.swift in Sources */,
 			);
