@@ -6,9 +6,11 @@ class TerminalPage extends StatefulWidget {
     super.key,
     required this.address,
     required this.createSession,
+    this.onSwitch,
   });
   final String address;
   final TerminalSession Function() createSession;
+  final VoidCallback? onSwitch;
   @override
   State<TerminalPage> createState() => _TerminalPageState();
 }
@@ -63,7 +65,9 @@ class _TerminalPageState extends State<TerminalPage> {
             status = '已连接';
           });
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (active() && ModalRoute.of(context)?.isCurrent == true) {
+            if (active() &&
+                focus.canRequestFocus &&
+                ModalRoute.of(context)?.isCurrent == true) {
               view.currentState?.requestKeyboard();
             }
           });
@@ -223,23 +227,36 @@ class _TerminalPageState extends State<TerminalPage> {
         foregroundColor: Colors.white,
         titleSpacing: 0,
         leading: BackButton(onPressed: () => disconnect(leave: true)),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.address,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 16),
-            ),
-            Text(
-              status,
-              style: TextStyle(
-                fontSize: 12,
-                color: connected ? const Color(0xff72e8c6) : Colors.white70,
+        title: InkWell(
+          onTap: widget.onSwitch,
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.address,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16),
+                    ),
+                    Text(
+                      status,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: connected
+                            ? const Color(0xff72e8c6)
+                            : Colors.white70,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+              if (widget.onSwitch != null)
+                const Tooltip(message: '切换服务器', child: Icon(Icons.expand_more)),
+            ],
+          ),
         ),
         actions: [
           ListenableBuilder(

@@ -99,6 +99,7 @@ struct TerminalKeyStyle: ButtonStyle {
 
 struct ShellScreen: View {
     let api: PadAPI?
+    var active = true
     @State private var history = ShellHistory()
     @State private var draft = ""
     @State private var pending: String?
@@ -141,7 +142,7 @@ struct ShellScreen: View {
                 self.error = error.localizedDescription
             }
         }
-        .alert("无法获取命令结果", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .alert("无法获取命令结果", isPresented: Binding(get: { active && error != nil }, set: { if !$0 { error = nil } })) {
             Button("知道了", role: .cancel) {}
         } message: {
             Text("\(error ?? "")\n请确认服务器状态后再决定是否重试。")

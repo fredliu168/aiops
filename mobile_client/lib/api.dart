@@ -22,6 +22,12 @@ Uri serverUri(String address) {
   return Uri.parse(uri.toString().replaceFirst(RegExp(r'/+$'), ''));
 }
 
+void validateServerSecret(String value) {
+  if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(value)) {
+    throw const FormatException('连接密钥必须是 64 位十六进制字符');
+  }
+}
+
 // Uses the same challenge and encrypted frames as the desktop client.
 class ServerApi {
   ServerApi(
@@ -51,12 +57,12 @@ class ServerApi {
   // Cancellable streams need their own connections with the same TLS policy.
   ServerApi _fork() => ServerApi._(_origin, _secret, _allowInvalidCertificate);
 
+  TerminalSession openTerminal() => TerminalSession(this);
+
   Uri _endpoint(String path) => Uri.parse('$_origin$path');
 
   static List<int> _decodeHex(String value) {
-    if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(value)) {
-      throw const FormatException('连接密钥必须是 64 位十六进制字符');
-    }
+    validateServerSecret(value);
     return [
       for (var i = 0; i < value.length; i += 2)
         int.parse(value.substring(i, i + 2), radix: 16),

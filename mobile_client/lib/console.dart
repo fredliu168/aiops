@@ -19,10 +19,12 @@ class Console extends StatefulWidget {
     required this.api,
     required this.chat,
     this.address,
+    this.onSwitch,
   });
   final ServerApi? api;
   final bool chat;
   final String? address;
+  final VoidCallback? onSwitch;
   @override
   State<Console> createState() => _ConsoleState();
 }
@@ -48,7 +50,8 @@ class _ConsoleState extends State<Console> {
       MaterialPageRoute<void>(
         builder: (_) => TerminalPage(
           address: widget.address ?? '服务器',
-          createSession: () => TerminalSession(api),
+          createSession: api.openTerminal,
+          onSwitch: widget.onSwitch,
         ),
       ),
     );

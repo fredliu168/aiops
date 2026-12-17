@@ -7,22 +7,20 @@ struct XingxunPad: App {
     }
 }
 
-struct Workspace {
-    let api: PadAPI?
-    let initial: HostStatus?
-}
-
 private struct Workbench: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var address = ""
-    @State private var workspace: Workspace?
-    @State private var desktop = DesktopState(.connect)
+    @State private var sessions = ServerSessions()
     @State private var appearance: ColorScheme?
     @State private var help = false
     @State private var confirmExit = false
     @State private var closing: DesktopPage?
 
+    private var workspace: Workspace? { sessions.current }
+    private var desktop: DesktopState {
+        get { sessions.desktop }
+        nonmutating set { sessions.desktop = newValue }
+    }
     private var demo: Bool { workspace != nil && workspace?.api == nil }
 
     var body: some View {
@@ -30,7 +28,19 @@ private struct Workbench: View {
             VStack(spacing: 0) {
                 menuBar(width: viewport.size.width)
                 GeometryReader { proxy in
-                    desktopArea(proxy.size)
+                    ZStack {
+                        ForEach(sessions.items) { session in
+                            let active = session.id == sessions.selection
+                            desktopArea(proxy.size, session: session, layout: session.desktop)
+                                .opacity(active ? 1 : 0)
+                                .disabled(!active)
+                                .allowsHitTesting(active)
+                                .accessibilityHidden(!active)
+                        }
+                        if workspace == nil {
+                            desktopArea(proxy.size, session: nil, layout: desktop)
+                        }
+                    }
                 }
                 if workspace != nil && viewport.size.height >= 440 {
                     Dock(desktop: desktop, select: show)
@@ -47,12 +57,10 @@ private struct Workbench: View {
         .alert(demo ? "退出离线演示？" : "断开服务器连接？", isPresented: $confirmExit) {
             Button("取消", role: .cancel) {}
             Button("确认退出", role: .destructive) {
-                workspace?.api?.close()
-                workspace = nil
-                desktop = DesktopState(.connect)
+                sessions.disconnect()
             }
         } message: {
-            Text("当前会话的终端、传输和诊断将结束，未保存的内容会丢失。")
+            Text("\(workspace?.menuLabel ?? "") 的终端、传输和诊断将结束，未保存的内容会丢失。")
         }
         .alert("关闭\(closing?.rawValue ?? "")窗口？", isPresented: Binding(
             get: { closing != nil }, set: { if !$0 { closing = nil } }
@@ -65,18 +73,21 @@ private struct Workbench: View {
         .alert("使用星巡运维", isPresented: $help) {
             Button("完成", role: .cancel) {}
         } message: {
-            Text("输入星巡服务的 HTTPS 地址和连接密钥，或选择离线演示。\n\n点 Dock 图标打开或恢复工具，也可按 ⌘1 至 ⌘5 切换。红色关闭窗口，黄色最小化，绿色切换最大化。\n\n宽屏时可拖动标题栏移动窗口，拖动右下角调整大小。轻点桌面空白处收起所有窗口。")
+            Text("输入星巡服务的 HTTPS 地址和连接密钥，或选择离线演示。使用顶栏的服务器菜单添加或切换服务器，各台服务器的窗口独立保留。\n\n点 Dock 图标打开或恢复工具，也可按 ⌘1 至 ⌘5 切换。红色关闭窗口，黄色最小化，绿色切换最大化。\n\n宽屏时可拖动标题栏移动窗口，拖动右下角调整大小。轻点桌面空白处收起所有窗口。")
         }
-        .onChange(of: desktop.front) { _, _ in
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
+        .onChange(of: sessions.selection) { _, _ in dismissKeyboard() }
+        .onChange(of: desktop.front) { _, _ in dismissKeyboard() }
     }
 
-    private func desktopArea(_ size: CGSize) -> some View {
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    private func desktopArea(_ size: CGSize, session: Workspace?, layout: DesktopState) -> some View {
         ZStack {
             Color.clear.contentShape(Rectangle()).onTapGesture { desktop.minimizeAll() }
-            if desktop.front == nil {
-                let page: DesktopPage = workspace == nil ? .connect : desktop.windows.last ?? .overview
+            if layout.front == nil {
+                let page: DesktopPage = session == nil ? .connect : layout.windows.last ?? .overview
                 Button { show(page) } label: {
                     VStack(spacing: 4) {
                         Image(desktop: page.image).resizable().scaledToFit().frame(width: 64, height: 64)
@@ -91,15 +102,15 @@ private struct Workbench: View {
 
             // Use stable identities even when windows change order. Hiding the
             // background windows in a narrow scene keeps the workspace intact.
-            ForEach(desktop.windows) { page in
-                let front = desktop.front == page
-                let visible = front || (size.width >= 720 && size.height >= 435 && !desktop.minimized.contains(page))
-                MacWindow(page: page, area: size, front: front, zoomed: desktop.zoomed.contains(page),
+            ForEach(layout.windows) { page in
+                let front = sessions.selection == session?.id && layout.front == page
+                let visible = front || (size.width >= 720 && size.height >= 435 && !layout.minimized.contains(page))
+                MacWindow(page: page, area: size, front: front, zoomed: layout.zoomed.contains(page),
                           focus: { show(page) }, close: { close(page) },
                           minimize: { desktop.minimize(page) }, zoom: { desktop.zoom(page) }) {
-                    content(page, front: front)
+                    content(page, session: session, front: front)
                 }
-                .zIndex(Double(desktop.windows.firstIndex(of: page) ?? 0) + 1)
+                .zIndex(Double(layout.windows.firstIndex(of: page) ?? 0) + 1)
                 .opacity(visible ? 1 : 0)
                 .allowsHitTesting(visible)
             }
@@ -161,23 +172,8 @@ private struct Workbench: View {
                 Button { help = true } label: { menuTitle("帮助") }
             }
             Spacer(minLength: 4)
-            if let workspace {
-                HStack(spacing: 8) {
-                    if workspace.api?.allowInvalidCertificate == true {
-                        Label("证书未验证", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .fixedSize()
-                    } else {
-                        Image(systemName: demo ? "wifi.slash" : "lock.fill")
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    if width >= 620 {
-                        Text(workspace.initial?.host ?? workspace.api?.base.host ?? "")
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    if demo { Text("离线演示").fontWeight(.medium) }
-                }
-                .font(.system(size: 13))
+            if !sessions.items.isEmpty { serverMenu(width: width) }
+            if workspace != nil {
                 Button { confirmExit = true } label: {
                     Image(systemName: "power")
                         .font(.system(size: 16, weight: .medium))
@@ -195,6 +191,44 @@ private struct Workbench: View {
         .overlay(alignment: .bottom) { Color.black.opacity(0.14).frame(height: 0.5) }
     }
 
+    private func serverMenu(width: CGFloat) -> some View {
+        Menu {
+            Section("已连接") {
+                ForEach(sessions.items) { session in
+                    Button {
+                        sessions.select(session)
+                    } label: {
+                        if session.id == sessions.selection {
+                            Label(session.menuLabel, systemImage: "checkmark")
+                        } else {
+                            Text(verbatim: session.menuLabel)
+                        }
+                    }
+                }
+            }
+            Button("添加或管理服务器", systemImage: "plus") { sessions.showConnection() }
+                .accessibilityIdentifier("servers.add")
+        } label: {
+            HStack(spacing: 6) {
+                if workspace?.api?.allowInvalidCertificate == true {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    if width >= 620 { Text("证书未验证").foregroundStyle(.orange).fixedSize() }
+                } else {
+                    Image(systemName: demo ? "wifi.slash" : "server.rack")
+                }
+                Text(workspace?.title ?? "切换服务器").truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }
+            .font(.system(size: 13, weight: .medium))
+            .frame(minHeight: 40)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("切换服务器")
+        .accessibilityValue(workspace?.menuLabel ?? "添加连接")
+        .accessibilityIdentifier("servers.switch")
+    }
+
     private func menuTitle(_ title: String) -> some View {
         Text(title).padding(.horizontal, 11).frame(minHeight: 40).contentShape(Rectangle())
     }
@@ -207,19 +241,16 @@ private struct Workbench: View {
         if page.closeWarning != nil { closing = page } else { desktop.close(page) }
     }
 
-    @ViewBuilder private func content(_ page: DesktopPage, front: Bool) -> some View {
+    @ViewBuilder private func content(_ page: DesktopPage, session: Workspace?, front: Bool) -> some View {
         if page == .connect {
-            ConnectScreen(address: $address) { connected in
-                workspace = connected
-                desktop = DesktopState(.overview)
-            }
-        } else if let workspace {
+            ConnectScreen(connected: sessions.items.compactMap { $0.api?.base }) { sessions.open($0) }
+        } else if let workspace = session {
             let api = workspace.api
             switch page {
             case .overview: OverviewScreen(api: api, initial: workspace.initial, active: front)
             case .files: FilesScreen(api: api, active: front)
             case .containers: ContainersScreen(api: api, active: front)
-            case .shell: ShellScreen(api: api)
+            case .shell: ShellScreen(api: api, active: front)
             case .assistant: AssistantScreen(api: api)
             case .connect: EmptyView()
             }

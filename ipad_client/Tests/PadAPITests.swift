@@ -44,6 +44,9 @@ final class PadAPITests: XCTestCase {
         for address in ["http://localhost", "http://127.0.0.1:8010", "http://[::1]:8010"] {
             XCTAssertNoThrow(try PadAPI(address: address, key: key))
         }
+        XCTAssertEqual(try PadAPI.serverURL("HTTPS://Ops.Example:443/Team///").absoluteString,
+                       "https://ops.example/Team")
+        XCTAssertEqual(try PadAPI.serverURL("http://[::1]:80").absoluteString, "http://[::1]")
         let api = try PadAPI(address: " https://ops.example:8443/proxy///\n", key: key + "\n")
         let url = try api.socketURL(path: "/v1/term", queryItems: [.init(name: "s", value: "ticket")])
         XCTAssertEqual(url.absoluteString, "wss://ops.example:8443/proxy/v1/term?s=ticket")

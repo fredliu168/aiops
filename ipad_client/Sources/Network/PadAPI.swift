@@ -114,7 +114,11 @@ final class PadAPI: Sendable {
               scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
         else { throw PadError.address }
         while url.percentEncodedPath.hasSuffix("/") { url.percentEncodedPath.removeLast() }
+        // Use the same identity for equivalent saved addresses, while retaining
+        // non-default ports and the case-sensitive reverse proxy path.
         url.scheme = scheme
+        url.host = host
+        if url.port == (scheme == "https" ? 443 : 80) { url.port = nil }
         guard let addressURL = url.url else { throw PadError.address }
         return addressURL
     }
