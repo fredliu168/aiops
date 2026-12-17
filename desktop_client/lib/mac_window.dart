@@ -63,6 +63,7 @@ class _MacWindowFrame extends StatelessWidget {
     this.trailing,
     this.leadingAccessory,
     this.titleInset = 80,
+    this.unifiedToolbar = false,
     this.background,
     this.borderOnForeground = true,
     this.dark,
@@ -78,6 +79,7 @@ class _MacWindowFrame extends StatelessWidget {
   final String? restoreLabel;
   final Widget? trailing, leadingAccessory;
   final double titleInset;
+  final bool unifiedToolbar;
   final Color? background;
   final bool borderOnForeground;
   final bool? dark;
@@ -87,6 +89,35 @@ class _MacWindowFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final night = dark ?? Theme.of(context).brightness == Brightness.dark;
+    final dragArea = GestureDetector(
+      key: unifiedToolbar ? titleKey : null,
+      behavior: HitTestBehavior.opaque,
+      onDoubleTap: onZoom,
+      onPanStart: onMoveStart == null ? null : (_) => onMoveStart!(),
+      onPanUpdate: onMove == null ? null : (event) => onMove!(event.delta),
+    );
+    final controls = _TrafficLights(
+      dots: [
+        _TrafficDot(
+          label: _ui(context, '关闭'),
+          color: const Color(0xfff55b57),
+          glyph: '×',
+          action: onClose,
+        ),
+        _TrafficDot(
+          label: _ui(context, '最小化'),
+          color: const Color(0xfffabc2e),
+          glyph: '−',
+          action: onMinimize,
+        ),
+        _TrafficDot(
+          label: _ui(context, zoomed ? restoreLabel ?? '还原窗口' : '最大化'),
+          color: const Color(0xff30c942),
+          glyph: '+',
+          action: onZoom,
+        ),
+      ],
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: _radius,
@@ -106,98 +137,92 @@ class _MacWindowFrame extends StatelessWidget {
           side: BorderSide(color: night ? Colors.white24 : Colors.white),
         ),
         clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              key: titleKey,
-              height: 44,
-              color: night ? const Color(0xff303034) : const Color(0xffefefef),
-              foregroundDecoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: night ? Colors.white12 : const Color(0xffdfdfe1),
-                  ),
-                ),
-              ),
-              child: Stack(
-                alignment: Alignment.center,
+        child: unifiedToolbar
+            ? _MacWindowToolbar(
+                controls: controls,
+                dragArea: dragArea,
+                trailing: trailing,
+                child: child,
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: titleInset),
-                    child: DefaultTextStyle.merge(
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.2,
-                        letterSpacing: 0,
-                        fontWeight: FontWeight.w600,
-                        color: night
-                            ? const Color(0xffdedee2)
-                            : const Color(0xff58585f),
-                      ),
-                      child: title,
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onDoubleTap: onZoom,
-                      onPanStart: onMoveStart == null
-                          ? null
-                          : (_) => onMoveStart!(),
-                      onPanUpdate: onMove == null
-                          ? null
-                          : (event) => onMove!(event.delta),
-                    ),
-                  ),
-                  Positioned(
-                    left: 12,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _TrafficLights(
-                          dots: [
-                            _TrafficDot(
-                              label: _ui(context, '关闭'),
-                              color: const Color(0xfff55b57),
-                              glyph: '×',
-                              action: onClose,
-                            ),
-                            _TrafficDot(
-                              label: _ui(context, '最小化'),
-                              color: const Color(0xfffabc2e),
-                              glyph: '−',
-                              action: onMinimize,
-                            ),
-                            _TrafficDot(
-                              label: _ui(
-                                context,
-                                zoomed ? restoreLabel ?? '还原窗口' : '最大化',
-                              ),
-                              color: const Color(0xff30c942),
-                              glyph: '+',
-                              action: onZoom,
-                            ),
-                          ],
+                  Container(
+                    key: titleKey,
+                    height: 44,
+                    color: night
+                        ? const Color(0xff303034)
+                        : const Color(0xffefefef),
+                    foregroundDecoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: night
+                              ? Colors.white12
+                              : const Color(0xffdfdfe1),
                         ),
-                        ?leadingAccessory,
+                      ),
+                    ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: titleInset),
+                          child: DefaultTextStyle.merge(
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              height: 1.2,
+                              letterSpacing: 0,
+                              fontWeight: FontWeight.w600,
+                              color: night
+                                  ? const Color(0xffdedee2)
+                                  : const Color(0xff58585f),
+                            ),
+                            child: title,
+                          ),
+                        ),
+                        Positioned.fill(child: dragArea),
+                        Positioned(
+                          left: 12,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [controls, ?leadingAccessory],
+                          ),
+                        ),
+                        if (trailing != null)
+                          Positioned(right: 8, child: trailing!),
                       ],
                     ),
                   ),
-                  if (trailing != null) Positioned(right: 8, child: trailing!),
+                  Flexible(child: child),
                 ],
               ),
-            ),
-            Flexible(child: child),
-          ],
-        ),
       ),
     );
   }
+}
+
+/// Lets a panel put its own toolbar in the title bar while the frame keeps
+/// ownership of movement, zoom, window controls and their shortcuts.
+class _MacWindowToolbar extends InheritedWidget {
+  const _MacWindowToolbar({
+    required this.controls,
+    required this.dragArea,
+    required this.trailing,
+    required super.child,
+  });
+
+  final Widget controls, dragArea;
+  final Widget? trailing;
+
+  @override
+  bool updateShouldNotify(_MacWindowToolbar oldWidget) =>
+      controls != oldWidget.controls ||
+      dragArea != oldWidget.dragArea ||
+      trailing != oldWidget.trailing;
 }
 
 /// Settings and About are single-instance panels. Opening them again restores

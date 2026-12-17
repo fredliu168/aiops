@@ -9,6 +9,53 @@ void main() {
     TargetPlatform.windows,
     TargetPlatform.macOS,
   });
+  testWidgets('文件窗口工具栏和窗体按钮同排，列表紧凑且路径位于底部', (tester) async {
+    await boot(tester);
+    final window = filesWindows();
+    final close = find.descendant(of: window, matching: find.byTooltip('关闭'));
+    final list = find.byTooltip('列表视图');
+    final surface = find.byKey(const ValueKey('file-blank-surface'));
+    final path = find.widgetWithText(TextButton, '/data');
+    expect(tester.getCenter(close).dy, closeTo(tester.getCenter(list).dy, 1));
+    expect(tester.getRect(surface).left - tester.getRect(window).left, 206);
+    expect(
+      tester.getCenter(path).dy,
+      greaterThan(tester.getRect(surface).bottom),
+    );
+    for (final label in ['名称', '大小', '类型', '修改时间']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    final first = find.widgetWithText(ListTile, 'alpha');
+    final second = find.widgetWithText(ListTile, 'beta');
+    expect(tester.getSize(first).height, 20);
+    expect(
+      tester.widget<ListTile>(first).tileColor,
+      isNot(tester.widget<ListTile>(second).tileColor),
+    );
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(first).selected, isTrue);
+    expect(
+      tester.widget<ListTile>(first).selectedTileColor,
+      const Color(0xff3862ed),
+    );
+    await tester.tap(find.byTooltip('目录树'));
+    await tester.pumpAndSettle();
+    expect(find.text('个人收藏'), findsNothing);
+    expect(tester.getRect(surface).left, tester.getRect(window).left);
+    expect(tester.widget<ListTile>(first).selected, isTrue);
+    await tester.tap(
+      find.descendant(of: first, matching: find.byTooltip('打开')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('此目录为空'), findsOneWidget);
+    expect(
+      find.descendant(of: window, matching: find.byType(Checkbox)),
+      findsNothing,
+    );
+    await tester.pumpWidget(const SizedBox());
+  }, variant: platforms);
+
   testWidgets('紧凑窗口保留路径、搜索、侧栏导航和排序', (tester) async {
     await boot(tester);
     final handle = find.byKey(

@@ -206,8 +206,8 @@ void main() {
   testWidgets('文件列表显示标题栏并支持点击排序', (tester) async {
     await openFiles(tester, SortApi());
 
-    // 标题栏四列都在。
-    for (final label in ['名称', '大小', '读写权限', '修改时间']) {
+    // 宽屏除文件类型外还应保留权限列。
+    for (final label in ['名称', '大小', '类型', '读写权限', '修改时间']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
     // 每行的大小 / 权限 / 修改时间列都在。
@@ -220,6 +220,7 @@ void main() {
     // 列头与行内单元格严格对齐。
     expect(left('名称'), closeTo(left('alpha.txt'), .01));
     expect(left('大小'), closeTo(left('4.0 KB'), .01));
+    expect(left('类型'), closeTo(left('TXT 文档'), .01));
     expect(left('读写权限'), closeTo(left('-rw-rw-rw-'), .01));
     // 列头上的排序箭头（工具栏也有 arrow_upward，所以要限定在「名称」单元格内）。
     Finder headerArrow(IconData icon) => find.descendant(
@@ -251,6 +252,12 @@ void main() {
     await tester.pump();
     expect(top('alpha.txt'), lessThan(top('Middle.md')));
     expect(top('Middle.md'), lessThan(top('zeta.log')));
+
+    // 类型按显示的文件格式排序，名称顺序不影响结果。
+    await tester.tap(find.text('类型'));
+    await tester.pump();
+    expect(top('zeta.log'), lessThan(top('Middle.md')));
+    expect(top('Middle.md'), lessThan(top('alpha.txt')));
 
     // 点「修改时间」按 mtime 升序：Middle < zeta < alpha。
     await tester.tap(find.text('修改时间'));

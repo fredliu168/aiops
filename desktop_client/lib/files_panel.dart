@@ -443,8 +443,6 @@ class _FilesPanelState extends State<_FilesPanel> {
   _FileInput? activeInput;
   final queryFocus = FocusNode(debugLabel: 'file-search');
 
-  bool showFileColumns(double width) => width >= 840;
-
   void updateFiles(VoidCallback action) => setState(action);
 
   List<Map<String, dynamic>> get rows => tree[path] ?? [];
@@ -510,8 +508,10 @@ class _FilesPanelState extends State<_FilesPanel> {
   bool get writable => relative != null;
   final _pasteFocus = FocusNode(debugLabel: 'files-paste');
 
-  /// 0 名称、1 大小、2 权限、3 修改时间；默认按名称升序（与服务端返回顺序一致）。
-  int sortColumn = 0;
+  final _history = [''];
+  int _historyIndex = 0;
+
+  _FileColumn sortColumn = _FileColumn.name;
   bool sortAscending = true;
 
   void openDirectory(String directory) {
@@ -524,11 +524,13 @@ class _FilesPanelState extends State<_FilesPanel> {
   }
 
   // 只有单纯的目录导航可中断。写入、搜索等操作中的 navigate 仍由 run 串行保护。
-  Future<void> _browse(String dir) async {
+  Future<void> _browse(String dir, {int? historyIndex}) async {
     final request = _ImageRequest(timeoutMessage: '目录读取超时');
     _navigation = (path: dir, request: request);
     try {
-      await request.run(() => navigate(dir, request: request));
+      await request.run(
+        () => navigate(dir, request: request, historyIndex: historyIndex),
+      );
     } catch (_) {
       if (pendingDirectory == null && !cancelled) rethrow;
     } finally {
@@ -648,7 +650,11 @@ class _FilesPanelState extends State<_FilesPanel> {
     if (!names.contains(selectionAnchor)) selectionAnchor = null;
   }
 
-  Future<void> navigate(String dir, {_ImageRequest? request}) async {
+  Future<void> navigate(
+    String dir, {
+    _ImageRequest? request,
+    int? historyIndex,
+  }) async {
     final api = widget.api;
     void checkCurrent() {
       check();
@@ -694,6 +700,14 @@ class _FilesPanelState extends State<_FilesPanel> {
       } else {
         selected.clear();
         selectionAnchor = null;
+        // 只记录成功切换的目录，取消、失败与原地刷新都保留前进历史。
+        if (historyIndex != null) {
+          _historyIndex = historyIndex;
+        } else if (widget.insertPath == null) {
+          _history.removeRange(_historyIndex + 1, _history.length);
+          _history.add(dir);
+          _historyIndex++;
+        }
       }
       path = dir;
       activeInput = null;
@@ -805,36 +819,11 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
   }
 
-  bool blankSelectionTap = false;
+  // 空白处的单击与框选均由 startMarquee 在按下时判定。等待双击超时
+  // 后再做命中测试，可能已切换视图，把原先的文件位置当成空白处。
   Widget blankSurface(Widget child) => GestureDetector(
     key: const ValueKey('file-blank-surface'),
     behavior: HitTestBehavior.opaque,
-    onTapDown: (event) {
-      final hit = HitTestResult();
-      WidgetsBinding.instance.hitTestInView(
-        hit,
-        event.globalPosition,
-        View.of(context).viewId,
-      );
-      blankSelectionTap = !hit.path.any(
-        (e) =>
-            e.target is RenderMetaData &&
-            (e.target as RenderMetaData).metaData == 'file-entry',
-      );
-    },
-    onTapCancel: () => blankSelectionTap = false,
-    onTapUp: (_) {
-      if (!blankSelectionTap) return;
-      blankSelectionTap = false;
-      Future.microtask(() {
-        if (mounted && !busy) {
-          setState(() {
-            selected.clear();
-            selectionAnchor = null;
-          });
-        }
-      });
-    },
     onSecondaryTapUp: (event) => blankMenu(event.globalPosition),
     child: child,
   );
@@ -1287,7 +1276,10 @@ class _FilesPanelState extends State<_FilesPanel> {
       marqueeLocalFrom = event.localPosition;
       marqueeLocalTo = event.localPosition;
       marqueeBase = extend ? Set<String>.from(selected) : <String>{};
-      if (!extend) selected.clear();
+      if (!extend) {
+        selected.clear();
+        selectionAnchor = null;
+      }
     });
   }
 
@@ -1422,10 +1414,15 @@ class _FilesPanelState extends State<_FilesPanel> {
           focusNode: renameFocus,
           autofocus: true,
           style: const TextStyle(fontSize: 13),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             isDense: true,
-            contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-            border: OutlineInputBorder(),
+            filled: true,
+            fillColor: Theme.of(context).colorScheme.surface,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 5,
+              vertical: 4,
+            ),
+            border: const OutlineInputBorder(),
           ),
           onSubmitted: (_) => commitRename(name),
           onTapOutside: (_) => cancelRename(),
@@ -2474,15 +2471,21 @@ class _FilesPanelState extends State<_FilesPanel> {
   /// 按当前排序列排序后的目录项。
   List<Map<String, dynamic>> get sortedRows {
     final list = [...rows];
+    final en = _english(context);
     String name(Map<String, dynamic> row) => '${row['name']}'.toLowerCase();
     list.sort((a, b) {
       final result = switch (sortColumn) {
-        1 => ((a['bytes'] as num?) ?? -1).compareTo((b['bytes'] as num?) ?? -1),
-        2 => '${a['permissions'] ?? ''}'.compareTo('${b['permissions'] ?? ''}'),
-        3 => ((a['modified'] as num?) ?? 0).compareTo(
+        _FileColumn.kind => fileKind(a, en).compareTo(fileKind(b, en)),
+        _FileColumn.size => ((a['bytes'] as num?) ?? -1).compareTo(
+          (b['bytes'] as num?) ?? -1,
+        ),
+        _FileColumn.permissions => '${a['permissions'] ?? ''}'.compareTo(
+          '${b['permissions'] ?? ''}',
+        ),
+        _FileColumn.modified => ((a['modified'] as num?) ?? 0).compareTo(
           (b['modified'] as num?) ?? 0,
         ),
-        _ => name(a).compareTo(name(b)),
+        _FileColumn.name => name(a).compareTo(name(b)),
       };
       if (result != 0) return sortAscending ? result : -result;
       return name(a).compareTo(name(b));
@@ -2537,53 +2540,6 @@ class _FilesPanelState extends State<_FilesPanel> {
       }
       selectionAnchor = name;
     });
-  }
-
-  /// 列头单元格：点击切换排序列，再点切换升降序。
-  Widget headerCell(String label, int? column, {double? width}) {
-    final active = column != null && sortColumn == column;
-    final content = InkWell(
-      onTap: column == null
-          ? null
-          : () => setState(() {
-              if (sortColumn == column) {
-                sortAscending = !sortAscending;
-              } else {
-                sortColumn = column;
-                sortAscending = true;
-              }
-            }),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                _ui(context, label),
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurface
-                      .withValues(alpha: active ? .8 : .45),
-                ),
-              ),
-            ),
-            if (active) ...[
-              const SizedBox(width: 2),
-              Icon(
-                sortAscending ? Icons.arrow_upward : Icons.arrow_downward,
-                size: 12,
-                color: Theme.of(context).colorScheme.onSurface
-                    .withValues(alpha: .6),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-    return width == null ? content : SizedBox(width: width, child: content);
   }
 
   /// 图标视图：每个格子都能拖动和接收拖放。
@@ -2977,6 +2933,65 @@ class _FilesPanelState extends State<_FilesPanel> {
     );
   }
 
+  (IconData, String) _fileCategory(String ext) => switch (ext) {
+    'jpg' ||
+    'jpeg' ||
+    'png' ||
+    'gif' ||
+    'bmp' ||
+    'webp' ||
+    'svg' ||
+    'heic' => (Icons.image_outlined, '图片'),
+    'mp3' ||
+    'wav' ||
+    'flac' ||
+    'aac' ||
+    'ogg' ||
+    'm4a' => (Icons.audiotrack, '音频'),
+    'mp4' || 'mov' || 'mkv' || 'avi' || 'webm' => (Icons.movie_outlined, '视频'),
+    'pdf' => (Icons.picture_as_pdf, 'PDF'),
+    'xls' || 'xlsx' || 'csv' || 'ods' => (Icons.table_chart_outlined, '表格'),
+    'ppt' || 'pptx' || 'odp' => (Icons.slideshow, '演示文稿'),
+    'doc' ||
+    'docx' ||
+    'txt' ||
+    'md' ||
+    'rtf' ||
+    'odt' => (Icons.description_outlined, '文档'),
+    'tar' ||
+    'zip' ||
+    '7z' ||
+    'gz' ||
+    'rar' ||
+    'xz' ||
+    'bz2' ||
+    'tgz' => (Icons.archive_outlined, '压缩包'),
+    'sh' || 'bat' || 'ps1' || 'zsh' => (Icons.terminal, '脚本'),
+    'db' || 'sqlite' || 'sqlite3' || 'sql' => (Icons.storage, '数据库'),
+    'json' ||
+    'yaml' ||
+    'yml' ||
+    'ini' ||
+    'conf' ||
+    'toml' ||
+    'env' => (Icons.tune, '配置'),
+    'dart' ||
+    'py' ||
+    'js' ||
+    'ts' ||
+    'rs' ||
+    'go' ||
+    'java' ||
+    'c' ||
+    'cpp' ||
+    'h' ||
+    'html' ||
+    'css' ||
+    'swift' ||
+    'xml' => (Icons.code, '代码'),
+    _ => (Icons.insert_drive_file_outlined, '文件'),
+  };
+
   Widget entryIcon(
     String name,
     String kind, {
@@ -2993,68 +3008,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
     final lower = name.toLowerCase();
     final ext = lower.contains('.') ? lower.split('.').last : '';
-    final (icon, label) = switch (ext) {
-      'jpg' ||
-      'jpeg' ||
-      'png' ||
-      'gif' ||
-      'bmp' ||
-      'webp' ||
-      'svg' ||
-      'heic' => (Icons.image_outlined, '图片'),
-      'mp3' ||
-      'wav' ||
-      'flac' ||
-      'aac' ||
-      'ogg' ||
-      'm4a' => (Icons.audiotrack, '音频'),
-      'mp4' ||
-      'mov' ||
-      'mkv' ||
-      'avi' ||
-      'webm' => (Icons.movie_outlined, '视频'),
-      'pdf' => (Icons.picture_as_pdf, 'PDF'),
-      'xls' || 'xlsx' || 'csv' || 'ods' => (Icons.table_chart_outlined, '表格'),
-      'ppt' || 'pptx' || 'odp' => (Icons.slideshow, '演示文稿'),
-      'doc' ||
-      'docx' ||
-      'txt' ||
-      'md' ||
-      'rtf' ||
-      'odt' => (Icons.description_outlined, '文档'),
-      'tar' ||
-      'zip' ||
-      '7z' ||
-      'gz' ||
-      'rar' ||
-      'xz' ||
-      'bz2' ||
-      'tgz' => (Icons.archive_outlined, '压缩包'),
-      'sh' || 'bat' || 'ps1' || 'zsh' => (Icons.terminal, '脚本'),
-      'db' || 'sqlite' || 'sqlite3' || 'sql' => (Icons.storage, '数据库'),
-      'json' ||
-      'yaml' ||
-      'yml' ||
-      'ini' ||
-      'conf' ||
-      'toml' ||
-      'env' => (Icons.tune, '配置'),
-      'dart' ||
-      'py' ||
-      'js' ||
-      'ts' ||
-      'rs' ||
-      'go' ||
-      'java' ||
-      'c' ||
-      'cpp' ||
-      'h' ||
-      'html' ||
-      'css' ||
-      'swift' ||
-      'xml' => (Icons.code, '代码'),
-      _ => (Icons.insert_drive_file_outlined, '文件'),
-    };
+    final (icon, label) = _fileCategory(ext);
     final asset = switch (ext) {
       // 具体到 Excel 的表格用 Excel 图标，其它表格（csv/ods）仍是 Numbers。
       'py' => 'python',
@@ -3311,12 +3265,8 @@ class _FilesPanelState extends State<_FilesPanel> {
       hidden = !hidden;
       tree.clear();
     });
-    await navigate('');
-    var ancestor = '';
-    for (final part in current.split('/').where((s) => s.isNotEmpty)) {
-      ancestor = join(ancestor, part);
-      await navigate(ancestor);
-    }
+    // navigate 会一并加载已清空的父目录，无需逐级跳转。
+    await navigate(current);
   }
 
   Widget tool(
@@ -3576,13 +3526,9 @@ class _FilesPanelState extends State<_FilesPanel> {
     final sorted = widget.insertPath == null ? sortedRows : rows;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final colors = Theme.of(context).colorScheme;
-    final rule = dark ? Colors.white12 : const Color(0xfff2f2f4);
+    final rule = dark ? Colors.white12 : const Color(0xffe4e4e4);
 
-    Widget table(
-      double width, {
-      bool treeVisible = false,
-      required double height,
-    }) => Column(
+    Widget table(double width, {required double height}) => Column(
       children: [
         if (widget.insertPath != null)
           Container(
@@ -3640,7 +3586,6 @@ class _FilesPanelState extends State<_FilesPanel> {
               ),
             ),
           ),
-        if (widget.insertPath == null) finderToolbar(width, crumbs),
         if (widget.insertPath != null)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -3697,14 +3642,10 @@ class _FilesPanelState extends State<_FilesPanel> {
             ],
           ),
         ],
-        Divider(
-          height: 1,
-          color: widget.insertPath == null
-              ? rule
-              : colors.onSurface.withValues(alpha: .1),
-        ),
         if (widget.insertPath == null && !iconView)
-          finderHeader(eligible, width),
+          finderHeader(eligible, width)
+        else
+          Divider(height: 1, color: rule),
         Expanded(
           child: blankDropTarget(
             blankSurface(
@@ -3724,14 +3665,14 @@ class _FilesPanelState extends State<_FilesPanel> {
                       children: playgroundEntries(path, 0),
                     )
                   : marqueeArea(
-                      iconView ? iconGrid(sorted) : finderList(sorted),
+                      iconView ? iconGrid(sorted) : finderList(sorted, width),
                     ),
             ),
           ),
         ),
         if (widget.insertPath == null) ...[
           Divider(height: 1, color: rule),
-          finderFooter(width, picked, eligible, treeVisible),
+          finderFooter(width, crumbs, picked),
         ],
       ],
     );
@@ -3745,57 +3686,65 @@ class _FilesPanelState extends State<_FilesPanel> {
         ),
       );
     }
-    final framed =
-        context.getInheritedWidgetOfExactType<_DesktopWindowTitleScope>() !=
-        null;
+    final chrome = context
+        .dependOnInheritedWidgetOfExactType<_MacWindowToolbar>();
     return Material(
       color: dark ? const Color(0xff242427) : Colors.white,
-      borderRadius: framed ? BorderRadius.zero : BorderRadius.circular(12),
+      borderRadius: chrome != null
+          ? BorderRadius.zero
+          : BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (_, bounds) {
           final treeVisible =
               bounds.maxWidth >= 510 && (showTree ?? bounds.maxWidth >= 620);
+          final sidebarWidth = treeVisible
+              ? (bounds.maxWidth * .225).clamp(166.0, 206.0)
+              : 0.0;
           return dropSurface(
-            Row(
-              children: [
-                if (treeVisible) ...[
-                  SizedBox(
-                    width: (bounds.maxWidth * .20).clamp(166.0, 204.0),
-                    child: finderSidebar(),
-                  ),
-                  VerticalDivider(width: 1, color: rule),
-                ],
-                Expanded(
-                  child: Focus(
-                    focusNode: _pasteFocus,
-                    autofocus: true,
-                    onKeyEvent: handleListKey,
-                    child: Listener(
-                      behavior: HitTestBehavior.translucent,
-                      onPointerDown: (_) {
-                        final focused =
-                            FocusManager.instance.primaryFocus?.context;
-                        if (focused
-                                    ?.findAncestorWidgetOfExactType<
-                                      EditableText
-                                    >() ==
-                                null &&
-                            !_pasteFocus.hasFocus) {
-                          _pasteFocus.requestFocus();
-                        }
-                      },
-                      child: LayoutBuilder(
-                        builder: (_, c) => table(
-                          c.maxWidth,
-                          treeVisible: treeVisible,
-                          height: c.maxHeight,
-                        ),
+            Focus(
+              focusNode: _pasteFocus,
+              autofocus: true,
+              onKeyEvent: handleListKey,
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) {
+                  final focused = FocusManager.instance.primaryFocus?.context;
+                  if (focused?.findAncestorWidgetOfExactType<EditableText>() ==
+                          null &&
+                      !_pasteFocus.hasFocus) {
+                    _pasteFocus.requestFocus();
+                  }
+                },
+                child: Column(
+                  children: [
+                    finderToolbar(
+                      bounds.maxWidth,
+                      sidebarWidth,
+                      chrome,
+                      crumbs,
+                      eligible,
+                    ),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          if (treeVisible)
+                            SizedBox(
+                              width: sidebarWidth,
+                              child: finderSidebar(),
+                            ),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (_, c) =>
+                                  table(c.maxWidth, height: c.maxHeight),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           );
         },

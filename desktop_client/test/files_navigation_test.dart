@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'files_cross_window_test.dart' show CrossWindowApi, boot, openRow;
+import 'files_cross_window_test.dart'
+    show CrossWindowApi, boot, filesWindows, openRow;
 
 class _SlowDirectoryApi extends CrossWindowApi {
   final resume = Completer<void>();
@@ -36,7 +37,54 @@ class _SlowDirectoryApi extends CrossWindowApi {
   }
 }
 
+Future<void> _press(WidgetTester tester, String label) async {
+  await tester.tap(
+    find.descendant(of: filesWindows(), matching: find.byTooltip(label)),
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('后退后刷新保留前进记录，改去另一目录则清除前进记录', (tester) async {
+    final api = CrossWindowApi();
+    await boot(tester, api);
+    await openRow(tester, find.widgetWithText(ListTile, 'beta'));
+    await openRow(tester, find.widgetWithText(ListTile, 'inner'));
+    expect(find.text('c.txt'), findsOneWidget);
+
+    await _press(tester, '后退');
+    expect(find.text('b.txt'), findsOneWidget);
+    await _press(tester, '刷新');
+    await _press(tester, '前进');
+    expect(find.text('c.txt'), findsOneWidget);
+    await _press(tester, '后退');
+    await _press(tester, '后退');
+    expect(find.text('x.txt'), findsOneWidget);
+
+    await openRow(tester, find.widgetWithText(ListTile, 'alpha'));
+    expect(find.widgetWithText(TextButton, 'alpha'), findsOneWidget);
+    api.calls.clear();
+    await _press(tester, '前进');
+    expect(api.calls.where((op) => op['op'] == 'home'), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('新目录分页读取失败时仍可前进到原来的目录', (tester) async {
+    final api = _SlowDirectoryApi();
+    await boot(tester, api);
+    await openRow(tester, find.widgetWithText(ListTile, 'beta'));
+    await _press(tester, '后退');
+    await openRow(tester, find.widgetWithText(ListTile, 'alpha'));
+    api.resume.completeError(StateError('目录读取失败'));
+    await tester.pumpAndSettle();
+    expect(find.text('目录读取失败'), findsOneWidget);
+    expect(find.text('x.txt'), findsOneWidget);
+
+    await _press(tester, '前进');
+    expect(find.text('b.txt'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final target in ['侧栏', '面包屑', '上一级']) {
     testWidgets('文件管理可从$target中断未完成的目录分页，迟到的响应不改变新目录', (tester) async {
       final api = _SlowDirectoryApi();

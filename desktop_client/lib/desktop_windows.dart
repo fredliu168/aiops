@@ -294,6 +294,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
           : ValueKey('desktop-window-${window.id}'),
       titleKey: ValueKey('window-title-${window.id}'),
       title: Text(_ui(context, title)),
+      unifiedToolbar: window.section == 'files' && widget.api != null,
       // The macOS compositor excludes foreground paint bounds from native
       // hit testing. A rounded border spans the entire embedded WebKit view.
       borderOnForeground: window.section != 'browser',
@@ -316,18 +317,11 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
           ? null
           : IconButton(
               tooltip: _ui(context, '新建窗口'),
-              icon: window.section == 'files'
-                  ? Image.asset(
-                      'assets/macos-icons/folder.png',
-                      width: 20,
-                      height: 20,
-                    )
-                  : Icon(
-                      window.section == 'browser'
-                          ? Icons.open_in_new_rounded
-                          : Icons.add,
-                      size: 17,
-                    ),
+              icon: Icon(switch (window.section) {
+                'browser' => Icons.open_in_new_rounded,
+                'files' => Icons.add_to_photos_outlined,
+                _ => Icons.add,
+              }, size: 17),
               onPressed: () => open(window.section, duplicate: true),
             ),
       // These panels adapt to the window and own their scroll gestures.
