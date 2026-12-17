@@ -130,7 +130,7 @@ struct CinemaHome: View {
                 .font(.system(size: 65, weight: .bold))
             if !library.loading {
                 Text(library.warning.isEmpty
-                    ? "在所选目录或其子目录中添加 MP4、MOV 或 M4V 影片，然后重新扫描。"
+                    ? "在所选目录或其子目录中添加 MP4、MOV、M4V 或 MKV 影片，然后重新扫描。"
                     : library.warning)
                     .font(.system(size: 31)).foregroundStyle(.secondary).frame(maxWidth: 940, alignment: .leading)
                 HStack(spacing: 30) {

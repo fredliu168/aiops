@@ -53,7 +53,9 @@ actor ArtworkStore {
             if let url = online, let (data, reply) = try? await URLSession.shared.data(from: url),
                (reply as? HTTPURLResponse)?.statusCode == 200,
                let image = Self.decode(data, edge: edge) { return image }
-            guard !wide, !Task.isCancelled, let stream = try? await server.stream(path: movie.path) else { return nil }
+            // AVPlayer cannot parse Matroska metadata or frames without transcoding.
+            guard !wide, !Task.isCancelled, movie.container != "mkv" else { return nil }
+            guard let stream = try? await server.stream(path: movie.path) else { return nil }
             let resource = MovieAsset(stream: stream, fileExtension: movie.container)
             defer { resource.cancel() }
             let asset = resource.asset

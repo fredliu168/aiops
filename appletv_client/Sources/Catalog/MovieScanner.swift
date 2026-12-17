@@ -137,7 +137,7 @@ private struct Directory {
         if entry.kind == "dir" { folders.append(entry.name); return }
         guard entry.kind == "file", let dot = entry.name.lastIndex(of: ".") else { return }
         let ext = entry.name[entry.name.index(after: dot)...].lowercased()
-        if ["mp4", "m4v", "mov"].contains(ext) {
+        if ["mp4", "m4v", "mov", "mkv"].contains(ext) {
             videos.append(entry)
         } else if ext == "nfo" || Self.images.contains(ext) {
             sidecars[entry.name.lowercased()] = entry

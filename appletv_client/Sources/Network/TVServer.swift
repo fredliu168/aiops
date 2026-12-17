@@ -159,13 +159,16 @@ actor TVServer: LibrarySource {
     func stream(path: String) async throws -> any MovieStream {
         let file = try await open(path: path, stream: true)
         guard file.total > 0 else { throw ServerError("视频文件为空，无法播放。") }
+        if (path as NSString).pathExtension.lowercased() == "mkv", file.video == nil {
+            throw ServerError("无法读取 MKV 播放信息。请确认服务端已安装 FFmpeg 和 ffprobe，并升级到支持视频转码的版本。")
+        }
         return file
     }
 
     private func open(path: String, stream: Bool) async throws -> RemoteFile {
         let transfer = Transfer(server: self, file: .init(path: path, stream: stream))
         let probe = try await transfer.fetch(offset: 0, probe: true)
-        return RemoteFile(transfer: transfer, total: probe.total, version: probe.version)
+        return RemoteFile(transfer: transfer, total: probe.total, version: probe.version, video: probe.video)
     }
 
     private func derive(_ challenge: String, _ direction: String) -> SymmetricKey {
@@ -226,6 +229,32 @@ actor TVServer: LibrarySource {
               data.count == (probe ? 0 : min(Int64(blockSize), total - offset)) else {
             throw ServerError("文件分块不完整，请重新打开文件。")
         }
+        var video: VideoStreamInfo?
+        if response.value(forHTTPHeaderField: "X-Video-Hls") == "1",
+           let duration = response.value(forHTTPHeaderField: "X-Video-Duration-Ms").flatMap({ Int($0) }),
+           let width = response.value(forHTTPHeaderField: "X-Video-Width").flatMap({ Int($0) }),
+           let height = response.value(forHTTPHeaderField: "X-Video-Height").flatMap({ Int($0) }),
+           duration > 0, duration <= 7 * 24 * 3600 * 1000,
+           width > 0, height > 0, Int64(width) * Int64(height) <= 33_554_432 {
+            video = VideoStreamInfo(durationMs: duration, width: width, height: height)
+        }
+        return Block(total: total, version: version, data: data, video: video)
+    }
+
+    fileprivate func segment(token: String, height: Int, index: Int) async throws -> Block? {
+        let (data, response) = try await post("data", headers: [
+            "Authorization": "Bearer \(token)",
+            "X-Offset": "0",
+            "X-Video-Height": String(height),
+            "X-Video-Segment": String(index),
+        ])
+        if response.statusCode == 401 { return nil }
+        guard let total = response.value(forHTTPHeaderField: "X-Total").flatMap({ Int64($0) }), total >= 0,
+              let version = response.value(forHTTPHeaderField: "X-Version"), !version.isEmpty,
+              response.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("video/mp2t") == true,
+              !data.isEmpty, data.count <= 12 * 1024 * 1024 else {
+            throw ServerError("视频分段无效，请检查服务端转码。")
+        }
         return Block(total: total, version: version, data: data)
     }
 
@@ -237,6 +266,7 @@ actor TVServer: LibrarySource {
         request.httpMethod = "POST"
         request.httpBody = body
         request.allHTTPHeaderFields = headers
+        if headers["X-Video-Segment"] != nil { request.timeoutInterval = 35 }
         request.setValue(route == "data" ? "application/octet-stream" : "application/json",
                          forHTTPHeaderField: "Content-Type")
         do {
@@ -251,7 +281,10 @@ actor TVServer: LibrarySource {
             case 409 where data.starts(with: "偏移或大小超限".utf8):
                 throw ServerError("服务器不支持播放此大小的文件，请升级服务端。")
             case 409: throw ServerError("无法读取文件，请检查文件是否仍然存在并可访问。")
+            case 422: throw ServerError("服务器无法转码此视频，请检查文件或服务端的 FFmpeg。")
             case 429: throw ServerError("服务器繁忙，请稍后再试。")
+            case 503: throw ServerError("服务器转码繁忙，请稍后重试。")
+            case 504: throw ServerError("服务器转码超时，请稍后重试。")
             default: throw ServerError("服务器请求失败（HTTP \(http.statusCode)）。")
             }
         } catch let error as URLError {
@@ -275,6 +308,14 @@ private struct Block: Sendable {
     let total: Int64
     let version: String
     let data: Data
+    let video: VideoStreamInfo?
+
+    init(total: Int64, version: String, data: Data, video: VideoStreamInfo? = nil) {
+        self.total = total
+        self.version = version
+        self.data = data
+        self.video = video
+    }
 }
 
 // Each encrypted ticket belongs to exactly one file. Concurrent seeks share
@@ -289,19 +330,34 @@ private actor Transfer {
         self.file = file
     }
 
+    private func authorized() async throws -> (token: String, ticket: Task<String, Error>) {
+        let current = ticket ?? Task { try await server.authorize(file) }
+        ticket = current
+        do {
+            return (try await current.value, current)
+        } catch {
+            if current == ticket { ticket = nil }
+            throw error
+        }
+    }
+
     func fetch(offset: Int64, probe: Bool) async throws -> Block {
         for _ in 0..<2 {
             try Task.checkCancellation()
-            let current = ticket ?? Task { try await server.authorize(file) }
-            ticket = current
-            let token: String
-            do {
-                token = try await current.value
-            } catch {
-                if current == ticket { ticket = nil }
-                throw error
-            }
+            let (token, current) = try await authorized()
             if let block = try await server.download(token: token, offset: offset, probe: probe) {
+                return block
+            }
+            if current == ticket { ticket = nil }
+        }
+        throw ServerError.unauthorized
+    }
+
+    func fetchSegment(height: Int, index: Int) async throws -> Block {
+        for _ in 0..<2 {
+            try Task.checkCancellation()
+            let (token, current) = try await authorized()
+            if let block = try await server.segment(token: token, height: height, index: index) {
                 return block
             }
             if current == ticket { ticket = nil }
@@ -310,10 +366,32 @@ private actor Transfer {
     }
 }
 
+private struct RemoteVideoSegments: VideoSegmentSource {
+    let transfer: Transfer
+    let total: Int64
+    let version: String
+    let videoInfo: VideoStreamInfo
+
+    func segment(height: Int, index: Int) async throws -> Data {
+        let block = try await transfer.fetchSegment(height: height, index: index)
+        guard block.total == total, block.version == version else {
+            throw ServerError("文件已更改，请重新打开。")
+        }
+        return block.data
+    }
+}
+
 private struct RemoteFile: MovieStream {
     let transfer: Transfer
     let total: Int64
     let version: String
+    let video: VideoStreamInfo?
+
+    var videoSegments: (any VideoSegmentSource)? {
+        video.map {
+            RemoteVideoSegments(transfer: transfer, total: total, version: version, videoInfo: $0)
+        }
+    }
 
     func read(offset: Int64) async throws -> Data {
         guard (0...total).contains(offset) else { throw ServerError("读取位置超出文件范围。") }

@@ -127,12 +127,25 @@ final class TVServerTests: XCTestCase {
             }
         }
     }
+
+    func testMatroskaProbeAndSegmentsUseTheStreamToken() async throws {
+        let stream = try await server().stream(path: "movie.mkv")
+        let segments = try XCTUnwrap(stream.videoSegments)
+        XCTAssertEqual(segments.videoInfo,
+                       VideoStreamInfo(durationMs: 12000, width: 1920, height: 1080))
+        let ts = try await segments.segment(height: 720, index: 2)
+        XCTAssertEqual(ts, Data([0x47, 0x40, 0x00, 0x10]))
+
+        let mp4 = try await server().stream(path: "movie.mp4")
+        XCTAssertNil(mp4.videoSegments)
+    }
 }
 
 // A local encrypted peer, independent of the production Codable models.
 private final class LibraryProtocol: URLProtocol, @unchecked Sendable {
     private let challenge = String(repeating: "a", count: 64)
     private let ticket = String(repeating: "b", count: 64)
+    private let mkvTicket = String(repeating: "c", count: 64)
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -150,22 +163,43 @@ private final class LibraryProtocol: URLProtocol, @unchecked Sendable {
             case "/prefix/v1/call":
                 data = try respond(to: command(), host: url.host)
             case "/prefix/v1/data":
-                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + ticket)
-                let total: Int64 = 13_809_745_920
-                let start = try XCTUnwrap(request.value(forHTTPHeaderField: "X-Offset").flatMap(Int64.init))
-                let remaining = total - start
-                headers["X-Total"] = String(remaining == 1 ? total + 1 : total)
-                headers["X-Version"] = remaining == 3 ? "changed" : "initial"
-                if request.value(forHTTPHeaderField: "X-Probe") == "1" {
-                    XCTAssertEqual(start, 0)
-                    data = Data()
+                let authorization = request.value(forHTTPHeaderField: "Authorization")
+                if authorization == "Bearer " + mkvTicket {
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "X-Offset"), "0")
+                    headers["X-Total"] = "261846"
+                    headers["X-Version"] = "matroska"
+                    if let height = request.value(forHTTPHeaderField: "X-Video-Height") {
+                        XCTAssertEqual(height, "720")
+                        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Video-Segment"), "2")
+                        XCTAssertNil(request.value(forHTTPHeaderField: "X-Probe"))
+                        headers["Content-Type"] = "video/mp2t"
+                        data = Data([0x47, 0x40, 0x00, 0x10])
+                    } else {
+                        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Probe"), "1")
+                        headers["X-Video-Hls"] = "1"
+                        headers["X-Video-Duration-Ms"] = "12000"
+                        headers["X-Video-Width"] = "1920"
+                        headers["X-Video-Height"] = "1080"
+                        data = Data()
+                    }
                 } else {
-                    switch remaining {
-                    case 4: data = Data([1, 2, 3, 4])
-                    case 3: data = Data([2, 3, 4])
-                    case 2: data = Data([3])
-                    case 1: data = Data([4, 5])
-                    default: throw URLError(.badURL)
+                    XCTAssertEqual(authorization, "Bearer " + ticket)
+                    let total: Int64 = 13_809_745_920
+                    let start = try XCTUnwrap(request.value(forHTTPHeaderField: "X-Offset").flatMap(Int64.init))
+                    let remaining = total - start
+                    headers["X-Total"] = String(remaining == 1 ? total + 1 : total)
+                    headers["X-Version"] = remaining == 3 ? "changed" : "initial"
+                    if request.value(forHTTPHeaderField: "X-Probe") == "1" {
+                        XCTAssertEqual(start, 0)
+                        data = Data()
+                    } else {
+                        switch remaining {
+                        case 4: data = Data([1, 2, 3, 4])
+                        case 3: data = Data([2, 3, 4])
+                        case 2: data = Data([3])
+                        case 1: data = Data([4, 5])
+                        default: throw URLError(.badURL)
+                        }
                     }
                 }
             default: throw URLError(.badURL)
@@ -220,10 +254,11 @@ private final class LibraryProtocol: URLProtocol, @unchecked Sendable {
             result = ["data": Data([0x89, 0x50, 0x4e, 0x47]).base64EncodedString()]
         case "transfer":
             let file = try XCTUnwrap(operation["file"] as? [String: Any])
+            let path = try XCTUnwrap(file["path"] as? String)
             XCTAssertEqual(file["direction"] as? String, "download")
-            XCTAssertEqual(file["path"] as? String, "movie.mp4")
+            XCTAssertTrue(["movie.mp4", "movie.mkv"].contains(path))
             XCTAssertEqual(file["stream"] as? Bool, true)
-            result = ["token": ticket]
+            result = ["token": path == "movie.mkv" ? mkvTicket : ticket]
         default:
             XCTAssertEqual(operation["op"] as? String, "page")
             XCTAssertEqual(operation["hide_hidden"] as? Bool, true)

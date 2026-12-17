@@ -74,6 +74,21 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(requests, [".", ".|page2", "Action & Adventure", "Action & Adventure|next", "Action & Adventure/科幻", "locked"])
     }
 
+    func testMatroskaFilesAreCatalogued() async throws {
+        let source = CatalogSource([
+            "Movies": .init(entries: [
+                file("Film (2024).mkv"), file("Film (2024).nfo"), file("poster.jpg")
+            ])
+        ], metadata: [
+            "Movies/Film (2024).nfo": "<movie><title>MKV 影片</title></movie>"
+        ])
+        let result = try await MovieScanner(source: source).scan(root: "Movies") { _ in }
+        let movie = try XCTUnwrap(result.movies.first)
+        XCTAssertEqual(movie.title, "MKV 影片")
+        XCTAssertEqual(movie.path, "Movies/Film (2024).mkv")
+        XCTAssertEqual(movie.posterPath, "Movies/poster.jpg")
+    }
+
     func testNFOOverridesFilenameWithMultipleGenresAndLocalArtOnly() async throws {
         let source = CatalogSource([
             "影片/剧情": .init(entries: [

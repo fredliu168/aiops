@@ -90,7 +90,7 @@ struct WelcomeScreen: View {
                 .buttonStyle(CinemaButton(prominent: true)).padding(.top, 55)
                 if !warning.isEmpty { Text(warning).font(.system(size: 26)).foregroundStyle(Color.cinemaGold).padding(.top) }
                 Spacer()
-                Text("MP4     /     MOV     /     M4V")
+                Text("MP4     /     MOV     /     M4V     /     MKV")
                     .font(.system(size: 21, weight: .semibold, design: .rounded)).tracking(2).foregroundStyle(.white.opacity(0.52))
             }
             .padding(.vertical, 84).padding(.horizontal, 118)

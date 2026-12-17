@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// holds a weak reference to the resource loader delegate.
 final class MovieAsset {
     let asset: AVURLAsset
-    private let loader: MovieResourceLoader
+    private let loader: MovieResourceLoader?
+    private let hls: MovieHLSServer?
 
     init(stream: any MovieStream, fileExtension: String) {
         let ext = fileExtension.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -15,12 +16,31 @@ final class MovieAsset {
         let url = URL(string: "xingxun-movie://local/\(UUID().uuidString)")!
             .appendingPathExtension(type.preferredFilenameExtension ?? "mp4")
         asset = AVURLAsset(url: url)
-        loader = MovieResourceLoader(stream: stream, url: url, type: type)
+        let loader = MovieResourceLoader(stream: stream, url: url, type: type)
+        self.loader = loader
+        hls = nil
         asset.resourceLoader.setDelegate(loader, queue: .main)
     }
 
+    /// Matroska cannot be parsed by AVPlayer, so the server transcodes it into
+    /// loopback HLS segments while the original download token stays private.
+    init(hlsStream: any MovieStream, start: Double) async throws {
+        guard let segments = hlsStream.videoSegments else {
+            throw TVMessage("无法读取 MKV 播放信息。请确认服务端已安装 FFmpeg 和 ffprobe，并升级到支持视频转码的版本。")
+        }
+        let server = try MovieHLSServer(segments: segments)
+        let seconds = start.isFinite && start > 0 ? start : 0
+        let startMs = seconds > 0
+            ? Int(min(seconds * 1000, Double(segments.videoInfo.durationMs))) : nil
+        let url = try await server.start(startMs: startMs)
+        asset = AVURLAsset(url: url)
+        loader = nil
+        hls = server
+    }
+
     func cancel() {
-        loader.cancel()
+        loader?.cancel()
+        hls?.close()
     }
 
     deinit { cancel() }

@@ -1,4 +1,5 @@
 import AVFoundation
+import Foundation
 import XCTest
 @testable import XingxunTV
 
@@ -110,5 +111,81 @@ final class PlaybackTests: XCTestCase {
         } catch is CancellationError {}
         let reads = await source.reads
         XCTAssertEqual(reads, [0])
+    }
+
+    func testLocalHLSPlaylistAndSegments() async throws {
+        let fixture = VideoFixture(
+            videoInfo: VideoStreamInfo(durationMs: 9000, width: 1920, height: 1080),
+            data: Data(repeating: 0x47, count: 188)
+        )
+        let server = try MovieHLSServer(segments: fixture)
+        defer { server.close() }
+
+        let playlistURL = try await server.start(startMs: 2000)
+        let (playlist, response) = try await URLSession.shared.data(from: playlistURL)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual((response as? HTTPURLResponse)?.mimeType, "application/vnd.apple.mpegurl")
+        let text = String(decoding: playlist, as: UTF8.self)
+        XCTAssertTrue(text.hasPrefix("#EXTM3U\n"))
+        XCTAssertTrue(text.contains("#EXT-X-START:TIME-OFFSET=2.000,PRECISE=YES"))
+        XCTAssertTrue(text.contains("#EXTINF:4.000,\nseg/0.ts"))
+        XCTAssertTrue(text.contains("#EXTINF:4.000,\nseg/1.ts"))
+        XCTAssertTrue(text.contains("#EXTINF:1.000,\nseg/2.ts"))
+
+        var components = try XCTUnwrap(URLComponents(url: playlistURL, resolvingAgainstBaseURL: false))
+        components.path = "/seg/1.ts"
+        components.queryItems = nil
+        let (segment, segmentResponse) = try await URLSession.shared.data(from: try XCTUnwrap(components.url))
+        XCTAssertEqual((segmentResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual((segmentResponse as? HTTPURLResponse)?.mimeType, "video/mp2t")
+        XCTAssertEqual(segment, Data(repeating: 0x47, count: 188))
+
+        let calls = await fixture.requests
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(calls.first?.height, 720)
+        XCTAssertEqual(calls.first?.index, 1)
+    }
+
+    @MainActor
+    func testAVPlayerLoadsTranscodedHLSSegment() async throws {
+        let server = try MovieHLSServer(segments: VideoFixture(
+            videoInfo: VideoStreamInfo(durationMs: 600, width: 160, height: 120),
+            data: try sampleTS()
+        ))
+        defer { server.close() }
+
+        let url = try await server.start(startMs: nil)
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
+        let deadline = Date().addingTimeInterval(15)
+        while item.status == .unknown && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(item.status, .readyToPlay, item.error?.localizedDescription ?? "尚未就绪")
+        XCTAssertGreaterThan(item.duration.seconds, 0.5)
+        player.pause()
+    }
+
+    private func sampleTS() throws -> Data {
+        let bundle = Bundle(for: PlaybackTests.self)
+        let url = bundle.url(forResource: "sample", withExtension: "ts", subdirectory: "Fixtures")
+            ?? bundle.url(forResource: "sample", withExtension: "ts")
+        return try Data(contentsOf: try XCTUnwrap(url))
+    }
+}
+
+private actor VideoFixture: VideoSegmentSource {
+    let videoInfo: VideoStreamInfo
+    let data: Data
+    private(set) var requests: [(height: Int, index: Int)] = []
+
+    init(videoInfo: VideoStreamInfo, data: Data) {
+        self.videoInfo = videoInfo
+        self.data = data
+    }
+
+    func segment(height: Int, index: Int) async throws -> Data {
+        requests.append((height, index))
+        return data
     }
 }

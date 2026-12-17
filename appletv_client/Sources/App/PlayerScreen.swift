@@ -75,7 +75,12 @@ private final class CinemaSession: ObservableObject {
             let start = retryStart ?? choice.start
             let stream = try await server.stream(path: choice.movie.path)
             try Task.checkCancellation()
-            let resource = MovieAsset(stream: stream, fileExtension: choice.movie.container)
+            let resource: MovieAsset
+            if choice.movie.container == "mkv" {
+                resource = try await MovieAsset(hlsStream: stream, start: start)
+            } else {
+                resource = MovieAsset(stream: stream, fileExtension: choice.movie.container)
+            }
             self.resource = resource
             self.save = save
             let item = AVPlayerItem(asset: resource.asset)

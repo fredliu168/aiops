@@ -22,6 +22,25 @@ protocol MovieStream: Sendable {
     var total: Int64 { get }
     /// Return the next min(4 MiB, total - offset) bytes.
     func read(offset: Int64) async throws -> Data
+    /// Present when the container needs server-side transcoding before AVPlayer can read it.
+    var videoSegments: (any VideoSegmentSource)? { get }
+}
+
+extension MovieStream {
+    var videoSegments: (any VideoSegmentSource)? { nil }
+}
+
+struct VideoStreamInfo: Sendable, Equatable {
+    let durationMs: Int
+    let width: Int
+    let height: Int
+    var shortSide: Int { min(width, height) }
+}
+
+/// Transcodes one file into independently seekable MPEG-TS segments on the server.
+protocol VideoSegmentSource: Sendable {
+    var videoInfo: VideoStreamInfo { get }
+    func segment(height: Int, index: Int) async throws -> Data
 }
 
 struct TVMovie: Identifiable, Hashable, Codable, Sendable {

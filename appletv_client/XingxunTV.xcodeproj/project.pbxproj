@@ -25,8 +25,10 @@
 		BBF91D7C8706ECA0FDA3C71A /* MovieGenres.swift in Sources */ = {isa = PBXBuildFile; fileRef = 999014535291F5340D76DB64 /* MovieGenres.swift */; };
 		BC2E098B5792C37B7B6ABEF6 /* Contracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCEF93D86DDF5965F692B08 /* Contracts.swift */; };
 		BE3A16116D2E7A7087429F54 /* CatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AFC039229DA67F2F00C2F3B /* CatalogTests.swift */; };
+		E115E658C2A333F19F813CE4 /* sample.ts in Resources */ = {isa = PBXBuildFile; fileRef = 4588A3F51BB576AD1FD9304E /* sample.ts */; };
 		EF8D455069526500FE97F16F /* LibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D05CAA6606A6D7232A80D88 /* LibraryTests.swift */; };
 		FA1B23AF7B440CC8F7DFD9CF /* CinemaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7CFDC574F6E165ADFFD622 /* CinemaApp.swift */; };
+		FDF6B8A6FB02F4EAE718EE03 /* MovieHLS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 428ECA5B0A6682EFACECFEA3 /* MovieHLS.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -45,6 +47,8 @@
 		27EAFE48770E13C09C9B49CB /* XingxunTVTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = XingxunTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2F22E92BBA545922F352B7DA /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		345404C88E20C1A0036430BE /* Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connection.swift; sourceTree = "<group>"; };
+		428ECA5B0A6682EFACECFEA3 /* MovieHLS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieHLS.swift; sourceTree = "<group>"; };
+		4588A3F51BB576AD1FD9304E /* sample.ts */ = {isa = PBXFileReference; path = sample.ts; sourceTree = "<group>"; };
 		4D05CAA6606A6D7232A80D88 /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
 		59FA7D64F2A6009B83E177E1 /* MovieName.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieName.swift; sourceTree = "<group>"; };
 		5CAC32D987BC1E13D40C5AE2 /* PlayerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreen.swift; sourceTree = "<group>"; };
@@ -68,6 +72,7 @@
 		193035430A809C2E3FCF29BE = {
 			isa = PBXGroup;
 			children = (
+				566F950CA1BA6F99AD51A72B /* Fixtures */,
 				3A96876B7360513A438A52CE /* Resources */,
 				91D6AFF6E9DC0A99742AFD8C /* Sources */,
 				CCEA63F6EB428C5D636D5172 /* Tests */,
@@ -121,8 +126,18 @@
 			isa = PBXGroup;
 			children = (
 				D6E1BD80EB81DE4BA8A342CF /* MovieAsset.swift */,
+				428ECA5B0A6682EFACECFEA3 /* MovieHLS.swift */,
 			);
 			path = Playback;
+			sourceTree = "<group>";
+		};
+		566F950CA1BA6F99AD51A72B /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				4588A3F51BB576AD1FD9304E /* sample.ts */,
+			);
+			name = Fixtures;
+			path = Tests/Fixtures;
 			sourceTree = "<group>";
 		};
 		5CA662E67663FA8BFD59BDE8 /* Network */ = {
@@ -173,6 +188,7 @@
 			buildConfigurationList = 4CB63DF5783342D6162A2F97 /* Build configuration list for PBXNativeTarget "XingxunTVTests" */;
 			buildPhases = (
 				E01B6CE5773E616CABF375E8 /* Sources */,
+				3BDEDBE7FD78BBC28AB1E36E /* Resources */,
 			);
 			buildRules = (
 			);
@@ -242,6 +258,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		3BDEDBE7FD78BBC28AB1E36E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E115E658C2A333F19F813CE4 /* sample.ts in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		670A0C032EA52F403720E124 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -265,6 +289,7 @@
 				5EC1FE5C63F4FB9C49A39105 /* Library.swift in Sources */,
 				2608BC3131CD753637215CB3 /* MovieAsset.swift in Sources */,
 				BBF91D7C8706ECA0FDA3C71A /* MovieGenres.swift in Sources */,
+				FDF6B8A6FB02F4EAE718EE03 /* MovieHLS.swift in Sources */,
 				7282DD4978403150B6A6C8D1 /* MovieMetadata.swift in Sources */,
 				5F80628E6A2F254CEE38090C /* MovieNFO.swift in Sources */,
 				620A8EC16A90BE5D349E00D5 /* MovieName.swift in Sources */,
@@ -464,6 +489,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "星巡影院";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你的局域网星巡服务器，浏览和播放影片。";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -484,6 +510,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "星巡影院";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你的局域网星巡服务器，浏览和播放影片。";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

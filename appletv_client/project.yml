@@ -20,6 +20,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xingxun.cinema.tv
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Config/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: 星巡影院
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接你的局域网星巡服务器，浏览和播放影片。
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -28,7 +29,14 @@ targets:
   XingxunTVTests:
     type: bundle.unit-test
     platform: tvOS
-    sources: [Tests]
+    sources:
+      - path: Tests
+        excludes:
+          - Fixtures
+      - path: Tests/Fixtures
+        includes:
+          - sample.ts
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xingxun.cinema.tv.tests
