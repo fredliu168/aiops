@@ -7,6 +7,33 @@ struct Connection: Codable, Equatable, Sendable {
     var key = ""
     var folder = ""
     var tmdbToken = ""
+    var certificateSHA256: Data?
+
+    var fingerprint: String {
+        certificateSHA256?.map { String(format: "%02X", $0) }.joined(separator: ":") ?? ""
+    }
+
+    mutating func setFingerprint(_ text: String) throws {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            certificateSHA256 = nil
+            return
+        }
+        guard let bytes = Self.decodeHex256(value.replacingOccurrences(of: ":", with: "")) else {
+            throw TVMessage("请输入 64 位十六进制 SHA-256 证书指纹，或留空使用系统验证。")
+        }
+        certificateSHA256 = bytes
+    }
+
+    static func decodeHex256(_ hex: String) -> Data? {
+        guard hex.utf8.count == 64, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        var bytes = Data()
+        for start in stride(from: 0, to: 64, by: 2) {
+            guard let byte = UInt8(hex.dropFirst(start).prefix(2), radix: 16) else { return nil }
+            bytes.append(byte)
+        }
+        return bytes
+    }
 
     var namespace: String {
         SHA256.hash(data: Data((address + "\n" + folder).utf8)).map { String(format: "%02x", $0) }.joined()
@@ -21,12 +48,13 @@ struct Connection: Codable, Equatable, Sendable {
             throw TVMessage("请填写工作目录内的相对路径，例如 Movies。留空可扫描整个工作目录。")
         }
         return Connection(address: trim(address), key: trim(key),
-                          folder: parts.filter { $0 != "." }.joined(separator: "/"), tmdbToken: trim(tmdbToken))
+                          folder: parts.filter { $0 != "." }.joined(separator: "/"), tmdbToken: trim(tmdbToken),
+                          certificateSHA256: certificateSHA256)
     }
 
     func server() throws -> TVServer {
         guard let url = URL(string: address) else { throw TVMessage("请填写星巡服务器的完整 HTTPS 地址。") }
-        return try TVServer(endpoint: url, key: key)
+        return try TVServer(endpoint: url, key: key, certificateSHA256: certificateSHA256)
     }
 }
 

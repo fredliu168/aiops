@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 private struct ServerError: LocalizedError {
     let message: String
@@ -39,7 +40,49 @@ private struct Attachment: Decodable { let data: Data }
 
 private let blockSize = 4 * 1024 * 1024
 
-private final class RefuseRedirects: NSObject, URLSessionTaskDelegate {
+struct ServerCertificatePin: Sendable {
+    private let host: String
+    private let port: Int
+    private let digest: Data
+
+    init(endpoint: URL, digest: Data) throws {
+        guard endpoint.scheme?.lowercased() == "https", let host = endpoint.host, !host.isEmpty,
+              digest.count == SHA256.byteCount else {
+            throw ServerError("请为 HTTPS 服务器提供有效的 SHA-256 证书指纹。")
+        }
+        self.host = host.lowercased()
+        self.port = endpoint.port ?? 443
+        self.digest = digest
+    }
+
+    func matches(host: String, port: Int, certificateDER: Data) -> Bool {
+        host.lowercased() == self.host && port == self.port && SHA256.hash(data: certificateDER) == digest
+    }
+}
+
+private final class ServerSessionDelegate: NSObject, URLSessionTaskDelegate {
+    private let pin: ServerCertificatePin?
+
+    init(pin: ServerCertificatePin?) { self.pin = pin }
+
+    func urlSession(
+        _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let space = challenge.protectionSpace
+        guard let pin, space.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let trust = space.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
+              pin.matches(host: space.host, port: space.port, certificateDER: SecCertificateCopyData(leaf) as Data) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
     func urlSession(
         _ session: URLSession, task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -53,8 +96,10 @@ actor TVServer: LibrarySource {
     private let baseURL: URL
     private let secret: SymmetricKey
     private let session: URLSession
+    private let pinned: Bool
 
-    init(endpoint: URL, key: String, configuration: URLSessionConfiguration = .ephemeral) throws {
+    init(endpoint: URL, key: String, certificateSHA256: Data? = nil,
+         configuration: URLSessionConfiguration = .ephemeral) throws {
         guard let url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               let host = url.host?.lowercased(), !host.isEmpty,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
@@ -67,23 +112,19 @@ actor TVServer: LibrarySource {
             throw ServerError("请使用 HTTPS 地址，HTTP 仅限本机调试。")
         }
         let hex = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard hex.utf8.count == 64, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+        guard let bytes = Connection.decodeHex256(hex) else {
             throw ServerError("连接密钥必须是 64 位十六进制字符。")
-        }
-        var bytes = Data()
-        for start in stride(from: 0, to: 64, by: 2) {
-            let pair = hex.dropFirst(start).prefix(2)
-            guard let byte = UInt8(pair, radix: 16) else { throw ServerError.unauthorized }
-            bytes.append(byte)
         }
         secret = SymmetricKey(data: bytes)
         baseURL = endpoint.appendingPathComponent("v1")
+        pinned = certificateSHA256 != nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 60
-        session = URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
+        let pin = try certificateSHA256.map { try ServerCertificatePin(endpoint: endpoint, digest: $0) }
+        session = URLSession(configuration: configuration, delegate: ServerSessionDelegate(pin: pin), delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
@@ -214,8 +255,12 @@ actor TVServer: LibrarySource {
             default: throw ServerError("服务器请求失败（HTTP \(http.statusCode)）。")
             }
         } catch let error as URLError {
+            if Task.isCancelled { throw CancellationError() }
             switch error.code {
-            case .cancelled: throw CancellationError()
+            case .cancelled:
+                throw pinned
+                    ? ServerError("HTTPS 证书指纹不匹配，请核对服务器证书指纹后重试。")
+                    : ServerError("连接已取消。")
             case .serverCertificateHasBadDate, .serverCertificateUntrusted,
                  .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .secureConnectionFailed:
                 throw ServerError("HTTPS 连接失败，请检查服务器证书和域名。")

@@ -24,6 +24,61 @@ final class TVServerTests: XCTestCase {
         XCTAssertThrowsError(try TVServer(endpoint: endpoint, key: String(repeating: "z", count: 64)))
     }
 
+    func testSavedConnectionsWithAndWithoutCertificatePin() throws {
+        let legacy = Data("""
+            {"address":"https://library.invalid","key":"\(key)","folder":"Movies","tmdbToken":""}
+            """.utf8)
+        var connection = try JSONDecoder().decode(Connection.self, from: legacy)
+        XCTAssertNil(connection.certificateSHA256)
+        XCTAssertNoThrow(try connection.server())
+
+        let digest = Data(repeating: 0xab, count: 32)
+        connection.certificateSHA256 = digest
+        let encoded = try JSONEncoder().encode(connection.normalized())
+        let saved = try JSONDecoder().decode(Connection.self, from: encoded)
+        XCTAssertEqual(saved.certificateSHA256, digest)
+        XCTAssertNoThrow(try saved.server())
+    }
+
+    func testServerRejectsInvalidOrNonHTTPSPins() {
+        var connection = Connection(address: "https://library.invalid", key: key)
+        for count in [0, 31, 33] {
+            connection.certificateSHA256 = Data(repeating: 0xab, count: count)
+            XCTAssertThrowsError(try connection.server())
+        }
+        connection.address = "http://127.0.0.1"
+        connection.certificateSHA256 = Data(repeating: 0xab, count: 32)
+        XCTAssertThrowsError(try connection.server())
+    }
+
+    func testEditingCertificateFingerprint() throws {
+        var connection = Connection()
+        try connection.setFingerprint(" " + key + "\n")
+        let formatted = Array(repeating: "AB", count: 32).joined(separator: ":")
+        XCTAssertEqual(connection.fingerprint, formatted)
+        try connection.setFingerprint(formatted)
+        XCTAssertThrowsError(try connection.setFingerprint("::"))
+        XCTAssertThrowsError(try connection.setFingerprint("invalid"))
+        XCTAssertEqual(connection.certificateSHA256, Data(repeating: 0xab, count: 32))
+        try connection.setFingerprint(" ")
+        XCTAssertNil(connection.certificateSHA256)
+    }
+
+    func testPinRequiresMatchingHostPortAndCertificate() throws {
+        let certificate = Data("test certificate".utf8)
+        let digest = Data(SHA256.hash(data: certificate))
+        let endpoint = try XCTUnwrap(URL(string: "https://library.invalid:8443/media"))
+        let pin = try ServerCertificatePin(endpoint: endpoint, digest: digest)
+        XCTAssertTrue(pin.matches(host: "LIBRARY.invalid", port: 8443, certificateDER: certificate))
+        XCTAssertFalse(pin.matches(host: "other.invalid", port: 8443, certificateDER: certificate))
+        XCTAssertFalse(pin.matches(host: "library.invalid", port: 443, certificateDER: certificate))
+        XCTAssertFalse(pin.matches(host: "library.invalid", port: 8443, certificateDER: Data("other".utf8)))
+
+        let standard = try XCTUnwrap(URL(string: "https://library.invalid"))
+        let defaultPin = try ServerCertificatePin(endpoint: standard, digest: digest)
+        XCTAssertTrue(defaultPin.matches(host: "library.invalid", port: 443, certificateDER: certificate))
+    }
+
     func testEmptyPathUsesWorkspaceRootAndPreservesCursor() async throws {
         let page = try await server().page(path: "", after: "第一部")
         XCTAssertEqual(page.entries.first?.name, "第二部.mp4")

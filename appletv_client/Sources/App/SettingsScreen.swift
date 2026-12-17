@@ -4,12 +4,16 @@ struct SettingsScreen: View {
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Connection
+    @State private var fingerprint: String
     @State private var error: String?
     @State private var connecting = false
     @State private var forget = false
     @State private var task: Task<Void, Never>?
 
-    init(initial: Connection?) { _draft = State(initialValue: initial ?? Connection()) }
+    init(initial: Connection?) {
+        _draft = State(initialValue: initial ?? Connection())
+        _fingerprint = State(initialValue: initial?.fingerprint ?? "")
+    }
 
     var body: some View {
         HStack(spacing: 90) {
@@ -37,6 +41,9 @@ struct SettingsScreen: View {
                     field("连接密钥") { SecureField("64 位十六进制密钥", text: $draft.key) }
                     field("影片目录") { TextField("例如 Movies（可选）", text: $draft.folder) }
                     field("在线匹配") { SecureField("TMDB API Read Access Token（可选）", text: $draft.tmdbToken) }
+                    field("服务器证书指纹（可选）") {
+                        TextField("SHA-256，留空使用系统验证", text: $fingerprint)
+                    }
                     HStack(spacing: 30) {
                         Button(connecting ? "正在连接…" : "连接并扫描", action: save)
                             .buttonStyle(CinemaButton(prominent: true))
@@ -84,6 +91,7 @@ struct SettingsScreen: View {
         task = Task {
             defer { connecting = false }
             do {
+                try draft.setFingerprint(fingerprint)
                 try await library.connect(draft)
                 if !Task.isCancelled { dismiss() }
             } catch {
