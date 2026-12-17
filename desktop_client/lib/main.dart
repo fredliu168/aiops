@@ -965,7 +965,14 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     if (section == 'servers' || api == null) return _serverPage();
     return Padding(
       padding:
-          const {'shell', 'files', 'overview', 'playground'}.contains(section)
+          const {
+            'shell',
+            'files',
+            'docker',
+            'nginx',
+            'overview',
+            'playground',
+          }.contains(section)
           ? EdgeInsets.zero
           : const EdgeInsets.all(8),
       child: switch (section) {

@@ -455,6 +455,7 @@ class FileCodeEditorWindow extends StatefulWidget {
     this.append = false,
     this.allowAppend = false,
     this.closeOnSave = false,
+    this.initialDark = false,
     this.mode,
     this.header,
   });
@@ -474,6 +475,7 @@ class FileCodeEditorWindow extends StatefulWidget {
 
   /// 保存成功后关闭窗口，用于新建 / 配置编辑这类一次完成的流程。
   final bool closeOnSave;
+  final bool initialDark;
 
   /// 覆盖按文件名推断的语法高亮规则。
   final Mode? mode;
@@ -490,7 +492,8 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
   late final Mode mode;
   late String saved;
   late bool append;
-  bool large = false, dark = false, saving = false, dirty = false;
+  late bool dark = widget.initialDark;
+  bool large = false, saving = false, dirty = false;
   String? error;
   bool hasSaved = false;
 
@@ -653,16 +656,21 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
           style: FilledButton.styleFrom(
             minimumSize: const Size(0, 34),
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            textStyle: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
+            textStyle: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
           ),
         ),
       ],
       child: Column(
         children: [
-          if (widget.header != null) widget.header!,
+          if (widget.header != null)
+            Theme(
+              data: ThemeData(
+                brightness: dark ? Brightness.dark : Brightness.light,
+                fontFamily: 'sans-serif',
+              ),
+              child: widget.header!,
+            ),
           Expanded(child: _editor(theme, background, foreground)),
           _positionBar(),
         ],

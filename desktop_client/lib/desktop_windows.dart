@@ -339,9 +339,11 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
           const {
             'browser',
             'calendar',
+            'docker',
             'files',
             'image-viewer',
             'music',
+            'nginx',
             'overview',
             'playground',
           }.contains(window.section)

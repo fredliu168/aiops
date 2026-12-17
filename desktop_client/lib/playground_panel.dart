@@ -77,51 +77,6 @@ class PlaygroundStream {
   }
 }
 
-// Keep the desktop palette local to Playground, including its pop-up menus.
-ThemeData _playgroundTheme(ThemeData theme) {
-  final dark = theme.brightness == Brightness.dark;
-  final colors = theme.colorScheme.copyWith(
-    primary: dark ? const Color(0xff409cff) : const Color(0xff007aff),
-    onPrimary: Colors.white,
-    surface: dark ? const Color(0xff242427) : Colors.white,
-    onSurface: dark ? const Color(0xfff5f5f7) : const Color(0xff1d1d1f),
-    onSurfaceVariant: dark ? const Color(0xffb1b1b8) : const Color(0xff696970),
-    surfaceContainerLow: dark
-        ? const Color(0xff303034)
-        : const Color(0xfff6f6f8),
-    surfaceContainer: dark ? const Color(0xff29292c) : const Color(0xffededf0),
-    outlineVariant: dark ? Colors.white12 : const Color(0xffe5e5e8),
-  );
-  final text = theme.textTheme.apply(
-    bodyColor: colors.onSurface,
-    displayColor: colors.onSurface,
-  );
-  return theme.copyWith(
-    colorScheme: colors,
-    dividerColor: colors.outlineVariant,
-    cardTheme: theme.cardTheme.copyWith(color: colors.surfaceContainerLow),
-    popupMenuTheme: macPopupMenuTheme(theme),
-    splashFactory: NoSplash.splashFactory,
-    textTheme: text.copyWith(
-      bodyMedium: text.bodyMedium?.copyWith(
-        fontSize: 14,
-        letterSpacing: 0,
-        height: 1.5,
-      ),
-    ),
-    iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        foregroundColor: colors.onSurfaceVariant,
-        fixedSize: const Size.square(30),
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        padding: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-      ),
-    ),
-  );
-}
-
 // flutter_markdown_plus reads Flutter's own Material theme. Supply the
 // desktop text colors explicitly because the app uses material_ui.
 MarkdownStyleSheet _playgroundMarkdown(ThemeData theme) {
@@ -671,7 +626,7 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
     await showMacDialog(
       context: context,
       builder: (ctx) => Theme(
-        data: _playgroundTheme(Theme.of(ctx)),
+        data: _macPanelTheme(Theme.of(ctx)),
         child: _ModelSettings(config: config, api: widget.api),
       ),
     );
@@ -2020,21 +1975,8 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final framed =
-        context.getInheritedWidgetOfExactType<_DesktopWindowTitleScope>() !=
-        null;
-    final theme = _playgroundTheme(Theme.of(context));
-    return Theme(
-      data: theme,
-      child: Material(
-        color: theme.colorScheme.surface,
-        borderRadius: framed ? BorderRadius.zero : BorderRadius.circular(12),
-        clipBehavior: Clip.antiAlias,
-        child: LayoutBuilder(builder: layout),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      _MacPanelBody(child: LayoutBuilder(builder: layout));
 }
 
 class _ModelSettings extends StatefulWidget {

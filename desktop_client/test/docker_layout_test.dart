@@ -1,33 +1,54 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoSlidingSegmentedControl;
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
-class DockerApi extends Fake implements ServerApi {
+import 'desktop_window_test.dart' show WindowApi, windowsByKey;
+import 'support/desktop.dart';
+
+class DockerApi extends WindowApi {
   @override
-  Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async =>
-      switch (op['action']) {
-        'containers' => [
-          {
-            'ID': 'running',
-            'Names': 'running',
-            'State': 'running',
-            'Status': 'Up',
-          },
-        ],
-        'images' => [
-          {
-            'ID': 'test-image',
-            'Repository': 'repo',
-            'Tag': 'latest',
-            'Size': '1MB',
-          },
-        ],
-        _ => true,
-      };
+  ServerProfile get profile => const ServerProfile(
+    id: 'test',
+    name: '测试服务器',
+    origin: 'http://localhost',
+    rememberSecret: true,
+  );
+
+  static const ports = '127.0.0.1:8080->80/tcp, 127.0.0.1:8443->443/tcp';
+  @override
+  Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    if (op['op'] != 'docker') return super.call(op, prefix: prefix);
+    return switch (op['action']) {
+      'containers' => [
+        {
+          'ID': 'running',
+          'Names': 'running',
+          'State': 'running',
+          'Status': 'Up',
+          'Image': 'registry.example.com/project/production:stable',
+          'Ports': ports,
+        },
+      ],
+      'images' => [
+        {
+          'ID': 'test-image',
+          'Repository': 'repo',
+          'Tag': 'latest',
+          'Size': '1MB',
+        },
+      ],
+      _ => true,
+    };
+  }
 }
 
 class _LocalNetwork extends HttpOverrides {}
@@ -139,25 +160,78 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final card = tester.getRect(find.byType(Card));
-    final toolbar = tester.getRect(find.byType(SegmentedButton<bool>));
-    // 工具栏贴着卡片内容区左侧，而不是被居中。
-    expect(
-      toolbar.left - card.left,
-      lessThan(24),
-      reason: '工具栏应靠左显示，实际左偏移 ${toolbar.left - card.left}',
+    final panel = tester.getRect(find.byType(DockerPanel));
+    final toolbar = tester.getRect(
+      find.byType(CupertinoSlidingSegmentedControl<bool>),
     );
-    expect(toolbar.width, lessThan(card.width * 0.8));
+    // 工具栏贴着窗口内容区左侧，而不是被居中。
+    expect(
+      toolbar.left - panel.left,
+      lessThan(24),
+      reason: '工具栏应靠左显示，实际左偏移 ${toolbar.left - panel.left}',
+    );
+    expect(toolbar.width, lessThan(panel.width * 0.8));
 
     // 镜像页的本地导入按钮同样靠左。
     await tester.tap(find.text('镜像'));
     await tester.pumpAndSettle();
     final import = tester.getRect(find.text('拖入镜像归档文件'));
     expect(
-      import.left - card.left,
+      import.left - panel.left,
       lessThan(96),
-      reason: '导入按钮应靠左显示，实际左偏移 ${import.left - card.left}',
+      reason: '导入按钮应靠左显示，实际左偏移 ${import.left - panel.left}',
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('深色窗口缩到 420 × 280 后仍能搜索、查看端口和操作镜像', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = DockerApi();
+    SharedPreferences.setMockInitialValues({
+      'xingxun.desktop.servers.v1': jsonEncode([api.profile.toJson()]),
+      'ui.desktop': true,
+      'ui.dark': true,
+    });
+    FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
+    await tester.pumpWidget(XingxunDesktopApp(createApi: (_, _) => api));
+    await tester.pumpAndSettle();
+    await openServersFromDesktop(tester);
+    await tester.tap(find.byTooltip('点击连接管理'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('容器与镜像'));
+    await tester.pumpAndSettle();
+    final panel = find.byType(DockerPanel);
+    final window = find.ancestor(of: panel, matching: windowsByKey());
+    final key = tester.widget(window).key! as ValueKey<String>;
+    final id = key.value.substring('desktop-window-'.length);
+    final handle = find.byKey(ValueKey('resize-$id-1.0-1.0'));
+    await tester.dragFrom(tester.getCenter(handle), const Offset(-720, -490));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(window), const Size(420, 280));
+    expect(tester.getSize(panel), const Size(420, 236));
+    expect(find.byTooltip('重启').hitTestable(), findsOneWidget);
+    expect(find.byTooltip(DockerApi.ports).hitTestable(), findsOneWidget);
+    final field = find.descendant(of: panel, matching: find.byType(TextField));
+    await tester.enterText(field, 'missing');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配项'), findsOneWidget);
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('停止').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('镜像'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('从服务器路径导入').hitTestable(), findsOneWidget);
+    expect(find.text('选择文件').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('导出').hitTestable(), findsOneWidget);
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 项'), findsOneWidget);
+    expect(find.byTooltip('删除所选（1）').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
 }

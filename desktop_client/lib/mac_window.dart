@@ -45,6 +45,148 @@ ThemeData _macPanelTheme(ThemeData theme) {
   );
 }
 
+/// The desktop frame already clips its content. Standalone pages need their
+/// own rounded corners.
+class _MacPanelBody extends StatelessWidget {
+  const _MacPanelBody({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final framed =
+        context.getInheritedWidgetOfExactType<_DesktopWindowTitleScope>() !=
+        null;
+    final theme = _macPanelTheme(Theme.of(context));
+    return Theme(
+      data: theme,
+      child: Material(
+        color: theme.colorScheme.surface,
+        borderRadius: framed ? BorderRadius.zero : BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      ),
+    );
+  }
+}
+
+class _MacPanelSearch extends StatelessWidget {
+  const _MacPanelSearch({
+    required this.controller,
+    required this.hint,
+    required this.onChanged,
+  });
+  final TextEditingController controller;
+  final String hint;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(7),
+      borderSide: BorderSide.none,
+    );
+    return TextField(
+      controller: controller,
+      onChanged: (_) => onChanged(),
+      style: const TextStyle(fontSize: 12, letterSpacing: 0),
+      decoration: InputDecoration(
+        filled: true,
+        fillColor: colors.onSurface.withValues(alpha: .065),
+        border: border,
+        focusedBorder: border.copyWith(
+          borderSide: BorderSide(color: colors.primary),
+        ),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(vertical: 7),
+        hintText: _ui(context, hint),
+        hintStyle: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+        prefixIcon: Icon(
+          Icons.search_rounded,
+          size: 17,
+          color: colors.onSurfaceVariant,
+        ),
+        prefixIconConstraints: const BoxConstraints.tightFor(
+          width: 29,
+          height: 28,
+        ),
+        suffixIconConstraints: const BoxConstraints.tightFor(
+          width: 26,
+          height: 28,
+        ),
+        suffixIcon: controller.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: _ui(context, '清除搜索'),
+                onPressed: () {
+                  controller.clear();
+                  onChanged();
+                },
+                icon: const Icon(Icons.cancel_rounded, size: 15),
+              ),
+      ),
+    );
+  }
+}
+
+class _MacPanelAction extends StatelessWidget {
+  const _MacPanelAction(
+    this.label,
+    this.icon, {
+    required this.onPressed,
+    this.iconOnly = false,
+    this.primary = false,
+  });
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final bool iconOnly, primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final tooltip = _ui(context, label);
+    if (iconOnly) {
+      return IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icon, size: 18),
+        style: primary
+            ? IconButton.styleFrom(
+                backgroundColor: _settingsBlue,
+                foregroundColor: Colors.white,
+              )
+            : null,
+      );
+    }
+    return Tooltip(
+      message: tooltip,
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          foregroundColor: primary ? Colors.white : colors.onSurface,
+          backgroundColor: primary ? _settingsBlue : null,
+          disabledBackgroundColor: primary
+              ? colors.onSurface.withValues(alpha: .08)
+              : null,
+          minimumSize: const Size(0, 28),
+          visualDensity: VisualDensity.standard,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          textStyle: theme.textTheme.labelMedium?.copyWith(
+            fontSize: 12,
+            letterSpacing: 0,
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+        ),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 16),
+        label: Text(tooltip),
+      ),
+    );
+  }
+}
+
 /// Shared desktop chrome. Keep the controls above the drag target so a click
 /// takes effect immediately, without waiting for the double-click timeout.
 class _MacWindowFrame extends StatelessWidget {

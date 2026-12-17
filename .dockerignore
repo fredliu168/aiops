@@ -3,8 +3,6 @@
 !Cargo.lock
 !src
 !src/**
-!web
-!web/**
 !playground
 !playground/package.json
 !playground/package-lock.json

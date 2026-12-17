@@ -90,7 +90,7 @@ class _DockerPanelState extends State<DockerPanel> {
     return showMacDialog<String>(
       context: context,
       builder: (ctx) => MacDialog(
-        title: Text(exporting ? '导出镜像到服务器' : '从服务器导入镜像'),
+        title: _UiLabel(exporting ? '导出镜像到服务器' : '从服务器导入镜像'),
         content: TextField(
           autofocus: true,
           onChanged: (s) => path = s.trim(),
@@ -122,28 +122,38 @@ class _DockerPanelState extends State<DockerPanel> {
     'remove_image': '删除',
   };
   Future<void> act(String action, [_Json? row]) async {
+    final english = _english(context);
+    final label = _ui(context, actions[action]!);
     String path = '';
     if (action == 'load' || action == 'save') {
       path = await archivePath(action == 'save') ?? '';
       if (path.isEmpty) return;
-    } else if (!await confirm('${actions[action]}容器或镜像？', name(row!))) {
+    } else if (!await confirm(
+      english
+          ? "$label ${images ? 'image' : 'container'}?"
+          : "$label${images ? '镜像' : '容器'}？",
+      name(row!),
+    )) {
       return;
     }
     if (!mounted) return;
-    setState(() => note = '正在${actions[action]}…');
+    setState(() => note = english ? '$label…' : '正在$label…');
     await docker(action, id: row?['ID'] ?? '', path: path);
     if (!mounted) return;
-    setState(() => note = '${actions[action]}完成');
+    setState(() => note = english ? '$label completed' : '$label完成');
     await refresh();
   }
 
   Future<void> bulk() async {
+    final english = _english(context);
     final targets = {
       for (final r in rows.where(removable))
         if (selected.contains(r['ID'])) r['ID'] as String: r,
     };
     if (!await confirm(
-      '删除选中的 ${targets.length} 项？',
+      english
+          ? 'Delete selected items (${targets.length})?'
+          : '删除选中的 ${targets.length} 项？',
       targets.values.map(name).join('\n'),
     )) {
       return;
@@ -161,7 +171,8 @@ class _DockerPanelState extends State<DockerPanel> {
       }
     }
     if (mounted) {
-      setState(() => note = ['已删除 $count 项', ...errors].join('\n'));
+      final summary = english ? 'Items deleted: $count' : '已删除 $count 项';
+      setState(() => note = [summary, ...errors].join('\n'));
       await refresh();
     }
   }
@@ -270,8 +281,520 @@ class _DockerPanelState extends State<DockerPanel> {
     return index < 0 ? 7 : index;
   }
 
-  @override
-  Widget build(BuildContext context) {
+  void switchList(bool showImages) {
+    if (images == showImages || busy) return;
+    setState(() {
+      images = showImages;
+      search.clear();
+      selected.clear();
+      rows = [];
+      updated = null;
+      dragOver = false;
+      page = 0;
+    });
+    run(refresh);
+  }
+
+  Widget toolbar(BuildContext context, double width) {
+    final colors = Theme.of(context).colorScheme;
+    final english = _english(context);
+    final count = selected.length;
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: Row(
+        children: [
+          IgnorePointer(
+            ignoring: busy,
+            child: _SettingsSegments<bool>(
+              choices: const {false: '容器', true: '镜像'},
+              value: images,
+              onChanged: switchList,
+            ),
+          ),
+          SizedBox(
+            height: 16,
+            child: VerticalDivider(width: 18, color: colors.outlineVariant),
+          ),
+          IconButton(
+            tooltip: english ? 'Delete selected ($count)' : '删除所选（$count）',
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            onPressed: busy || count == 0 ? null : () => run(bulk),
+          ),
+          if (count > 0 && width >= 620)
+            Text(
+              english ? '$count selected' : '已选 $count 项',
+              style: TextStyle(fontSize: 12, color: colors.primary),
+            ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 248),
+                child: _MacPanelSearch(
+                  controller: search,
+                  hint: width < 540
+                      ? '搜索'
+                      : images
+                      ? '搜索仓库、标签或 ID'
+                      : '搜索容器、镜像或端口',
+                  onChanged: () => setState(() {
+                    page = 0;
+                    selected.clear();
+                  }),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          _MacPanelAction(
+            '刷新',
+            Icons.refresh_rounded,
+            iconOnly: true,
+            onPressed: busy ? null : () => run(refresh),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget importBar(BuildContext context, double width) {
+    final colors = Theme.of(context).colorScheme;
+    final english = _english(context);
+    final hint = _ui(context, '上传后自动导入 Docker，单文件上限 10 GiB');
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      color: dragOver ? colors.primary.withValues(alpha: .11) : null,
+      child: Row(
+        children: [
+          Icon(
+            Icons.drive_folder_upload_outlined,
+            size: 20,
+            color: colors.primary,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Tooltip(
+              message: hint,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      _ui(context, dragOver ? '松开以导入镜像' : '拖入镜像归档文件'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: dragOver ? colors.primary : colors.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (width >= (english ? 900 : 720)) ...[
+                    const SizedBox(width: 12),
+                    Text(
+                      hint,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          _MacPanelAction(
+            '从服务器路径导入',
+            Icons.dns_outlined,
+            iconOnly: width < (english ? 610 : 460),
+            onPressed: busy ? null : () => run(() => act('load')),
+          ),
+          const SizedBox(width: 6),
+          _MacPanelAction(
+            '选择文件',
+            Icons.folder_open_rounded,
+            primary: true,
+            iconOnly: width < (english ? 450 : 340),
+            onPressed: busy ? null : () => run(chooseArchives),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget result(BuildContext context, double height) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      color: colors.surfaceContainerLow,
+      padding: const EdgeInsets.fromLTRB(14, 3, 8, 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: _CopyableText(
+              note,
+              maxHeight: min(88, height * .13),
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+          if (!busy)
+            IconButton(
+              tooltip: _ui(context, '关闭结果'),
+              onPressed: () => setState(() => note = ''),
+              icon: const Icon(Icons.close_rounded, size: 16),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget footer(
+    BuildContext context,
+    double width,
+    int count,
+    int current,
+    int pages,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final english = _english(context);
+    final stamp = updated
+        ?.toLocal()
+        .toString()
+        .split(' ')
+        .last
+        .split('.')
+        .first;
+    final summary = english
+        ? "$count ${images ? 'image' : 'container'}${count == 1 ? '' : 's'}"
+        : "$count 个${images ? '镜像' : '容器'}";
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: DefaultTextStyle.merge(
+        style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                selected.isNotEmpty && width < 620
+                    ? (english
+                          ? '${selected.length} selected'
+                          : '已选 ${selected.length} 项')
+                    : summary,
+              ),
+            ),
+            if (stamp != null && (pages == 1 || width >= 560))
+              Text(english ? 'Updated $stamp' : '更新于 $stamp'),
+            if (pages > 1) ...[
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: _ui(context, '上一页'),
+                onPressed: current == 0
+                    ? null
+                    : () => setState(() => page = current - 1),
+                icon: const Icon(Icons.chevron_left, size: 17),
+              ),
+              Text('${current + 1} / $pages'),
+              IconButton(
+                tooltip: _ui(context, '下一页'),
+                onPressed: current + 1 >= pages
+                    ? null
+                    : () => setState(() => page = current + 1),
+                icon: const Icon(Icons.chevron_right, size: 17),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget checkBox(BuildContext context, bool? checked, VoidCallback? toggle) {
+    final colors = Theme.of(context).colorScheme;
+    return Transform.scale(
+      scale: .82,
+      child: Checkbox(
+        value: checked,
+        tristate: checked == null,
+        activeColor: colors.primary,
+        checkColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        side: BorderSide(
+          color: colors.onSurface.withValues(alpha: toggle == null ? .13 : .34),
+          width: 1.3,
+        ),
+        onChanged: toggle == null || busy ? null : (_) => setState(toggle),
+      ),
+    );
+  }
+
+  // Keep both lines in the same column when the window is too narrow
+  // for four columns. The action buttons stay pinned to the right.
+  Widget line(
+    BuildContext context,
+    bool compact, {
+    required Widget checkbox,
+    required List<Widget> values,
+    required Widget buttons,
+    int? index,
+    bool checked = false,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final header = index == null;
+    final weights = compact
+        ? const [54, 46]
+        : images
+        ? const [39, 24, 22, 15]
+        : const [28, 27, 23, 22];
+    return Container(
+      height: header
+          ? 30
+          : compact
+          ? 50
+          : 44,
+      margin: EdgeInsets.symmetric(horizontal: header ? 0 : 8),
+      padding: EdgeInsets.symmetric(horizontal: header ? 12 : 4),
+      decoration: BoxDecoration(
+        color: header
+            ? colors.surfaceContainerLow
+            : checked
+            ? colors.primary.withValues(alpha: .12)
+            : index.isOdd
+            ? colors.surfaceContainerLow
+            : null,
+        borderRadius: header ? null : BorderRadius.circular(6),
+        border: header
+            ? Border.symmetric(
+                horizontal: BorderSide(color: colors.outlineVariant, width: .5),
+              )
+            : null,
+      ),
+      child: Row(
+        children: [
+          SizedBox(width: 26, child: checkbox),
+          const SizedBox(width: 8),
+          for (var i = 0; i < values.length; i++)
+            Expanded(
+              flex: weights[i],
+              child: Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: values[i],
+              ),
+            ),
+          SizedBox(
+            width: 64,
+            child: Align(alignment: Alignment.center, child: buttons),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget header(BuildContext context, bool compact, Set<String> ids) {
+    final colors = Theme.of(context).colorScheme;
+    final all = ids.isNotEmpty && ids.every(selected.contains);
+    final partial = !all && ids.any(selected.contains);
+    final style = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+      color: colors.onSurfaceVariant,
+    );
+    final arrow = sort == 1
+        ? '↑'
+        : sort == -1
+        ? '↓'
+        : '↕';
+    Widget heading(String title, [String? detail]) => Text(
+      compact && detail != null
+          ? '${_ui(context, title)} / ${_ui(context, detail)}'
+          : _ui(context, title),
+      style: style,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return line(
+      context,
+      compact,
+      checkbox: checkBox(
+        context,
+        partial ? null : all,
+        ids.isEmpty
+            ? null
+            : () {
+                if (all) {
+                  selected.removeAll(ids);
+                } else {
+                  selected.addAll(ids);
+                }
+              },
+      ),
+      values: [
+        heading(images ? '仓库' : '名称', images ? '标签' : '镜像'),
+        if (!compact) heading(images ? '标签' : '镜像名称'),
+        if (images)
+          heading('镜像 ID', '大小')
+        else
+          Row(
+            children: [
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => setState(() {
+                  sort = sort == 1 ? -1 : 1;
+                  page = 0;
+                }),
+                child: Text(
+                  "${_ui(context, '状态')} $arrow",
+                  style: style.copyWith(color: colors.primary),
+                ),
+              ),
+              if (compact)
+                Flexible(
+                  child: Text(
+                    " / ${_ui(context, '端口')}",
+                    style: style,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        if (!compact) heading(images ? '大小' : '端口'),
+      ],
+      buttons: heading('操作'),
+    );
+  }
+
+  Widget commands(BuildContext context, _Json row) {
+    final available = images
+        ? ['save', 'remove_image']
+        : row['State'] == 'running'
+        ? ['stop', 'restart']
+        : ['start', if (removable(row)) 'remove'];
+    const icons = {
+      'save': Icons.file_download_outlined,
+      'remove_image': Icons.delete_outline_rounded,
+      'start': Icons.play_arrow_rounded,
+      'stop': Icons.stop_rounded,
+      'restart': Icons.restart_alt_rounded,
+      'remove': Icons.delete_outline_rounded,
+    };
+    return Row(
+      children: [
+        for (final command in available)
+          IconButton(
+            tooltip: _ui(context, actions[command]!),
+            icon: Icon(icons[command], size: 18),
+            onPressed: busy ? null : () => run(() => act(command, row)),
+          ),
+      ],
+    );
+  }
+
+  Widget item(BuildContext context, _Json row, int index, bool compact) {
+    final colors = Theme.of(context).colorScheme;
+    final checked = selected.contains(row['ID']);
+    final id = row['ID'] as String;
+    final status = '${row['Status'] ?? row['State'] ?? ''}';
+    final statusColor = status.contains('(unhealthy)')
+        ? const Color(0xffff453a)
+        : switch (row['State']) {
+            'running' => const Color(0xff30b855),
+            'paused' || 'restarting' => const Color(0xffff9f0a),
+            'dead' => const Color(0xffff453a),
+            _ => const Color(0xff98989d),
+          };
+    Widget cell(dynamic value, {bool title = false}) {
+      final text = value == null || value == '' ? '—' : value.toString();
+      return Tooltip(
+        message: text,
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: title ? colors.onSurface : colors.onSurfaceVariant,
+            fontSize: title ? 13 : 12,
+            fontWeight: title ? FontWeight.w500 : FontWeight.normal,
+          ),
+        ),
+      );
+    }
+
+    Widget pair(Widget first, Widget second) => Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [first, second],
+    );
+    final title = cell(
+      images ? imageField(row['Repository'], _ui(context, '未命名镜像')) : name(row),
+      title: true,
+    );
+    final source = cell(
+      images ? imageField(row['Tag'], _ui(context, '无标签')) : row['Image'],
+    );
+    final identifier = images
+        ? cell(id)
+        : Row(
+            children: [
+              Icon(Icons.circle, size: 8, color: statusColor),
+              const SizedBox(width: 6),
+              Expanded(child: cell(status)),
+            ],
+          );
+    final detail = cell(row[images ? 'Size' : 'Ports']);
+    return line(
+      context,
+      compact,
+      index: index,
+      checked: checked,
+      checkbox: checkBox(
+        context,
+        checked,
+        !removable(row)
+            ? null
+            : () {
+                if (checked) {
+                  selected.remove(id);
+                } else {
+                  selected.add(id);
+                }
+              },
+      ),
+      values: [
+        Row(
+          children: [
+            Icon(
+              images ? Icons.layers_rounded : Icons.view_in_ar_rounded,
+              color: colors.primary,
+              size: 19,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: compact ? pair(title, source) : title),
+          ],
+        ),
+        if (!compact) source,
+        compact ? pair(identifier, detail) : identifier,
+        if (!compact) detail,
+      ],
+      buttons: commands(context, row),
+    );
+  }
+
+  Widget layout(BuildContext context, BoxConstraints bounds) {
     final query = search.text.trim().toLowerCase();
     final fields = images
         ? ['Repository', 'Tag', 'ID']
@@ -293,391 +816,47 @@ class _DockerPanelState extends State<DockerPanel> {
         current = min(page, pages - 1),
         visible = filtered.skip(current * 50).take(50).toList(),
         ids = visible.where(removable).map((r) => r['ID'] as String).toSet();
-    final tabs = SegmentedButton<bool>(
-      showSelectedIcon: false,
-      style: SegmentedButton.styleFrom(
-        selectedForegroundColor: brandBlue,
-        selectedBackgroundColor: paleBlue,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-      ),
-      segments: const [
-        ButtonSegment(value: false, label: _UiLabel('容器')),
-        ButtonSegment(value: true, label: _UiLabel('镜像')),
-      ],
-      selected: {images},
-      onSelectionChanged: busy
-          ? null
-          : (s) => run(() async {
-              images = s.first;
-              search.clear();
-              selected.clear();
-              rows = [];
-              updated = null;
-              page = 0;
-              await refresh();
-            }),
-    );
-    final filter = TextField(
-      controller: search,
-      decoration: InputDecoration(
-        hintText: _ui(context, '搜索名称、标签或 ID'),
-        isDense: true,
-        border: OutlineInputBorder(),
-        prefixIcon: Icon(Icons.search, size: 17),
-        prefixIconConstraints: BoxConstraints(minWidth: 36),
-        contentPadding: EdgeInsets.symmetric(vertical: 10),
-      ),
-      onChanged: (_) => setState(() {
-        page = 0;
-        selected.clear();
-      }),
-    );
-    final controls = Wrap(
-      spacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    final compact = bounds.maxWidth < 740;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        tabs,
-        const SizedBox(height: 22, child: VerticalDivider(width: 1)),
-        IconButton(
-          tooltip: '删除所选（${selected.length}）',
-          icon: const Icon(Icons.delete_outline, size: 18),
-          onPressed: busy || selected.isEmpty ? null : () => run(bulk),
-        ),
-        if (selected.isNotEmpty) Text('已选 ${selected.length} 项'),
-      ],
-    );
-    final stamp = updated
-        ?.toLocal()
-        .toString()
-        .split(' ')
-        .last
-        .split('.')
-        .first;
-    Widget line({
-      required Widget checkbox,
-      required List<Widget> values,
-      required Widget buttons,
-      bool header = false,
-    }) => Container(
-      height: header ? 42 : 48,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: header
-            ? Theme.of(context).colorScheme.surfaceContainerHighest
-            : Theme.of(context).colorScheme.surface,
-        border: const Border(bottom: BorderSide(color: Color(0xffe2e9f4))),
-      ),
-      child: Row(
-        children: [
-          SizedBox(width: 32, child: checkbox),
-          const SizedBox(width: 8),
-          for (var i = 0; i < values.length; i++)
-            Expanded(
-              flex: const [28, 26, 20, 16][i],
-              child: Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: values[i],
-              ),
-            ),
-          SizedBox(
-            width: 96,
-            child: Align(alignment: Alignment.centerRight, child: buttons),
-          ),
-        ],
-      ),
-    );
-    Widget cell(dynamic value, {bool header = false}) {
-      final text = value == null || value.toString().isEmpty
-          ? '—'
-          : header
-          ? _ui(context, value.toString())
-          : value.toString();
-      return Tooltip(
-        message: text,
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: header
-                ? Theme.of(context).colorScheme.onSurfaceVariant
-                : Theme.of(context).colorScheme.onSurface,
-            fontSize: 13,
-            fontWeight: header ? FontWeight.w600 : FontWeight.normal,
-          ),
-        ),
-      );
-    }
-
-    final header = line(
-      header: true,
-      checkbox: Checkbox(
-        value: ids.isNotEmpty && ids.every(selected.contains),
-        onChanged: busy || ids.isEmpty
-            ? null
-            : (v) => setState(() {
-                if (v == true) {
-                  selected.addAll(ids);
-                } else {
-                  selected.removeAll(ids);
-                }
-              }),
-      ),
-      values: [
-        cell(images ? '仓库' : '名称', header: true),
-        cell(images ? '标签' : '镜像名称', header: true),
-        if (images)
-          cell('镜像 ID', header: true)
-        else
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              style: TextButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(0, 30),
-              ),
-              onPressed: () => setState(() {
-                sort = sort == 1 ? -1 : 1;
-                page = 0;
-              }),
-              child: Text(
-                '状态 ${sort == 1
-                    ? '↑'
-                    : sort == -1
-                    ? '↓'
-                    : '↕'}',
-              ),
-            ),
-          ),
-        cell(images ? '大小' : '端口', header: true),
-      ],
-      buttons: cell('操作', header: true),
-    );
-    Widget item(_Json row) {
-      final commands = images
-          ? ['save', 'remove_image']
-          : row['State'] == 'running'
-          ? ['stop', 'restart']
-          : ['start', if (removable(row)) 'remove'];
-      const icons = {
-        'save': Icons.file_download_outlined,
-        'remove_image': Icons.delete_outline,
-        'start': Icons.play_arrow_outlined,
-        'stop': Icons.stop_outlined,
-        'restart': Icons.refresh,
-        'remove': Icons.delete_outline,
-      };
-      final status = '${row['Status'] ?? ''}';
-      return line(
-        checkbox: Checkbox(
-          value: selected.contains(row['ID']),
-          onChanged: busy || !removable(row)
-              ? null
-              : (v) => setState(() {
-                  if (v == true) {
-                    selected.add(row['ID']);
-                  } else {
-                    selected.remove(row['ID']);
-                  }
-                }),
-        ),
-        values: [
-          cell(images ? imageField(row['Repository'], '未命名镜像') : name(row)),
-          cell(images ? imageField(row['Tag'], '无标签') : row['Image']),
-          if (images)
-            cell(row['ID'])
-          else
-            Row(
-              children: [
-                Icon(
-                  Icons.circle,
-                  size: 7,
-                  color: status.contains('(unhealthy)')
-                      ? const Color(0xffc24841)
-                      : row['State'] == 'running'
-                      ? const Color(0xff25845e)
-                      : muted,
-                ),
-                const SizedBox(width: 6),
-                Expanded(child: cell(status)),
-              ],
-            ),
-          cell(row[images ? 'Size' : 'Ports']),
-        ],
-        buttons: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final command in commands)
-              IconButton(
-                tooltip: actions[command],
-                icon: Icon(icons[command], size: 17),
-                constraints: const BoxConstraints.tightFor(
-                  width: 34,
-                  height: 34,
-                ),
-                padding: EdgeInsets.zero,
-                onPressed: busy ? null : () => run(() => act(command, row)),
-              ),
-          ],
-        ),
-      );
-    }
-
-    final table = Column(
-      children: [
-        header,
+        toolbar(context, bounds.maxWidth),
+        if (images) importBar(context, bounds.maxWidth),
+        if (busy) const LinearProgressIndicator(minHeight: 2),
+        if (note.isNotEmpty) result(context, bounds.maxHeight),
+        header(context, compact, ids),
         Expanded(
           child: visible.isEmpty
               ? Center(
                   child: Text(
-                    busy
-                        ? '正在读取…'
-                        : query.isNotEmpty
-                        ? '没有匹配项'
-                        : '暂无资源',
+                    _ui(
+                      context,
+                      busy
+                          ? '正在读取…'
+                          : query.isNotEmpty
+                          ? '没有匹配项'
+                          : '暂无资源',
+                    ),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 )
               : ListView.builder(
+                  key: ValueKey((images, query, sort, current)),
+                  padding: const EdgeInsets.symmetric(vertical: 5),
                   itemCount: visible.length,
-                  itemBuilder: (_, i) => item(visible[i]),
+                  itemBuilder: (_, i) => item(context, visible[i], i, compact),
                 ),
         ),
+        footer(context, bounds.maxWidth, filtered.length, current, pages),
       ],
     );
-    final panel = Card(
-      clipBehavior: Clip.antiAlias,
-      color: Theme.of(context).colorScheme.surface,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 8, 12, 8),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: _UiLabel(
-                    '容器与镜像',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: ink,
-                    ),
-                  ),
-                ),
-                if (stamp != null)
-                  Text(
-                    '更新于 $stamp',
-                    style: const TextStyle(fontSize: 12, color: muted),
-                  ),
-                IconButton(
-                  tooltip: _ui(context, '刷新'),
-                  onPressed: busy ? null : () => run(refresh),
-                  icon: const Icon(Icons.refresh, size: 17),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: LayoutBuilder(
-              builder: (_, c) => c.maxWidth >= 690
-                  ? Row(
-                      children: [
-                        controls,
-                        const Spacer(),
-                        SizedBox(
-                          width: min(320, c.maxWidth * .36),
-                          child: filter,
-                        ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [controls, const SizedBox(height: 6), filter],
-                    ),
-            ),
-          ),
-          if (images)
-            Container(
-              margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: dragOver ? paleBlue : const Color(0xfff6f8ff),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: dragOver ? brandBlue : const Color(0xffb9c9f0),
-                ),
-              ),
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Icon(
-                    Icons.drive_folder_upload_outlined,
-                    size: 20,
-                    color: brandBlue,
-                  ),
-                  Text(
-                    dragOver ? '松开以导入镜像' : '拖入镜像归档文件',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  const _UiLabel(
-                    '上传后自动导入 Docker，单文件上限 10 GiB',
-                    style: TextStyle(color: muted, fontSize: 12),
-                  ),
-                  FilledButton(
-                    onPressed: busy ? null : () => run(chooseArchives),
-                    child: const _UiLabel('选择文件'),
-                  ),
-                  TextButton(
-                    onPressed: busy ? null : () => run(() => act('load')),
-                    child: const _UiLabel('从服务器路径导入'),
-                  ),
-                ],
-              ),
-            ),
-          if (busy) const LinearProgressIndicator(minHeight: 2),
-          if (note.isNotEmpty) _CopyableText(note, maxHeight: 90),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (_, c) => c.maxWidth >= 720
-                  ? table
-                  : SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: 720,
-                        height: c.maxHeight,
-                        child: table,
-                      ),
-                    ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Text('${filtered.length} 条 · 第 ${current + 1}/$pages 页'),
-                IconButton(
-                  onPressed: current == 0
-                      ? null
-                      : () => setState(() => page = current - 1),
-                  icon: const Icon(Icons.chevron_left),
-                ),
-                IconButton(
-                  onPressed: current + 1 >= pages
-                      ? null
-                      : () => setState(() => page = current + 1),
-                  icon: const Icon(Icons.chevron_right),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return DropTarget(
       enable: images && !busy,
       onDragEntered: (_) => setState(() => dragOver = true),
@@ -707,7 +886,7 @@ class _DockerPanelState extends State<DockerPanel> {
       child: MetaData(
         metaData: this,
         behavior: HitTestBehavior.opaque,
-        child: panel,
+        child: _MacPanelBody(child: LayoutBuilder(builder: layout)),
       ),
     );
   }
