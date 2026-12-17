@@ -1,0 +1,18 @@
+{
+  "nightfall": {
+    "title": "夜航",
+    "audio": "nightfall.mp3",
+    "composition": "原创电钢琴与钟琴，82 BPM，4/4 拍",
+    "cover": "nightfall.jpg",
+    "tool": "Built-in image_gen",
+    "prompt": "Square full-bleed original instrumental album cover illustration. A small white sailboat heads across a dark cobalt-blue rippling sea, toward a huge glowing pale peach full moon. Coral-pink streaks of the last sunset at the horizon, dark indigo mountains on the edges, a path of gold reflecting on water. Deep ultramarine dusk sky, a scattering of tiny stars. Painterly Japanese woodblock-inspired screen print, soft analog grain, bold silhouettes, atmospheric layered depth, beautiful even as a small thumbnail. No type, lettering, logos, border, or mockup."
+  },
+  "daybreak": {
+    "title": "晨光",
+    "audio": "daybreak.mp3",
+    "composition": "原创吉他与钢琴，98 BPM，3/4 拍",
+    "cover": "daybreak.jpg",
+    "tool": "Built-in image_gen",
+    "prompt": "Square full-bleed original instrumental album cover illustration. A winding ivory path through rolling sunlit sage and dark teal foothills at daybreak, wild white and golden poppies close in the foreground, hazy blue mountains behind, an apricot sky and luminous golden rising sun. Painterly Japanese woodblock-inspired screen print, soft analog grain, bold silhouettes, atmospheric layered depth, beautiful even as a small thumbnail. No type, lettering, logos, border, or mockup."
+  }
+}

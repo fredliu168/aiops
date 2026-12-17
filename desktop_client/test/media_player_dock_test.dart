@@ -106,10 +106,17 @@ void main() {
         ),
     ];
     await tester.pumpAndSettle();
-    expect(
-      find.image(const AssetImage('assets/macos-icons/audio.png')),
-      findsNWidgets(2),
-    );
+    for (final player in players) {
+      expect(
+        find.descendant(
+          of: find.byKey(ObjectKey(player)),
+          matching: find.image(
+            const AssetImage('assets/macos-icons/audio.png'),
+          ),
+        ),
+        findsOneWidget,
+      );
+    }
     await tester.tap(find.byKey(ObjectKey(players[0])));
     players[0].dispose();
     await tester.pumpAndSettle();

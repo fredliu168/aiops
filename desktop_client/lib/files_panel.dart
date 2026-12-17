@@ -2850,6 +2850,25 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
     final target = join(relative!, name);
     final ext = extensionOf(name);
+    if (audioExtensions.contains(ext)) {
+      final desktop = context.findAncestorStateOfType<_DesktopHomeState>();
+      if (desktop != null && desktop._api == widget.api) {
+        final queue = [
+          for (final row in sortedRows)
+            if (row case {'kind': 'file', 'name': String file})
+              if (_validFileName(file) &&
+                  (hidden || !file.startsWith('.')) &&
+                  audioExtensions.contains(extensionOf(file)))
+                MusicTrack(
+                  path: join(relative!, file),
+                  source: MusicSource.remote,
+                ),
+        ];
+        final start = queue.indexWhere((track) => track.path == target);
+        if (start >= 0) desktop._playRemoteMusic(queue, start);
+        return;
+      }
+    }
     if (Platform.isMacOS && mediaTypes.containsKey(ext)) {
       final stream = await openRemoteMedia(widget.api, target, ext);
       // The native call stays pending until this particular window closes.
@@ -2942,12 +2961,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     'webp' ||
     'svg' ||
     'heic' => (Icons.image_outlined, '图片'),
-    'mp3' ||
-    'wav' ||
-    'flac' ||
-    'aac' ||
-    'ogg' ||
-    'm4a' => (Icons.audiotrack, '音频'),
+    _ when audioExtensions.contains(ext) => (Icons.audiotrack, '音频'),
     'mp4' || 'mov' || 'mkv' || 'avi' || 'webm' => (Icons.movie_outlined, '视频'),
     'pdf' => (Icons.picture_as_pdf, 'PDF'),
     'xls' || 'xlsx' || 'csv' || 'ods' => (Icons.table_chart_outlined, '表格'),

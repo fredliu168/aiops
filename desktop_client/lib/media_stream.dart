@@ -13,8 +13,14 @@ const mediaTypes = {
   'wav': 'audio/wav',
   'flac': 'audio/flac',
   'aac': 'audio/aac',
+  'ogg': 'audio/ogg',
   'm4a': 'audio/mp4',
   'aiff': 'audio/aiff',
+};
+
+final audioExtensions = {
+  for (final type in mediaTypes.entries)
+    if (type.value.startsWith('audio/')) type.key,
 };
 
 /// AVPlayer can't open Matroska itself, even to determine its duration.

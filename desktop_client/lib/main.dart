@@ -5,12 +5,15 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:audio_metadata_reader/audio_metadata_reader.dart'
+    show readMetadata;
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoCheckbox, CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart'
     show
         Factory,
         SynchronousFuture,
+        compute,
         defaultTargetPlatform,
         setEquals,
         visibleForTesting;
@@ -70,12 +73,14 @@ import 'archive_tool.dart';
 import 'excel_file.dart';
 import 'load_monitor.dart';
 import 'media_stream.dart';
+import 'music_player.dart';
 import 'network_monitor.dart';
 import 'windows_browser.dart';
 
 part 'file_editor.dart';
 part 'gallery_image.dart';
 part 'image_browser.dart';
+part 'music_panel.dart';
 part 'server_gallery.dart';
 part 'server_list.dart';
 part 'server_dialog.dart';
@@ -556,6 +561,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   List<String> _dockOrder = [..._DesktopLayout._apps.map((app) => app.section)];
   final _desktopWindows = GlobalKey<_DesktopWindowsState>();
   final _openSections = ValueNotifier<Set<String>>({});
+  MusicPlayer? _music;
   ServerApi? _playgroundServer;
   var _shellKey = GlobalKey<_ShellPanelState>();
   bool _loading = true;
@@ -585,6 +591,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
 
   // The old connection is only retained long enough to revoke its own session.
   void _releaseConnection() {
+    _closeMusic();
     _closeMediaPlayers();
     final previous = _api;
     final admin = _administrator;
@@ -858,7 +865,9 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
             children: [
               if (!desktop) _sidebar(),
               Expanded(
-                child: _section == 'servers' || _activeServer == null
+                child: _section == 'music' && _activeServer == null
+                    ? _musicPanel()
+                    : _section == 'servers' || _activeServer == null
                     ? _serverPage()
                     : _workspace(),
               ),
@@ -887,6 +896,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                   section: _section,
                   api: _api,
                   builder: _desktopPanel,
+                  onQuitMusic: _closeMusic,
                   onOpenServers: () => _openSection('servers'),
                 ),
               ),
@@ -938,6 +948,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     final section = window.section;
     final api = _api;
     if (section == 'system') return _systemPanel();
+    if (section == 'music') return _musicPanel();
     if (section == 'image-viewer') {
       final gallery = window.gallery;
       if (api != null) return _serverGallery(api, gallery: gallery);
@@ -1188,6 +1199,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                 'image-viewer',
                 enabled: _activeServer != null,
               ),
+              _sideButton('音乐播放器', Icons.music_note_rounded, 'music'),
               _sideButton(
                 'Terminal',
                 Icons.terminal,
@@ -1347,6 +1359,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
                   switch (_section) {
                     'files' => _fileManager(_api!),
                     'image-viewer' => _serverGallery(_api!),
+                    'music' => _musicPanel(),
                     'nginx' => _NginxPanel(key: ObjectKey(_api), api: _api!),
                     'system' => _systemPanel(),
                     'browser' => BrowserPanel(api: _api!),

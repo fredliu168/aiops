@@ -29,12 +29,14 @@ class _DesktopWindows extends StatefulWidget {
     required this.api,
     required this.builder,
     required this.onOpenServers,
+    required this.onQuitMusic,
     required this.openSections,
   });
   final String section;
   final ServerApi? api;
   final Widget Function(_DesktopWindow) builder;
   final VoidCallback onOpenServers;
+  final VoidCallback onQuitMusic;
   final ValueNotifier<Set<String>> openSections;
   @override
   State<_DesktopWindows> createState() => _DesktopWindowsState();
@@ -102,6 +104,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
   }
 
   void quitSection(String section) {
+    if (section == 'music') widget.onQuitMusic();
     setState(() => windows.removeWhere((w) => w.section == section));
   }
 
@@ -124,7 +127,8 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     final restored = _unhide(section);
     setState(() {
       final existing = windows.where((w) => w.section == section).lastOrNull;
-      if (existing != null && (!duplicate || existing.isCalendar)) {
+      if (existing != null &&
+          (!duplicate || existing.isCalendar || section == 'music')) {
         existing.minimized = false;
         windows.remove(existing);
         windows.add(existing);
@@ -148,7 +152,9 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
           _DesktopWindow(
             (nextId++).toString(),
             section,
-            Rect.fromLTWH(offset, offset, 980, 620),
+            section == 'music'
+                ? Rect.fromLTWH(offset, offset, 836, 604)
+                : Rect.fromLTWH(offset, offset, 980, 620),
           ),
         );
       }
@@ -300,7 +306,10 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       borderOnForeground: window.section != 'browser',
       active: active,
       zoomed: window.maximized,
-      onClose: () => setState(() => windows.remove(window)),
+      onClose: () {
+        if (window.section == 'music') widget.onQuitMusic();
+        setState(() => windows.remove(window));
+      },
       onMinimize: () => setState(() => window.minimized = true),
       onZoom: () => setState(() => window.maximized = !window.maximized),
       onMoveStart: () {
@@ -313,6 +322,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       },
       trailing:
           window.isCalendar ||
+              window.section == 'music' ||
               (window.section == 'image-viewer' && widget.api == null)
           ? null
           : IconButton(
@@ -331,6 +341,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
             'calendar',
             'files',
             'image-viewer',
+            'music',
             'overview',
             'playground',
           }.contains(window.section)

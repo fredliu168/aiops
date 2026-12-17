@@ -92,6 +92,12 @@ extension _DesktopLayout on _DesktopHomeState {
       color: Color(0xff007aff),
     ),
     (
+      section: 'music',
+      title: '音乐播放器',
+      icon: Icons.music_note_rounded,
+      color: Color(0xffed455f),
+    ),
+    (
       section: 'shell',
       title: 'Terminal',
       icon: Icons.terminal,
@@ -483,6 +489,11 @@ extension _DesktopLayout on _DesktopHomeState {
                 }
                 final section = _dockOrder[index];
                 final settings = section == 'settings';
+                final icon = switch (section) {
+                  'music' => 'audio',
+                  'settings' => 'system',
+                  _ => section,
+                };
                 final app = _apps.firstWhere(
                   (a) => a.section == section,
                   orElse: () => _apps.last,
@@ -491,6 +502,7 @@ extension _DesktopLayout on _DesktopHomeState {
                     settings ||
                     section == 'servers' ||
                     section == 'system' ||
+                    section == 'music' ||
                     (section == 'image-viewer' &&
                         _openSections.value.contains(section)) ||
                     _activeServer != null;
@@ -531,7 +543,7 @@ extension _DesktopLayout on _DesktopHomeState {
                                 ),
                                 onPressed: open,
                                 icon: Image.asset(
-                                  'assets/macos-icons/${settings ? 'system' : section}.png',
+                                  'assets/macos-icons/$icon.png',
                                   width: 58,
                                   height: 58,
                                   errorBuilder: (_, _, _) =>
