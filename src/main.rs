@@ -553,7 +553,7 @@ async fn binary(
         Transfer::Download { path, .. } => video::available(path).await,
         _ => false,
     };
-    let result = tokio::task::spawn_blocking(move || -> io::Result<(Response, Option<cap_std::fs::File>)> {
+    let result = tokio::task::spawn_blocking(move || -> io::Result<(Response, Option<(cap_std::fs::File, bool)>)> {
         match file {
             Transfer::Upload { path, id, total } => {
                 let path = Path::new(&path);
@@ -610,9 +610,9 @@ async fn binary(
                         .headers_mut()
                         .insert("x-video-hls", header::HeaderValue::from_static("1"));
                 }
-                let probe_file = if mkv && video_hls && offset == 0 {
+                let probe_file = if video_hls && probe && offset == 0 {
                     f.rewind()?;
-                    Some(f)
+                    Some((f, mkv))
                 } else {
                     None
                 };
@@ -623,10 +623,10 @@ async fn binary(
     .await;
     match result {
         Ok(Ok((mut response, probe_file))) => {
-            if let Some(file) = probe_file {
-                if let Some(info) = video::mkv_metadata(file).await {
+            if let Some((file, mkv)) = probe_file {
+                if let Some(info) = video::video_metadata(file, mkv).await {
                     response.headers_mut().extend(info);
-                } else {
+                } else if mkv {
                     response.headers_mut().remove("x-video-hls");
                 }
             }

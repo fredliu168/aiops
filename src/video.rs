@@ -150,9 +150,8 @@ pub(super) fn open(root: &Dir, path: &Path, stream: bool) -> io::Result<File> {
     Ok(file)
 }
 
-// AVPlayer cannot read a Matroska container directly. Supply the metadata
-// needed for a local VOD playlist without exposing a path to ffprobe.
-pub(super) async fn mkv_metadata(file: File) -> Option<HeaderMap> {
+// Supply the metadata needed for a local VOD playlist without exposing a path to ffprobe.
+pub(super) async fn video_metadata(file: File, mkv: bool) -> Option<HeaderMap> {
     let _slot = timeout(Duration::from_secs(5), SLOTS.acquire())
         .await
         .ok()?
@@ -171,7 +170,12 @@ pub(super) async fn mkv_metadata(file: File) -> Option<HeaderMap> {
             "-max_pixels",
             "33554432",
         ])
-        .args(["-protocol_whitelist", "file", "-f", "matroska"])
+        .args([
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            if mkv { "matroska" } else { "mov" },
+        ])
         .args([
             "-select_streams",
             "V:0",
@@ -606,6 +610,21 @@ mod tests {
         let reply = binary(State(app.clone()), request(), Bytes::new()).await;
         assert_eq!(reply.headers()["x-total"], LARGE_MEDIA.to_string());
         assert_eq!(reply.headers()["x-video-hls"], "1");
+        let mut probe_headers = request();
+        probe_headers.insert("x-probe", "1".parse().unwrap());
+        let probe = binary(State(app.clone()), probe_headers, Bytes::new()).await;
+        assert_eq!(probe.status(), StatusCode::OK);
+        assert_eq!(probe.headers()["x-video-hls"], "1");
+        assert_eq!(probe.headers()["x-video-width"], "640");
+        assert_eq!(probe.headers()["x-video-height"], "480");
+        assert!(
+            probe.headers()["x-video-duration-ms"]
+                .to_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+                >= 4000
+        );
         for n in 0..2 {
             let mut headers = request();
             headers.insert("x-video-height", "240".parse().unwrap());
