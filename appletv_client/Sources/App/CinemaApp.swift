@@ -24,12 +24,17 @@ struct MainScreen: View {
     @State private var selection: PlaybackChoice?
 
     var body: some View {
-        Group {
-            if let server = library.server {
-                CinemaHome(settings: { settings = true }, play: { selection = $0 })
-                    .id(ObjectIdentifier(server))
-            } else {
-                WelcomeScreen(warning: library.warning) { settings = true }
+        NavigationStack {
+            Group {
+                if let server = library.server {
+                    CinemaHome(settings: { settings = true }, play: { selection = $0 })
+                        .id(ObjectIdentifier(server))
+                } else {
+                    WelcomeScreen(warning: library.warning) { settings = true }
+                }
+            }
+            .navigationDestination(for: TVMovie.self) { movie in
+                MovieDetailScreen(movie: movie, play: { selection = $0 })
             }
         }
         .fullScreenCover(isPresented: $settings) { SettingsScreen(initial: library.connection) }

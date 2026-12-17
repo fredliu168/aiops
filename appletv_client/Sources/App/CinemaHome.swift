@@ -67,7 +67,7 @@ struct CinemaHome: View {
                                   alignment: .leading, spacing: 34) {
                             ForEach(items) { movie in
                                 let position = library.position(movie)
-                                Button { play(PlaybackChoice(movie: movie, start: position?.time ?? 0)) } label: {
+                                NavigationLink(value: movie) {
                                     Cover(movie: movie, store: library.art, position: position)
                                 }
                                 .buttonStyle(PosterStyle())
@@ -161,6 +161,10 @@ struct CinemaHome: View {
                 if position != nil {
                     Button("从头播放") { play(PlaybackChoice(movie: movie, start: 0)) }.buttonStyle(CinemaButton())
                 }
+                NavigationLink(value: movie) {
+                    Label("详情", systemImage: "info.circle")
+                }
+                .buttonStyle(CinemaButton())
             }
             .padding(.top, 12)
         }
@@ -185,7 +189,7 @@ struct CinemaHome: View {
     }
 }
 
-private struct HeroArt: View {
+struct HeroArt: View {
     let movie: TVMovie
     let store: ArtworkStore
     @State private var image: UIImage?
@@ -220,7 +224,7 @@ private struct HeroArt: View {
     }
 }
 
-private struct Cover: View {
+struct Cover: View {
     let movie: TVMovie
     let store: ArtworkStore?
     let position: Position?
@@ -256,7 +260,7 @@ private struct Cover: View {
     }
 }
 
-private struct PosterStyle: ButtonStyle {
+struct PosterStyle: ButtonStyle {
     @Environment(\.isFocused) private var focused
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
