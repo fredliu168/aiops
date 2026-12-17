@@ -11,11 +11,16 @@ use nix::{
     sys::stat::Mode,
 };
 use std::os::fd::{AsFd, OwnedFd};
-use std::{env, io, path::Path, process::Stdio, time::Duration};
+use std::{
+    env, io,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
 use tokio::{
     io::AsyncReadExt,
     process::Command,
-    sync::{OnceCell, Semaphore},
+    sync::{Mutex, Semaphore},
     time::timeout,
 };
 
@@ -59,23 +64,30 @@ pub(super) async fn available(path: &str) -> bool {
     if !has_extension(Path::new(path), VIDEO_TYPES) {
         return false;
     }
-    static ENABLED: OnceCell<bool> = OnceCell::const_new();
-    *ENABLED
-        .get_or_init(|| async {
-            let Ok(Ok(out)) =
-                timeout(Duration::from_secs(2), ffmpeg().arg("-encoders").output()).await
-            else {
-                return false;
-            };
-            let encoders = String::from_utf8_lossy(&out.stdout);
-            out.status.success()
-                && ["libx264", "aac"].iter().all(|name| {
-                    encoders
-                        .lines()
-                        .any(|line| line.split_whitespace().nth(1) == Some(name))
-                })
-        })
-        .await
+    // A slow probe during a cold start must not disable transcoding for the
+    // rest of the process lifetime. Successful probes stay cached; failures
+    // are retried after a short cooldown.
+    static CHECK: Mutex<Option<(bool, Instant)>> = Mutex::const_new(None);
+    let mut check = CHECK.lock().await;
+    if let Some((enabled, checked)) = *check {
+        if enabled || checked.elapsed() < Duration::from_secs(5) {
+            return enabled;
+        }
+    }
+    let enabled = match timeout(Duration::from_secs(5), ffmpeg().arg("-encoders").output()).await {
+        Ok(Ok(out)) if out.status.success() => has_encoders(&String::from_utf8_lossy(&out.stdout)),
+        _ => false,
+    };
+    *check = Some((enabled, Instant::now()));
+    enabled
+}
+
+fn has_encoders(output: &str) -> bool {
+    ["libx264", "aac"].iter().all(|name| {
+        output
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(name))
+    })
 }
 
 struct Segment {
