@@ -2,3 +2,4 @@
 *.xcuserstate
 DerivedData/
 .build/
+Tools/node_modules/

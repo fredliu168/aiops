@@ -85,6 +85,20 @@ Movies/
 
 图片和元数据来自 [TMDB](https://www.themoviedb.org/)。This product uses the TMDB API but is not endorsed or certified by TMDB. 使用及发布前请核对 [TMDB 授权与署名要求](https://developer.themoviedb.org/docs/faq)。
 
+### 自动同步新增影片的分类和海报
+
+`Tools/site-sync.mjs` 可以定时扫描服务端片库：发现 `.xingxun/metadata.json` 中还没有记录的新影片时，使用本地配置的站点账号搜索，把分类写回该文件，并把海报下载到 `.xingxun/posters`。没有新影片时不会启动浏览器。
+
+运行前在 `Tools` 目录执行 `npm install`，并准备一个本地 JSON 配置文件（不要提交到仓库），字段包括 `siteBase`、`username`、`password`、`serverBase`、`keyFile`、`rootFolder`、`metadataPath`、`posterDir` 和 `chrome`。例如：
+
+```sh
+cd Tools
+npm install
+node site-sync.mjs --config "$HOME/Library/Application Support/Xingxun/site-sync.json"
+```
+
+需要系统已安装 Google Chrome。服务端使用私有 CA 时，启动前设置 `NODE_EXTRA_CA_CERTS` 指向服务端的 `rootCA.pem`。在 macOS 上可以用 LaunchAgent 每 5 分钟运行一次，这样新增影片扫描后会自动补齐分类和海报。
+
 ## 自动字幕
 
 播放影片时会自动寻找字幕，依次尝试：
