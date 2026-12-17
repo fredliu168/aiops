@@ -29,6 +29,7 @@ class Console extends StatefulWidget {
 
 class _ConsoleState extends State<Console> {
   final input = TextEditingController();
+  final inputFocus = FocusNode();
   final messages = <Json>[];
   String? cwd;
   String draft = '', error = '';
@@ -56,6 +57,7 @@ class _ConsoleState extends State<Console> {
   @override
   void dispose() {
     connection?.close();
+    inputFocus.dispose();
     input.dispose();
     super.dispose();
   }
@@ -256,6 +258,9 @@ class _ConsoleState extends State<Console> {
                   )
                 : ListView.builder(
                     reverse: true,
+                    keyboardDismissBehavior: chat
+                        ? ScrollViewKeyboardDismissBehavior.onDrag
+                        : ScrollViewKeyboardDismissBehavior.manual,
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     itemCount: messages.length + 1,
                     itemBuilder: (_, i) {
@@ -298,16 +303,28 @@ class _ConsoleState extends State<Console> {
           Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: input,
-                  enabled: !busy,
-                  minLines: 1,
-                  maxLines: 4,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  keyboardType: TextInputType.multiline,
-                  decoration: InputDecoration(
-                    hintText: chat ? '询问服务器状态…' : '输入 Shell 命令…',
+                child: ListenableBuilder(
+                  listenable: inputFocus,
+                  builder: (context, _) => TextField(
+                    controller: input,
+                    focusNode: inputFocus,
+                    onTapOutside: chat ? (_) => inputFocus.unfocus() : null,
+                    enabled: !busy,
+                    minLines: 1,
+                    maxLines: 4,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    keyboardType: TextInputType.multiline,
+                    decoration: InputDecoration(
+                      hintText: chat ? '询问服务器状态…' : '输入 Shell 命令…',
+                      suffixIcon: chat && inputFocus.hasFocus
+                          ? IconButton(
+                              tooltip: '收起键盘',
+                              onPressed: inputFocus.unfocus,
+                              icon: const Icon(Icons.keyboard_hide_outlined),
+                            )
+                          : null,
+                    ),
                   ),
                 ),
               ),
