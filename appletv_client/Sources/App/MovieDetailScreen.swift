@@ -96,7 +96,7 @@ struct MovieDetailScreen: View {
             HStack(alignment: .firstTextBaseline, spacing: 18) {
                 Text("更多同类型影片")
                     .font(.system(size: 38, weight: .bold))
-                Text("选中即可播放")
+                Text("选中查看详情")
                     .font(.system(size: 24))
                     .foregroundStyle(.white.opacity(0.55))
             }
@@ -104,10 +104,7 @@ struct MovieDetailScreen: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 28) {
                     ForEach(movies) { item in
-                        Button {
-                            play(PlaybackChoice(movie: item,
-                                                start: library.position(item)?.time ?? 0))
-                        } label: {
+                        NavigationLink(value: item) {
                             Cover(movie: item, store: library.art, position: library.position(item))
                                 .frame(width: 250)
                         }
