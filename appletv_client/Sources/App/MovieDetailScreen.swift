@@ -93,13 +93,21 @@ struct MovieDetailScreen: View {
 
     private func relatedSection(_ movies: [TVMovie]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("更多同类型影片")
-                .font(.system(size: 38, weight: .bold))
-                .padding(.top, 54)
+            HStack(alignment: .firstTextBaseline, spacing: 18) {
+                Text("更多同类型影片")
+                    .font(.system(size: 38, weight: .bold))
+                Text("选中即可播放")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            .padding(.top, 54)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 28) {
                     ForEach(movies) { item in
-                        NavigationLink(value: item) {
+                        Button {
+                            play(PlaybackChoice(movie: item,
+                                                start: library.position(item)?.time ?? 0))
+                        } label: {
                             Cover(movie: item, store: library.art, position: library.position(item))
                                 .frame(width: 250)
                         }
