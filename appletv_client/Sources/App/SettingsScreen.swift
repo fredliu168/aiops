@@ -74,7 +74,7 @@ struct SettingsScreen: View {
                 do { try library.disconnect(); dismiss() }
                 catch { self.error = error.localizedDescription }
             }
-        } message: { Text("将清除这台 Apple TV 上的连接信息和播放进度，服务器文件会保留。") }
+        } message: { Text("将清除这台 Apple TV 上的连接信息、缓存的影片目录和播放进度，服务器文件会保留。") }
     }
 
     private func field<Content: View>(_ name: String, @ViewBuilder input: () -> Content) -> some View {

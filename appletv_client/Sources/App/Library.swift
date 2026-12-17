@@ -17,6 +17,8 @@ struct Position: Codable {
 
 @MainActor
 final class Library: ObservableObject {
+    static let cacheLifetime: TimeInterval = 30 * 60
+
     @Published private(set) var connection: Connection?
     @Published private(set) var server: TVServer?
     @Published private(set) var movies: [TVMovie] = []
@@ -31,13 +33,16 @@ final class Library: ObservableObject {
     private var lastScan = Date.distantPast
     private var provider: MovieMetadata?
     private(set) var art: ArtworkStore?
+    private var scanGeneration = UUID()
+    private var scanBuffer = [TVMovie]()
+    private var scanFlushTask: Task<Void, Never>?
     private var historyKey: String { "positions." + (connection?.namespace ?? "") }
 
     func start() {
         guard connection == nil else { return }
         do {
             if let saved = try ConnectionVault.load() {
-                try use(saved, server: saved.server())
+                use(saved, server: try saved.server())
             }
         } catch { warning = error.localizedDescription }
     }
@@ -54,6 +59,13 @@ final class Library: ObservableObject {
 
     private func use(_ value: Connection, server: TVServer) {
         refreshTask?.cancel()
+        scanFlushTask?.cancel()
+        scanFlushTask = nil
+        scanBuffer.removeAll()
+        scanGeneration = UUID()
+        loading = false
+        status = ""
+        warning = ""
         keys.removeAll()
         genres.removeAll()
         movies = []
@@ -63,13 +75,30 @@ final class Library: ObservableObject {
         history = UserDefaults.standard.data(forKey: historyKey).flatMap {
             try? JSONDecoder().decode([String: Position].self, from: $0)
         } ?? [:]
+        art = ArtworkStore(server: server)
+        if let snapshot = LibraryCache.load(namespace: value.namespace) {
+            replaceMovies(snapshot.movies)
+            lastScan = snapshot.savedAt
+            if snapshot.complete,
+               Date().timeIntervalSince(snapshot.savedAt) < Self.cacheLifetime {
+                return
+            }
+        } else {
+            lastScan = .distantPast
+        }
         refresh()
     }
 
     func disconnect() throws {
+        let namespace = connection?.namespace
         try ConnectionVault.remove()
         refreshTask?.cancel()
+        scanFlushTask?.cancel()
+        scanFlushTask = nil
+        scanBuffer.removeAll()
+        scanGeneration = UUID()
         UserDefaults.standard.removeObject(forKey: historyKey)
+        if let namespace { try? LibraryCache.remove(namespace: namespace) }
         connection = nil
         server = nil
         provider = nil
@@ -79,12 +108,32 @@ final class Library: ObservableObject {
         history = [:]
         status = ""
         warning = ""
-        art = nil
         loading = false
+        lastScan = .distantPast
+        art = nil
     }
 
     func refreshIfNeeded() {
-        if !loading && Date().timeIntervalSince(lastScan) > 60 { refresh() }
+        guard !loading else { return }
+        if Date().timeIntervalSince(lastScan) > Self.cacheLifetime { refresh() }
+    }
+
+    private static func sorted(_ list: [TVMovie]) -> [TVMovie] {
+        list.sorted {
+            $0.modified == $1.modified ?
+                $0.title.localizedStandardCompare($1.title) == .orderedAscending : $0.modified > $1.modified
+        }
+    }
+
+    private func replaceMovies(_ list: [TVMovie]) {
+        let sorted = Self.sorted(list)
+        movies = sorted
+        keys = Dictionary(sorted.map { ($0.path, $0.bookmark) }, uniquingKeysWith: { _, new in new })
+        genreCounts.removeAll()
+        for movie in sorted {
+            for category in movie.categories { genreCounts[category, default: 0] += 1 }
+        }
+        genres = genreCounts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     private func updateCategories(adding new: [String], removing old: [String] = []) {
@@ -99,61 +148,141 @@ final class Library: ObservableObject {
     func refresh() {
         guard let server, let connection else { return }
         refreshTask?.cancel()
+        scanFlushTask?.cancel()
+        scanFlushTask = nil
+        scanBuffer.removeAll()
+        let generation = UUID()
+        scanGeneration = generation
+        let namespace = connection.namespace
         status = "正在扫描影片"
         loading = true
         warning = ""
         refreshTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if !Task.isCancelled {
+                if self.scanGeneration == generation, !Task.isCancelled {
                     self.loading = false
                     self.status = ""
                 }
             }
-            var matching = false
             do {
-                let result = try await MovieScanner(source: server).scan(root: connection.folder) { [weak self] count in
-                    await self?.report(count)
-                }
-                try Task.checkCancellation()
-                self.art = ArtworkStore(server: server)
-                self.movies = result.movies.sorted {
-                    $0.modified == $1.modified ?
-                        $0.title.localizedStandardCompare($1.title) == .orderedAscending : $0.modified > $1.modified
-                }
-                self.keys = Dictionary(uniqueKeysWithValues: self.movies.map { ($0.path, $0.bookmark) })
-                self.genreCounts.removeAll()
-                self.updateCategories(adding: self.movies.flatMap(\.categories))
-                self.lastScan = Date()
-                if result.skippedFolders > 0 {
-                    self.warning = "有 \(result.skippedFolders) 个目录未完整读取，请检查访问权限。"
-                }
-                guard let provider = self.provider else { return }
-                matching = true
-                for index in self.movies.indices {
-                    try Task.checkCancellation()
-                    let item = self.movies[index]
-                    if item.posterPath != nil && !item.genres.isEmpty && !item.overview.isEmpty { continue }
-                    self.status = "正在匹配影片  \(index + 1) / \(self.movies.count)"
-                    let enriched = try await provider.supplement(item)
-                    try Task.checkCancellation()
-                    if enriched != item {
-                        self.movies[index] = enriched
-                        if enriched.categories != item.categories {
-                            self.updateCategories(adding: enriched.categories, removing: item.categories)
-                        }
+                let result = try await MovieScanner(source: server).scan(
+                    root: connection.folder,
+                    onMovie: { [weak self] movie in
+                        guard !Task.isCancelled else { return }
+                        await self?.queueScanned(movie, generation: generation)
+                    },
+                    progress: { [weak self] count in
+                        guard !Task.isCancelled else { return }
+                        await self?.report(count, generation: generation)
                     }
+                )
+                guard self.scanGeneration == generation, !Task.isCancelled else { return }
+                self.flushScanned(generation: generation)
+                let scanned = result.movies.map { movie -> TVMovie in
+                    guard let old = self.movies.first(where: { $0.path == movie.path }),
+                          old.revision == movie.revision else { return movie }
+                    var copy = movie
+                    copy.remotePoster = old.remotePoster
+                    copy.remoteBackdrop = old.remoteBackdrop
+                    return copy
+                }
+                self.replaceMovies(scanned)
+                self.lastScan = Date()
+                self.warning = result.skippedFolders > 0
+                    ? "有 \(result.skippedFolders) 个目录未完整读取，请检查访问权限。" : ""
+                self.persist(namespace: namespace, complete: true, generation: generation)
+                guard let provider = self.provider else { return }
+                do {
+                    try await self.match(provider, generation: generation)
+                    self.persist(namespace: namespace, complete: true, generation: generation)
+                } catch {
+                    guard !Task.isCancelled, self.scanGeneration == generation else { return }
+                    if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+                    self.warning = error is TVMessage
+                        ? error.localizedDescription : "在线匹配失败，已保留本地影片信息。"
+                    self.persist(namespace: namespace, complete: true, generation: generation)
                 }
             } catch {
-                guard !Task.isCancelled else { return }
-                self.warning = matching && !(error is TVMessage)
-                    ? "在线匹配失败，已保留本地影片信息。" : error.localizedDescription
+                guard !Task.isCancelled, self.scanGeneration == generation else { return }
+                self.flushScanned(generation: generation)
+                self.warning = error.localizedDescription
+                self.persist(namespace: namespace, complete: false, generation: generation)
             }
         }
     }
 
-    private func report(_ count: Int) {
-        if !Task.isCancelled { status = "已发现 \(count) 部影片" }
+    private func match(_ provider: MovieMetadata, generation: UUID) async throws {
+        for index in movies.indices {
+            try Task.checkCancellation()
+            guard scanGeneration == generation else { return }
+            let item = movies[index]
+            if item.posterPath != nil && !item.genres.isEmpty && !item.overview.isEmpty { continue }
+            status = "正在匹配影片  \(index + 1) / \(movies.count)"
+            let enriched = try await provider.supplement(item)
+            try Task.checkCancellation()
+            guard scanGeneration == generation else { return }
+            if enriched != item {
+                movies[index] = enriched
+                if enriched.categories != item.categories {
+                    updateCategories(adding: enriched.categories, removing: item.categories)
+                }
+            }
+        }
+    }
+
+    private func persist(namespace: String, complete: Bool, generation: UUID) {
+        guard generation == scanGeneration else { return }
+        try? LibraryCache.save(movies, namespace: namespace, complete: complete)
+    }
+
+    private func queueScanned(_ movie: TVMovie, generation: UUID) {
+        guard generation == scanGeneration, !Task.isCancelled else { return }
+        scanBuffer.append(movie)
+        if scanBuffer.count >= 24 {
+            flushScanned(generation: generation)
+        } else if scanFlushTask == nil {
+            scanFlushTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                self?.flushScanned(generation: generation)
+            }
+        }
+    }
+
+    private func flushScanned(generation: UUID) {
+        guard generation == scanGeneration else { return }
+        scanFlushTask?.cancel()
+        scanFlushTask = nil
+        guard !scanBuffer.isEmpty else { return }
+        let batch = scanBuffer
+        scanBuffer.removeAll(keepingCapacity: true)
+        var updated = movies
+        var updatedKeys = keys
+        for var movie in batch {
+            if let index = updated.firstIndex(where: { $0.path == movie.path }) {
+                let old = updated[index]
+                if old.revision == movie.revision {
+                    movie.remotePoster = old.remotePoster
+                    movie.remoteBackdrop = old.remoteBackdrop
+                }
+                if movie.categories != old.categories {
+                    updateCategories(adding: movie.categories, removing: old.categories)
+                }
+                updated[index] = movie
+            } else {
+                updated.append(movie)
+                updateCategories(adding: movie.categories)
+            }
+            updatedKeys[movie.path] = movie.bookmark
+        }
+        movies = Self.sorted(updated)
+        keys = updatedKeys
+    }
+
+    private func report(_ count: Int, generation: UUID) {
+        guard generation == scanGeneration, !Task.isCancelled else { return }
+        status = "已发现 \(count) 部影片"
     }
 
     func position(_ movie: TVMovie) -> Position? { history[keys[movie.path] ?? movie.bookmark] }

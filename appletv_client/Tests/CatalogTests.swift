@@ -89,6 +89,30 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(movie.posterPath, "Movies/poster.jpg")
     }
 
+    func testScannerPublishesMoviesWhileScanning() async throws {
+        let source = CatalogSource([
+            "Movies": .init(entries: [file("A.mkv"), file("Sub", kind: "dir")]),
+            "Movies/Sub": .init(entries: [file("B.mp4")])
+        ])
+        let recorder = MovieRecorder()
+        let result = try await MovieScanner(source: source).scan(
+            root: "Movies",
+            onMovie: { movie in await recorder.record(movie) },
+            progress: { _ in }
+        )
+        let published = await recorder.titles
+        XCTAssertEqual(published, ["A", "B"])
+        XCTAssertEqual(result.movies.map(\.title), ["A", "B"])
+    }
+
+    func testScannerRetriesTransientPageErrors() async throws {
+        let source = FlakySource()
+        let result = try await MovieScanner(source: source).scan(root: "") { _ in }
+        XCTAssertEqual(result.movies.map(\.title), ["Movie"])
+        let attempts = await source.attempts
+        XCTAssertEqual(attempts, 2)
+    }
+
     func testNFOOverridesFilenameWithMultipleGenresAndLocalArtOnly() async throws {
         let source = CatalogSource([
             "影片/剧情": .init(entries: [
@@ -230,4 +254,25 @@ final class CatalogTests: XCTestCase {
         let requests = await pages.requests
         XCTAssertEqual(requests, ["."])
     }
+}
+
+private actor MovieRecorder {
+    private(set) var titles = [String]()
+
+    func record(_ movie: TVMovie) {
+        titles.append(movie.title)
+    }
+}
+
+private actor FlakySource: LibrarySource {
+    private(set) var attempts = 0
+
+    func page(path: String, after: String?) async throws -> FilePage {
+        attempts += 1
+        if attempts == 1 { throw URLError(.timedOut) }
+        return FilePage(entries: [FileEntry(name: "Movie.mp4", kind: "file", bytes: 10, modified: 2)])
+    }
+
+    func smallFile(path: String, limit: Int) async throws -> Data { Data() }
+    func thumbnail(path: String) async throws -> Data { Data() }
 }

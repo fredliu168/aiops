@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import XingxunTV
 
@@ -47,5 +48,41 @@ final class LibraryTests: XCTestCase {
         var changed = episode
         changed.modified = 100
         XCTAssertNotEqual(changed.bookmark, episode.bookmark)
+    }
+
+    func testLibraryCacheRoundTripAndRemoval() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let movies = [
+            TVMovie(path: "Movies/Old.mkv", title: "旧片", genres: ["科幻"], bytes: 10, modified: 20),
+            TVMovie(path: "Movies/New.mp4", title: "新片",
+                    remotePoster: URL(string: "https://example.invalid/poster.jpg")!)
+        ]
+        let savedAt = Date(timeIntervalSince1970: 1234)
+
+        try LibraryCache.save(movies, namespace: "scope", complete: true, savedAt: savedAt, to: base)
+        let snapshot = try XCTUnwrap(LibraryCache.load(namespace: "scope", from: base))
+        XCTAssertEqual(snapshot.movies, movies)
+        XCTAssertTrue(snapshot.complete)
+        XCTAssertEqual(snapshot.savedAt.timeIntervalSince1970, 1234, accuracy: 0.001)
+        XCTAssertNil(LibraryCache.load(namespace: "other", from: base))
+
+        try LibraryCache.save([], namespace: "scope", complete: false,
+                              savedAt: Date(timeIntervalSince1970: 5678), to: base)
+        let partial = try XCTUnwrap(LibraryCache.load(namespace: "scope", from: base))
+        XCTAssertFalse(partial.complete)
+        XCTAssertTrue(partial.movies.isEmpty)
+
+        try LibraryCache.remove(namespace: "scope", from: base)
+        XCTAssertNil(LibraryCache.load(namespace: "scope", from: base))
+    }
+
+    func testLibraryCacheDefaultLocationIsWritable() throws {
+        let namespace = "test-\(UUID().uuidString)"
+        let movie = TVMovie(path: "Movies/Test.mkv", title: "测试")
+        try LibraryCache.save([movie], namespace: namespace, complete: true)
+        defer { try? LibraryCache.remove(namespace: namespace) }
+        let snapshot = try XCTUnwrap(LibraryCache.load(namespace: namespace))
+        XCTAssertEqual(snapshot.movies, [movie])
     }
 }

@@ -3,7 +3,11 @@ import Foundation
 struct MovieScanner: Sendable {
     let source: any LibrarySource
 
-    func scan(root: String, progress: @Sendable @escaping (Int) async -> Void) async throws -> ScanResult {
+    func scan(
+        root: String,
+        onMovie: @Sendable @escaping (TVMovie) async -> Void = { _ in },
+        progress: @Sendable @escaping (Int) async -> Void
+    ) async throws -> ScanResult {
         let components = root.split(separator: "/").map(String.init).filter { $0 != "." }
         guard !root.hasPrefix("/"), components.allSatisfy(Self.safeName) else { throw ScanError.invalidRoot }
         let start = components.joined(separator: "/")
@@ -19,12 +23,12 @@ struct MovieScanner: Sendable {
             do {
                 repeat {
                     try Task.checkCancellation()
-                    let page = try await source.page(path: folder.path.isEmpty ? "." : folder.path, after: after)
+                    let listing = try await page(path: folder.path.isEmpty ? "." : folder.path, after: after)
                     try Task.checkCancellation()
                     let previous = files.videos.count
-                    for file in page.entries where Self.safeName(file.name) { files.add(file) }
+                    for file in listing.entries where Self.safeName(file.name) { files.add(file) }
                     if files.videos.count != previous { await progress(result.movies.count + files.videos.count) }
-                    after = page.next
+                    after = listing.next
                     if let after, !cursors.insert(after).inserted { throw ScanError.repeatedCursor }
                 } while after != nil
             } catch {
@@ -45,6 +49,7 @@ struct MovieScanner: Sendable {
                 try Task.checkCancellation()
                 let movie = try await describe(video, in: files, genres: folder.genres, show: show)
                 result.movies.append(movie)
+                await onMovie(movie)
             }
             for name in files.folders.reversed() {
                 pending.append(Folder(path: files.pathFor(name), genres: folder.genres + MovieGenres.recognized([name]), show: show))
@@ -52,6 +57,35 @@ struct MovieScanner: Sendable {
         }
         try Task.checkCancellation()
         return result
+    }
+
+    private func page(path: String, after: String?) async throws -> FilePage {
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                return try await source.page(path: path, after: after)
+            } catch {
+                try checkCancellation(error)
+                attempt += 1
+                guard attempt < 3, Self.retryable(error) else { throw error }
+                try await Task.sleep(for: .seconds(attempt))
+            }
+        }
+    }
+
+    private static func retryable(_ error: Error) -> Bool {
+        if let error = error as? ServerError { return error.retryable }
+        if let error = error as? URLError {
+            switch error.code {
+            case .timedOut, .networkConnectionLost, .notConnectedToInternet,
+                 .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .resourceUnavailable:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
     }
 
     private static func safeName(_ name: String) -> Bool {

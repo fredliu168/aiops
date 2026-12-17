@@ -2,9 +2,15 @@ import CryptoKit
 import Foundation
 import Security
 
-private struct ServerError: LocalizedError {
+struct ServerError: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    let retryable: Bool
+
+    init(_ message: String, retryable: Bool = false) {
+        self.message = message
+        self.retryable = retryable
+    }
+
     var errorDescription: String? { message }
 
     static let invalidResponse = ServerError("服务器返回的数据无效，请检查服务地址和版本。")
@@ -282,9 +288,10 @@ actor TVServer: LibrarySource {
                 throw ServerError("服务器不支持播放此大小的文件，请升级服务端。")
             case 409: throw ServerError("无法读取文件，请检查文件是否仍然存在并可访问。")
             case 422: throw ServerError("服务器无法转码此视频，请检查文件或服务端的 FFmpeg。")
-            case 429: throw ServerError("服务器繁忙，请稍后再试。")
-            case 503: throw ServerError("服务器转码繁忙，请稍后重试。")
-            case 504: throw ServerError("服务器转码超时，请稍后重试。")
+            case 429: throw ServerError("服务器繁忙，请稍后再试。", retryable: true)
+            case 503: throw ServerError("服务器转码繁忙，请稍后重试。", retryable: true)
+            case 504: throw ServerError("服务器转码超时，请稍后重试。", retryable: true)
+            case 500..<600: throw ServerError("服务器请求失败（HTTP \(http.statusCode)）。", retryable: true)
             default: throw ServerError("服务器请求失败（HTTP \(http.statusCode)）。")
             }
         } catch let error as URLError {
@@ -297,8 +304,8 @@ actor TVServer: LibrarySource {
             case .serverCertificateHasBadDate, .serverCertificateUntrusted,
                  .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .secureConnectionFailed:
                 throw ServerError("HTTPS 连接失败，请检查服务器证书和域名。")
-            case .timedOut: throw ServerError("连接超时，请检查网络后重试。")
-            default: throw ServerError("无法连接服务器，请检查网络和服务器地址。")
+            case .timedOut: throw ServerError("连接超时，请检查网络后重试。", retryable: true)
+            default: throw ServerError("无法连接服务器，请检查网络和服务器地址。", retryable: true)
             }
         }
     }
