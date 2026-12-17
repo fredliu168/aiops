@@ -7,6 +7,7 @@ struct ServerMetadata: Decodable, Sendable {
     struct Entry: Decodable, Sendable {
         let title: String?
         let imdb: String?
+        let overview: String?
         let genres: [String]?
     }
 
@@ -34,6 +35,10 @@ struct ServerMetadata: Decodable, Sendable {
             if let imdb = entry.imdb?.lowercased(),
                imdb.range(of: #"^tt\d{6,9}$"#, options: .regularExpression) != nil {
                 updated.imdbID = imdb
+            }
+            if let overview = entry.overview?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !overview.isEmpty {
+                updated.overview = String(overview.prefix(4000))
             }
             if let genres = entry.genres, !genres.isEmpty {
                 updated.genres = MovieGenres.normalized(movie.genres.filter { $0 != "未分类" } + genres)

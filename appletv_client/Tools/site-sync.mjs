@@ -791,16 +791,25 @@ try {
           continue;
         }
         let imdb = null;
+        let overview = null;
         try {
           await gotoWithRetry(page, new URL(row.href, siteBase).toString());
           await page.waitForTimeout(800);
           imdb = /tt\d{6,9}/.exec(await page.content())?.[0] || null;
+          const summary = await page.locator(".movie-summary .summary").first()
+            .innerText({ timeout: 3000 }).catch(() => "");
+          overview = summary.replace(/\s+/g, " ").trim() || null;
         } catch (error) {
           log("imdb lookup error", videoPath, error.message);
         }
-        metadata.movies[videoPath] = { title, genres, ...(imdb ? { imdb } : {}) };
+        metadata.movies[videoPath] = {
+          title,
+          genres,
+          ...(imdb ? { imdb } : {}),
+          ...(overview ? { overview } : {}),
+        };
         changed = true;
-        log("classified", videoPath, "=>", title, JSON.stringify(genres), imdb || "");
+        log("classified", videoPath, "=>", title, JSON.stringify(genres), imdb || "", overview ? `${overview.length} chars` : "no overview");
 
         const posterName = crypto.createHash("sha256").update(videoPath, "utf8").digest("hex") + ".jpg";
         if (!posterNames.has(posterName)) {

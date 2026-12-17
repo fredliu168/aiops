@@ -76,19 +76,19 @@ Movies/
 
 也可以把其他来源的海报预先放入同一个缓存目录，命名为 `<影片路径的 SHA-256>.jpg`（例如影片路径为 `Multimedia/Movie/Film.mkv`，就保存为 `.xingxun/posters/` 下对应摘要加 `.jpg`）。客户端显示封面时会优先使用这份海报，无需 TMDB 令牌。
 
-影片名称、分类和 IMDb 编号同样可以从服务端缓存补充：在 `.xingxun/metadata.json` 中按影片路径写入 `title`、`genres` 和 `imdb`，例如：
+影片名称、简介、分类和 IMDb 编号同样可以从服务端缓存补充：在 `.xingxun/metadata.json` 中按影片路径写入 `title`、`overview`、`genres` 和 `imdb`，例如：
 
 ```json
-{"version":1,"movies":{"Multimedia/Movie/Film.mkv":{"title":"星际穿越 Interstellar","genres":["电影","剧情","科幻"],"imdb":"tt0816692"}}}
+{"version":1,"movies":{"Multimedia/Movie/Film.mkv":{"title":"星际穿越 Interstellar","overview":"一支探险队穿越虫洞寻找新家园。","genres":["电影","剧情","科幻"],"imdb":"tt0816692"}}}
 ```
 
-每次扫描或刷新片库时会读取该文件；`title` 用于修订影片显示名称，`imdb` 用于字幕匹配，`genres` 与 NFO、目录标签和 TMDB 匹配得到的分类合并。名称和分类只影响影片库显示，不会改动服务器上的影片文件。
+每次扫描或刷新片库时会读取该文件；`title` 用于修订影片显示名称，`overview` 用于简介，`imdb` 用于字幕匹配，`genres` 与 NFO、目录标签和 TMDB 匹配得到的分类合并。名称、简介和分类只影响影片库显示，不会改动服务器上的影片文件。
 
 图片和元数据来自 [TMDB](https://www.themoviedb.org/)。This product uses the TMDB API but is not endorsed or certified by TMDB. 使用及发布前请核对 [TMDB 授权与署名要求](https://developer.themoviedb.org/docs/faq)。
 
 ### 自动同步新增影片的分类和海报
 
-`Tools/site-sync.mjs` 可以定时扫描服务端片库：发现 `.xingxun/metadata.json` 中还没有记录的新影片时，使用本地配置的站点账号搜索，把名称、分类和 IMDb 编号写回该文件，把海报下载到 `.xingxun/posters`，并从 The Subtitle Database 查找中文字幕缓存到 `.xingxun/subtitles`。没有新影片时不会启动浏览器，但仍会检查缺少字幕缓存的影片。
+`Tools/site-sync.mjs` 可以定时扫描服务端片库：发现 `.xingxun/metadata.json` 中还没有记录的新影片时，使用本地配置的站点账号搜索，把名称、简介、分类和 IMDb 编号写回该文件，把海报下载到 `.xingxun/posters`，并从 The Subtitle Database 查找中文字幕缓存到 `.xingxun/subtitles`。没有新影片时不会启动浏览器，但仍会检查缺少字幕缓存的影片。
 
 运行前在 `Tools` 目录执行 `npm install`，并准备一个本地 JSON 配置文件（不要提交到仓库），字段包括 `siteBase`、`username`、`password`、`serverBase`、`keyFile`、`rootFolder`、`metadataPath`、`posterDir` 和 `chrome`；可选 `subtitleDir`、`subtitleStatePath`、`subtitleBase`。例如：
 
