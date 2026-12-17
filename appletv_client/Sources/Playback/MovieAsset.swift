@@ -22,13 +22,10 @@ final class MovieAsset {
         asset.resourceLoader.setDelegate(loader, queue: .main)
     }
 
-    /// Matroska cannot be parsed by AVPlayer, so the server transcodes it into
-    /// loopback HLS segments while the original download token stays private.
-    init(hlsStream: any MovieStream, start: Double) async throws {
-        guard let segments = hlsStream.videoSegments else {
-            throw TVMessage("无法读取 MKV 播放信息。请确认服务端已安装 FFmpeg 和 ffprobe，并升级到支持视频转码的版本。")
-        }
-        let server = try MovieHLSServer(segments: segments)
+    /// AVPlayer plays the server's transcoded segments through loopback HLS while
+    /// the original download token stays private.
+    init(segments: any VideoSegmentSource, start: Double, height: Int? = nil) async throws {
+        let server = try MovieHLSServer(segments: segments, height: height)
         let seconds = start.isFinite && start > 0 ? start : 0
         let startMs = seconds > 0
             ? Int(min(seconds * 1000, Double(segments.videoInfo.durationMs))) : nil

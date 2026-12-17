@@ -8,6 +8,7 @@ import Network
 final class MovieHLSServer: @unchecked Sendable {
     static let segmentSeconds = 4
     static let maxDurationMs = 7 * 24 * 3600 * 1000
+    static let preferredMaxHeight = 480
     private static let allowedHeights = [240, 360, 480, 720, 1080, 1440]
 
     private let listener: NWListener
@@ -21,23 +22,31 @@ final class MovieHLSServer: @unchecked Sendable {
     private var closed = false
     private var started = false
 
-    /// Keep the default within what a small NAS can transcode comfortably.
-    static func preferredHeight(shortSide: Int) -> Int {
-        let limit = allowedHeights.last { $0 <= max(shortSide, 240) } ?? 240
-        return min(limit, 720)
+    /// Heights the server can transcode for a source of this size, best first.
+    static func availableHeights(shortSide: Int) -> [Int] {
+        allowedHeights.filter { $0 <= max(shortSide, 240) }.sorted(by: >)
     }
 
-    init(segments: any VideoSegmentSource) throws {
+    /// Keep the default within what a small NAS can transcode comfortably.
+    static func preferredHeight(shortSide: Int) -> Int {
+        let heights = availableHeights(shortSide: shortSide)
+        return heights.first { $0 <= preferredMaxHeight } ?? heights.last ?? 240
+    }
+
+    init(segments: any VideoSegmentSource, height requestedHeight: Int? = nil) throws {
         let info = segments.videoInfo
         guard info.durationMs > 0, info.durationMs <= Self.maxDurationMs,
               info.width > 0, info.height > 0 else {
             throw TVMessage("无法读取 MKV 播放信息。请确认服务端已安装 FFmpeg 和 ffprobe，并升级到支持视频转码的版本。")
         }
+        let heights = Self.availableHeights(shortSide: info.shortSide)
+        let selected = requestedHeight.flatMap { heights.contains($0) ? $0 : nil }
+            ?? Self.preferredHeight(shortSide: info.shortSide)
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters, on: .any)
         durationMs = info.durationMs
-        height = Self.preferredHeight(shortSide: info.shortSide)
+        height = selected
         segmentCount = (info.durationMs + Self.segmentSeconds * 1000 - 1) / (Self.segmentSeconds * 1000)
         cache = HLSSegmentCache(source: segments, height: height)
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }

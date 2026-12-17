@@ -142,8 +142,35 @@ final class PlaybackTests: XCTestCase {
 
         let calls = await fixture.requests
         XCTAssertEqual(calls.count, 1)
-        XCTAssertEqual(calls.first?.height, 720)
+        XCTAssertEqual(calls.first?.height, 480)
         XCTAssertEqual(calls.first?.index, 1)
+    }
+
+    func testExplicitHLSHeightIsUsed() async throws {
+        let fixture = VideoFixture(
+            videoInfo: VideoStreamInfo(durationMs: 9000, width: 1920, height: 1080),
+            data: Data(repeating: 0x47, count: 188)
+        )
+        let server = try MovieHLSServer(segments: fixture, height: 360)
+        defer { server.close() }
+
+        let playlistURL = try await server.start(startMs: nil)
+        var components = try XCTUnwrap(URLComponents(url: playlistURL, resolvingAgainstBaseURL: false))
+        components.path = "/seg/0.ts"
+        components.queryItems = nil
+        _ = try await URLSession.shared.data(from: try XCTUnwrap(components.url))
+        let calls = await fixture.requests
+        XCTAssertEqual(calls.first?.height, 360)
+    }
+
+    func testQualityOptionsFollowSourceHeight() {
+        XCTAssertEqual(MovieHLSServer.availableHeights(shortSide: 2160),
+                       [1440, 1080, 720, 480, 360, 240])
+        XCTAssertEqual(MovieHLSServer.availableHeights(shortSide: 1080),
+                       [1080, 720, 480, 360, 240])
+        XCTAssertEqual(MovieHLSServer.availableHeights(shortSide: 100), [240])
+        XCTAssertEqual(MovieHLSServer.preferredHeight(shortSide: 2160), 480)
+        XCTAssertEqual(MovieHLSServer.preferredHeight(shortSide: 100), 240)
     }
 
     @MainActor

@@ -1,10 +1,18 @@
 import AVKit
 import SwiftUI
+import UIKit
 
 struct PlaybackChoice: Identifiable {
     let movie: TVMovie
     let start: Double
     var id: String { movie.id }
+}
+
+struct PlaybackQuality: Identifiable, Hashable {
+    /// Zero plays the original file; positive values are server-transcoded heights.
+    let height: Int
+    let title: String
+    var id: Int { height }
 }
 
 struct PlayerScreen: View {
@@ -29,7 +37,12 @@ struct PlayerScreen: View {
                     }
                 }
             } else if let player = session.player {
-                SystemPlayer(player: player)
+                SystemPlayer(
+                    player: player,
+                    qualities: session.qualities,
+                    selectedQuality: session.selectedQuality,
+                    onSelect: { session.selectQuality($0) }
+                )
             } else {
                 ProgressView(choice.movie.title)
             }
@@ -47,81 +60,172 @@ struct PlayerScreen: View {
 
 private struct SystemPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
+    let qualities: [PlaybackQuality]
+    let selectedQuality: Int
+    let onSelect: (Int) -> Void
+
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.showsPlaybackControls = true
+        controller.transportBarCustomMenuItems = menuItems()
         return controller
     }
-    func updateUIViewController(_ view: AVPlayerViewController, context: Context) {}
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if controller.player !== player { controller.player = player }
+        controller.transportBarCustomMenuItems = menuItems()
+    }
+
+    private func menuItems() -> [UIMenuElement] {
+        guard qualities.count > 1 else { return [] }
+        let actions = qualities.map { quality in
+            UIAction(
+                title: quality.title,
+                state: quality.height == selectedQuality ? .on : .off
+            ) { _ in
+                onSelect(quality.height)
+            }
+        }
+        return [UIMenu(title: "清晰度", children: actions)]
+    }
 }
 
 @MainActor
 private final class CinemaSession: ObservableObject {
     @Published private(set) var player: AVPlayer?
     @Published private(set) var error: String?
+    @Published private(set) var qualities: [PlaybackQuality] = []
+    @Published private(set) var selectedQuality = 0
+
     private var resource: MovieAsset?
+    private var stream: (any MovieStream)?
+    private var segments: (any VideoSegmentSource)?
+    private var container = ""
+    private var title = ""
     private var observation: NSKeyValueObservation?
     private var failure: NSObjectProtocol?
     private var ticker: Any?
     private var save: ((Double, Double) -> Void)?
     private var prepared = false
     private var retryStart: Double?
+    private var preferredQuality: Int?
+    private var loadStart: Double = 0
+    private var loadTask: Task<Void, Never>?
 
     func start(choice: PlaybackChoice, server: TVServer, save: @escaping (Double, Double) -> Void) async {
         stop()
         error = nil
+        self.save = save
+        title = choice.movie.title
+        container = choice.movie.container
         do {
-            let start = retryStart ?? choice.start
             let stream = try await server.stream(path: choice.movie.path)
             try Task.checkCancellation()
-            let resource: MovieAsset
-            if choice.movie.container == "mkv" {
-                resource = try await MovieAsset(hlsStream: stream, start: start)
-            } else {
-                resource = MovieAsset(stream: stream, fileExtension: choice.movie.container)
-            }
-            self.resource = resource
-            self.save = save
-            let item = AVPlayerItem(asset: resource.asset)
-            item.preferredForwardBufferDuration = 8
-            let title = AVMutableMetadataItem()
-            title.identifier = .commonIdentifierTitle
-            title.value = choice.movie.title as NSString
-            title.extendedLanguageTag = "und"
-            item.externalMetadata = [title]
-            let player = AVPlayer(playerItem: item)
-            self.player = player
-            observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-                Task { @MainActor in
-                    guard let self, self.player?.currentItem === item else { return }
-                    switch item.status {
-                    case .failed:
-                        self.fail(item.error)
-                    case .readyToPlay where !self.prepared:
-                        if start > 0 && start < item.duration.seconds {
-                            _ = await player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
-                        }
-                        guard self.player === player, self.error == nil else { return }
-                        self.prepared = true
-                        player.play()
-                    default: break
-                    }
-                }
-            }
-            failure = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime,
-                object: item, queue: .main) { [weak self] event in
-                    let error = event.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-                    Task { @MainActor in
-                        if self?.player === player { self?.fail(error) }
-                    }
-                }
-            ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 1),
-                                                     queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.checkpoint() }
-            }
+            let segments = stream.videoSegments
+            self.stream = stream
+            self.segments = segments
+            let heights = segments.map {
+                MovieHLSServer.availableHeights(shortSide: $0.videoInfo.shortSide)
+            } ?? []
+            let isMKV = choice.movie.container == "mkv"
+            var options: [PlaybackQuality] = []
+            if !isMKV { options.append(PlaybackQuality(height: 0, title: "原画")) }
+            options.append(contentsOf: heights.map { PlaybackQuality(height: $0, title: "\($0)p") })
+            qualities = options
+            let initial = isMKV
+                ? (heights.first { $0 <= MovieHLSServer.preferredMaxHeight } ?? heights.last ?? 0)
+                : 0
+            let quality = preferredQuality.flatMap { value in
+                options.contains { $0.height == value } ? value : nil
+            } ?? initial
+            selectedQuality = quality
+            preferredQuality = quality
+            try await load(quality: quality, start: retryStart ?? choice.start, autoplay: true)
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    func selectQuality(_ quality: Int) {
+        guard quality != selectedQuality,
+              qualities.contains(where: { $0.height == quality }) else { return }
+        let current = player?.currentTime().seconds ?? .nan
+        let start = current.isFinite && current > 0 ? current : (retryStart ?? 0)
+        let autoplay = (player?.timeControlStatus ?? .paused) != .paused
+        checkpoint()
+        preferredQuality = quality
+        selectedQuality = quality
+        loadTask?.cancel()
+        loadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.load(quality: quality, start: start, autoplay: autoplay)
+            } catch is CancellationError {
+                // A newer quality selection superseded this load.
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func load(quality: Int, start: Double, autoplay: Bool) async throws {
+        checkpoint()
+        detach()
+        error = nil
+        loadStart = start
+        let newResource: MovieAsset
+        if quality > 0 {
+            guard let segments else { throw TVMessage("无法读取视频分段信息。") }
+            newResource = try await MovieAsset(segments: segments, start: start, height: quality)
+        } else {
+            guard let stream else { throw TVMessage("视频尚未准备好。") }
+            newResource = MovieAsset(stream: stream, fileExtension: container)
+        }
+        if Task.isCancelled {
+            newResource.cancel()
+            throw CancellationError()
+        }
+        resource = newResource
+
+        let item = AVPlayerItem(asset: newResource.asset)
+        item.preferredForwardBufferDuration = 8
+        let titleItem = AVMutableMetadataItem()
+        titleItem.identifier = .commonIdentifierTitle
+        titleItem.value = title as NSString
+        titleItem.extendedLanguageTag = "und"
+        item.externalMetadata = [titleItem]
+        let player = AVPlayer(playerItem: item)
+        self.player = player
+        prepared = false
+        observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self, self.player?.currentItem === item else { return }
+                switch item.status {
+                case .failed:
+                    self.fail(item.error)
+                case .readyToPlay where !self.prepared:
+                    if start > 0 && start < item.duration.seconds {
+                        _ = await player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
+                    }
+                    guard self.player === player, self.error == nil else { return }
+                    self.prepared = true
+                    if autoplay { player.play() }
+                default: break
+                }
+            }
+        }
+        failure = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item, queue: .main) { [weak self] event in
+                let error = event.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                Task { @MainActor in
+                    if self?.player === player { self?.fail(error) }
+                }
+            }
+        ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 1),
+                                                 queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.checkpoint() }
         }
     }
 
@@ -132,15 +236,14 @@ private final class CinemaSession: ObservableObject {
     }
 
     private func fail(_ cause: Error?) {
-        if prepared, let time = player?.currentTime().seconds, time.isFinite, time > 0 {
-            retryStart = time
-        }
+        let current = player?.currentTime().seconds ?? .nan
+        let time = current.isFinite && current > 0 ? current : loadStart
+        if time.isFinite && time > 0 { retryStart = time }
         stop()
         error = cause?.localizedDescription ?? "请检查服务器连接和影片编码，或重新扫描影片库。"
     }
 
-    func stop() {
-        checkpoint()
+    private func detach() {
         prepared = false
         observation = nil
         if let failure { NotificationCenter.default.removeObserver(failure) }
@@ -152,6 +255,20 @@ private final class CinemaSession: ObservableObject {
         player = nil
         resource?.cancel()
         resource = nil
+    }
+
+    func stop() {
+        checkpoint()
+        loadTask?.cancel()
+        loadTask = nil
+        detach()
+        stream = nil
+        segments = nil
+        qualities = []
+        selectedQuality = 0
         save = nil
+        container = ""
+        title = ""
+        loadStart = 0
     }
 }
