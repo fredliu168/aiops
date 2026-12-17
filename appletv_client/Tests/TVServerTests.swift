@@ -123,6 +123,18 @@ final class TVServerTests: XCTestCase {
         XCTAssertFalse(rejected)
     }
 
+    func testSubtitleCacheUsesHiddenWorkspaceFolder() async throws {
+        let server = try server()
+        let path = SubtitleCache.directory + "/" + String(repeating: "a", count: 64) + ".vtt"
+        let data = Data("WEBVTT\n\n".utf8)
+        let stored = await server.cacheFile(data, at: path, limit: SubtitleCache.maxBytes)
+        XCTAssertTrue(stored)
+        let rejected = await server.cacheFile(data, at: ".xingxun/other/x.vtt", limit: SubtitleCache.maxBytes)
+        XCTAssertFalse(rejected)
+        let tooBig = await server.cacheFile(Data(repeating: 0, count: 16), at: path, limit: 4)
+        XCTAssertFalse(tooBig)
+    }
+
     func testLargeSeekAndFileConsistency() async throws {
         let file = try await server().stream(path: "movie.mp4")
         XCTAssertEqual(file.total, 13_809_745_920)
@@ -263,14 +275,21 @@ private final class LibraryProtocol: URLProtocol, @unchecked Sendable {
             XCTAssertEqual(operation["path"] as? String, "movie.nfo")
             result = ["data": Data("<movie/>".utf8).base64EncodedString()]
         case "mkdir":
-            XCTAssertTrue([".xingxun", ".xingxun/posters"].contains(operation["path"] as? String ?? ""))
+            XCTAssertTrue([".xingxun", ".xingxun/posters", SubtitleCache.directory]
+                .contains(operation["path"] as? String ?? ""))
             result = true
         case "upload":
-            let remote = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/poster.jpg"))
-            XCTAssertEqual(operation["path"] as? String, PosterCache.path(for: remote))
             let payload = try XCTUnwrap(operation["data"] as? String)
-            XCTAssertEqual(Data(base64Encoded: payload), Data([0xff, 0xd8, 0xff, 0xd9]))
-            result = ["bytes": 4]
+            let path = try XCTUnwrap(operation["path"] as? String)
+            if path.hasPrefix(SubtitleCache.directory + "/") {
+                XCTAssertEqual(Data(base64Encoded: payload), Data("WEBVTT\n\n".utf8))
+                result = ["bytes": 8]
+            } else {
+                let remote = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/poster.jpg"))
+                XCTAssertEqual(path, PosterCache.path(for: remote))
+                XCTAssertEqual(Data(base64Encoded: payload), Data([0xff, 0xd8, 0xff, 0xd9]))
+                result = ["bytes": 4]
+            }
         case "list":
             let remote = try XCTUnwrap(URL(string: "https://image.tmdb.org/t/p/w500/poster.jpg"))
             XCTAssertEqual(operation["path"] as? String, PosterCache.directory)

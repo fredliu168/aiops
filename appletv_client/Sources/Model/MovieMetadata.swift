@@ -3,6 +3,7 @@ import Foundation
 /// Lookup uses only the parsed title, media type and year. No server URLs or credentials leave TVServer.
 actor MovieMetadata {
     struct Match: Decodable {
+        var id: Int?
         var title: String?
         var original_title: String?
         var name: String?
@@ -77,6 +78,7 @@ actor MovieMetadata {
         }
         guard let best = matches.first else { return movie }
         var merged = movie
+        merged.tmdbID = best.id
         merged.remotePoster = image(best.poster_path, size: "w500")
         merged.remoteBackdrop = image(best.backdrop_path, size: "w1280")
         merged.year = movie.year ?? best.year

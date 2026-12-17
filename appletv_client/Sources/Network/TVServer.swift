@@ -105,7 +105,7 @@ actor TVServer: LibrarySource {
     private let secret: SymmetricKey
     private let session: URLSession
     private let pinned: Bool
-    private var artworkDirectoryReady = false
+    private var preparedCacheDirectories = Set<String>()
 
     init(endpoint: URL, key: String, certificateSHA256: Data? = nil,
          configuration: URLSessionConfiguration = .ephemeral) throws {
@@ -165,21 +165,30 @@ actor TVServer: LibrarySource {
         return bytes
     }
 
-    /// Saves a TMDB image into the hidden cache folder in the server
-    /// workspace. Existing files are left untouched, so concurrent devices can
-    /// race safely and a cache hit costs no extra request.
-    func cacheArtwork(_ data: Data, for remote: URL) async -> Bool {
-        guard let path = PosterCache.path(for: remote), data.count <= PosterCache.maxBytes else { return false }
-        if !artworkDirectoryReady {
-            for folder in [PosterCache.root, PosterCache.directory] {
-                let _: Bool? = try? await call(Command(op: "mkdir", path: folder))
+    /// Saves a small file into the hidden client cache on the server. Existing
+    /// files are left untouched, so concurrent devices can race safely.
+    func cacheFile(_ data: Data, at path: String, limit: Int) async -> Bool {
+        let directory = (path as NSString).deletingLastPathComponent
+        guard data.count <= limit,
+              directory == PosterCache.directory || directory == SubtitleCache.directory else { return false }
+        if !preparedCacheDirectories.contains(directory) {
+            let parent = (directory as NSString).deletingLastPathComponent
+            if !parent.isEmpty {
+                let _: Bool? = try? await call(Command(op: "mkdir", path: parent))
             }
-            artworkDirectoryReady = true
+            let _: Bool? = try? await call(Command(op: "mkdir", path: directory))
+            preparedCacheDirectories.insert(directory)
         }
         let stored: Stored? = try? await call(
             Command(op: "upload", path: path, data: data.base64EncodedString())
         )
         return stored?.bytes == data.count
+    }
+
+    /// Saves a TMDB image into the hidden cache folder in the server workspace.
+    func cacheArtwork(_ data: Data, for remote: URL) async -> Bool {
+        guard let path = PosterCache.path(for: remote) else { return false }
+        return await cacheFile(data, at: path, limit: PosterCache.maxBytes)
     }
 
     func list(path: String) async throws -> [FileEntry] {

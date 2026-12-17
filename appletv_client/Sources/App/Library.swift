@@ -49,6 +49,7 @@ final class Library: ObservableObject {
         } catch { warning = error.localizedDescription }
     }
 
+
     func connect(_ draft: Connection) async throws {
         let value = try draft.normalized()
         let client = try value.server()
@@ -194,6 +195,7 @@ final class Library: ObservableObject {
                     guard let old = self.movies.first(where: { $0.path == movie.path }),
                           old.revision == movie.revision else { return movie }
                     var copy = movie
+                    copy.tmdbID = old.tmdbID
                     copy.remotePoster = old.remotePoster
                     copy.remoteBackdrop = old.remoteBackdrop
                     return copy
@@ -298,6 +300,7 @@ final class Library: ObservableObject {
             if let index = updated.firstIndex(where: { $0.path == movie.path }) {
                 let old = updated[index]
                 if old.revision == movie.revision {
+                    movie.tmdbID = old.tmdbID
                     movie.remotePoster = old.remotePoster
                     movie.remoteBackdrop = old.remoteBackdrop
                 }

@@ -75,6 +75,16 @@ Movies/
 
 图片和元数据来自 [TMDB](https://www.themoviedb.org/)。This product uses the TMDB API but is not endorsed or certified by TMDB. 使用及发布前请核对 [TMDB 授权与署名要求](https://developer.themoviedb.org/docs/faq)。
 
+## 自动字幕
+
+播放影片时会自动寻找字幕，依次尝试：
+
+1. 服务端隐藏缓存目录 `.xingxun/subtitles` 中这部影片之前下载的字幕。
+2. 影片所在目录的同名外挂字幕，支持 SRT、ASS、SSA 和 WebVTT，例如 `电影.mkv` 对应的 `电影.srt`、`电影.zh.srt`、`电影.chs&eng.ass`。优先选择简体中文或中英双语版本。
+3. 通过 [The Subtitle Database](https://thesubtitledb.org) 按 TMDB 编号、发布名和片名自动下载匹配字幕。优先中文和双语字幕；下载结果会转换为 WebVTT 并缓存到服务端 `.xingxun/subtitles`，之后直接从 NAS 读取。
+
+字幕默认显示，可在播放器菜单的「字幕」中关闭或重新打开。在线查询只发送片名、年份、文件名和 TMDB 编号，不会发送服务器地址或连接密钥。没有网络、服务端不可写或找不到匹配时不会显示字幕，也不影响播放。MKV 内嵌字幕暂不读取；需要字幕时请使用同名外挂字幕或在线下载。
+
 ## 开发
 
 使用 Swift、SwiftUI、AVKit 和 CryptoKit。工程清单在 [project.yml](project.yml)，新增文件后可用 XcodeGen 重新生成工程，并同步提交工程文件。可从 Xcode 用 ⌘U 运行测试，或指定本机可用的模拟器。
