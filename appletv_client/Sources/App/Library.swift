@@ -191,6 +191,8 @@ final class Library: ObservableObject {
                 )
                 guard self.scanGeneration == generation, !Task.isCancelled else { return }
                 self.flushScanned(generation: generation)
+                let metadata = await Self.serverMetadata(server: server)
+                guard self.scanGeneration == generation, !Task.isCancelled else { return }
                 let scanned = result.movies.map { movie -> TVMovie in
                     guard let old = self.movies.first(where: { $0.path == movie.path }),
                           old.revision == movie.revision else { return movie }
@@ -200,7 +202,7 @@ final class Library: ObservableObject {
                     copy.remoteBackdrop = old.remoteBackdrop
                     return copy
                 }
-                self.replaceMovies(scanned)
+                self.replaceMovies(metadata.applying(to: scanned))
                 self.lastScan = Date()
                 self.warning = result.skippedFolders > 0
                     ? "有 \(result.skippedFolders) 个目录未完整读取，请检查访问权限。" : ""
@@ -246,6 +248,15 @@ final class Library: ObservableObject {
                 self.caching = false
                 if self.status.hasPrefix("正在下载海报") { self.status = "" }
             }
+        }
+    }
+
+    private static func serverMetadata(server: TVServer) async -> ServerMetadata {
+        do {
+            let data = try await server.smallFile(path: ServerMetadata.path, limit: ServerMetadata.limit)
+            return try JSONDecoder().decode(ServerMetadata.self, from: data)
+        } catch {
+            return ServerMetadata(version: nil, movies: nil)
         }
     }
 

@@ -75,6 +75,14 @@ Movies/
 
 也可以把其他来源的海报预先放入同一个缓存目录，命名为 `<影片路径的 SHA-256>.jpg`（例如影片路径为 `Multimedia/Movie/Film.mkv`，就保存为 `.xingxun/posters/` 下对应摘要加 `.jpg`）。客户端显示封面时会优先使用这份海报，无需 TMDB 令牌。
 
+影片分类同样可以从服务端缓存补充：在 `.xingxun/metadata.json` 中按影片路径写入 `genres`，例如：
+
+```json
+{"version":1,"movies":{"Multimedia/Movie/Film.mkv":{"genres":["电影","剧情","科幻"]}}}
+```
+
+每次扫描或刷新片库时会读取该文件，并与 NFO、目录标签和 TMDB 匹配得到的分类合并。分类只影响影片库筛选，不会改动服务器上的影片文件。
+
 图片和元数据来自 [TMDB](https://www.themoviedb.org/)。This product uses the TMDB API but is not endorsed or certified by TMDB. 使用及发布前请核对 [TMDB 授权与署名要求](https://developer.themoviedb.org/docs/faq)。
 
 ## 自动字幕
