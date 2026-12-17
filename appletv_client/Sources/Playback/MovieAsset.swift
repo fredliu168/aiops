@@ -1,6 +1,18 @@
 import AVFoundation
+import CoreMedia
 import Foundation
 import UniformTypeIdentifiers
+
+/// File names that usually mean AVPlayer cannot render the original MP4
+/// directly on Apple TV (for example HEVC tag `hev1` or DTS-HD audio).
+enum DirectPlaybackPolicy {
+    private static let hints = ["HEVC", "H265", "H.265", "X265", "DTS", "TRUEHD", "HEV1"]
+
+    static func prefersTranscoding(path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent.uppercased()
+        return hints.contains { name.contains($0) }
+    }
+}
 
 /// Keep this object alive while its player item is in use. AVFoundation only
 /// holds a weak reference to the resource loader delegate.
@@ -39,6 +51,45 @@ final class MovieAsset {
         loader?.cancel()
         hls?.close()
     }
+
+    /// Some MP4s use codecs AVPlayer can open as tracks but cannot render
+    /// (for example HEVC tagged `hev1` or DTS-HD audio), leaving a black
+    /// screen with no sound. When the server offers HLS segments, callers
+    /// should switch these files to transcoded playback.
+    func directPlaybackUnsupported() async -> Bool {
+        let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
+        let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+        guard !videoTracks.isEmpty else { return true }
+        var supportedVideo = false
+        for track in videoTracks {
+            let formats = (try? await track.load(.formatDescriptions)) ?? []
+            for format in formats {
+                let subtype = CMFormatDescriptionGetMediaSubType(format)
+                if Self.supportedVideo.contains(subtype) { supportedVideo = true }
+                else { return true }
+            }
+        }
+        guard supportedVideo else { return true }
+        for track in audioTracks {
+            let formats = (try? await track.load(.formatDescriptions)) ?? []
+            for format in formats {
+                if !Self.supportedAudio.contains(CMFormatDescriptionGetMediaSubType(format)) { return true }
+            }
+        }
+        return false
+    }
+
+    private static func fourCC(_ value: String) -> FourCharCode {
+        value.utf8.reduce(0) { ($0 << 8) | FourCharCode($1) }
+    }
+
+    private static let supportedVideo: Set<FourCharCode> = [
+        fourCC("avc1"), fourCC("avc3"), fourCC("hvc1"), fourCC("mp4v")
+    ]
+    private static let supportedAudio: Set<FourCharCode> = [
+        fourCC("mp4a"), fourCC("alac"), fourCC("ac-3"), fourCC("ec-3"),
+        fourCC("Opus"), fourCC("fLaC"), fourCC("mp3 ")
+    ]
 
     deinit { cancel() }
 }

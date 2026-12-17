@@ -34,6 +34,14 @@ private actor SampleStream: MovieStream {
 }
 
 final class PlaybackTests: XCTestCase {
+    func testKnownUnsupportedMediaNamesPreferServerTranscoding() {
+        XCTAssertTrue(DirectPlaybackPolicy.prefersTranscoding(
+            path: "Movies/The.Odyssey.2026.2160p.UHD.BluRay.HEVC.DTS.中英字幕.mp4"))
+        XCTAssertTrue(DirectPlaybackPolicy.prefersTranscoding(path: "Movies/Film.x265.mkv"))
+        XCTAssertFalse(DirectPlaybackPolicy.prefersTranscoding(
+            path: "Movies/Avatar.The.Way.of.Water.2022.1080p.mp4"))
+    }
+
     func testNativeContainersUsePrivateAssetURLs() {
         let source = SampleStream(total: 128)
         for ext in ["mp4", ".MOV", "m4v"] {

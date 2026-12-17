@@ -141,6 +141,11 @@ private final class CinemaSession: ObservableObject {
     private var preferredQuality: Int?
     private var loadStart: Double = 0
     private var loadTask: Task<Void, Never>?
+    private var autoFallbackTried = false
+
+    private enum DirectCompatibility {
+        case supported, hinted, unsupported
+    }
 
     func start(choice: PlaybackChoice, server: TVServer, save: @escaping (Double, Double) -> Void) async {
         stop()
@@ -158,19 +163,41 @@ private final class CinemaSession: ObservableObject {
                 MovieHLSServer.availableHeights(shortSide: $0.videoInfo.shortSide)
             } ?? []
             let isMKV = choice.movie.container == "mkv"
+            let canTranscode = !heights.isEmpty
+            var compatibility = DirectCompatibility.supported
+            var directResource: MovieAsset?
+            if !isMKV, segments != nil {
+                let probe = MovieAsset(stream: stream, fileExtension: choice.movie.container)
+                let unsupported = await probe.directPlaybackUnsupported()
+                let hint = DirectPlaybackPolicy.prefersTranscoding(path: choice.movie.path)
+                if unsupported || hint {
+                    probe.cancel()
+                    compatibility = unsupported ? .unsupported : .hinted
+                } else {
+                    directResource = probe
+                }
+                try Task.checkCancellation()
+            }
             var options: [PlaybackQuality] = []
-            if !isMKV { options.append(PlaybackQuality(height: 0, title: "原画")) }
+            if !isMKV && (compatibility != .unsupported || !canTranscode) {
+                options.append(PlaybackQuality(height: 0, title: "原画"))
+            }
             options.append(contentsOf: heights.map { PlaybackQuality(height: $0, title: "\($0)p") })
             qualities = options
-            let initial = isMKV
-                ? (heights.first { $0 <= MovieHLSServer.preferredMaxHeight } ?? heights.last ?? 0)
-                : 0
+            let hlsInitial = heights.first { $0 <= MovieHLSServer.preferredMaxHeight } ?? heights.last ?? 0
+            let initial = isMKV || (compatibility != .supported && canTranscode) ? hlsInitial : 0
             let quality = preferredQuality.flatMap { value in
                 options.contains { $0.height == value } ? value : nil
             } ?? initial
             selectedQuality = quality
             preferredQuality = quality
-            try await load(quality: quality, start: retryStart ?? choice.start, autoplay: true)
+            autoFallbackTried = false
+            if quality != 0 {
+                directResource?.cancel()
+                directResource = nil
+            }
+            try await load(quality: quality, start: retryStart ?? choice.start, autoplay: true,
+                           directResource: directResource)
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
@@ -199,18 +226,20 @@ private final class CinemaSession: ObservableObject {
         }
     }
 
-    private func load(quality: Int, start: Double, autoplay: Bool) async throws {
+    private func load(quality: Int, start: Double, autoplay: Bool,
+                      directResource: MovieAsset? = nil) async throws {
         checkpoint()
         detach()
         error = nil
         loadStart = start
         let newResource: MovieAsset
         if quality > 0 {
+            directResource?.cancel()
             guard let segments else { throw TVMessage("无法读取视频分段信息。") }
             newResource = try await MovieAsset(segments: segments, start: start, height: quality)
         } else {
             guard let stream else { throw TVMessage("视频尚未准备好。") }
-            newResource = MovieAsset(stream: stream, fileExtension: container)
+            newResource = directResource ?? MovieAsset(stream: stream, fileExtension: container)
         }
         if Task.isCancelled {
             newResource.cancel()
@@ -265,11 +294,35 @@ private final class CinemaSession: ObservableObject {
     }
 
     private func fail(_ cause: Error?) {
+        if selectedQuality == 0, !autoFallbackTried, segments != nil,
+           let quality = Self.fallbackHeight(in: qualities) {
+            autoFallbackTried = true
+            let current = player?.currentTime().seconds ?? .nan
+            let time = current.isFinite && current > 0 ? current : loadStart
+            selectedQuality = quality
+            preferredQuality = quality
+            loadTask?.cancel()
+            loadTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.load(quality: quality, start: time, autoplay: true)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = error.localizedDescription
+                }
+            }
+            return
+        }
         let current = player?.currentTime().seconds ?? .nan
         let time = current.isFinite && current > 0 ? current : loadStart
         if time.isFinite && time > 0 { retryStart = time }
         stop()
         error = cause?.localizedDescription ?? "请检查服务器连接和影片编码，或重新扫描影片库。"
+    }
+
+    private static func fallbackHeight(in qualities: [PlaybackQuality]) -> Int? {
+        let heights = qualities.map(\.height).filter { $0 > 0 }
+        return heights.first { $0 <= MovieHLSServer.preferredMaxHeight } ?? heights.last
     }
 
     private func detach() {
