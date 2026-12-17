@@ -116,7 +116,7 @@ struct MovieDetailScreen: View {
                     }
                 }
                 .padding(.vertical, 26)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 16)
             }
             .scrollIndicators(.hidden)
             .focusSection()
