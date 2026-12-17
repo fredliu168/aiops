@@ -33,7 +33,7 @@ cat > "$work/docker" <<'DOCKER'
 echo '{"ID":"a1b2c3d4e5f6","Names":"pad-sample","State":"running","Image":"demo","Status":"Up"}'
 DOCKER
 chmod 700 "$work/docker"
-unset PLAYGROUND_DB PLAYGROUND_NODE
+unset PLAYGROUND_DB PLAYGROUND_NODE TEST_HTTPS_URL
 export FILE_ROOT="$work/root" BROWSE_HOME="$work/root" KEY_FILE="$work/key"
 LISTEN=127.0.0.1:0 PLAYGROUND_DIR="$work" SHELL=/bin/sh PATH="$work:$PATH" \
     ../target/debug/xingxun-aiops 2>"$work/server.log" &
@@ -41,7 +41,11 @@ pid=$!
 for attempt in $(seq 1 100); do
     address=$(sed -n 's/^Client API listening on \(127\.0\.0\.1:[0-9]*\)$/\1/p' "$work/server.log")
     if [ -n "$address" ]; then
-        "$work/check" "http://$address" "$work"
+        if [ "${1:-}" = "--https" ]; then
+            node ../tests/with-self-signed-https.mjs "$address" "$work/check" "http://$address" "$work"
+        else
+            "$work/check" "http://$address" "$work"
+        fi
         exit 0
     fi
     kill -0 "$pid" 2>/dev/null || break

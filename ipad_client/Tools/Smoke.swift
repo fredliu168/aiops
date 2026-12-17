@@ -5,10 +5,23 @@ enum Smoke {
     @MainActor static func main() async throws {
         let work = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         let key = try String(contentsOf: work.appending(path: "key"), encoding: .utf8)
-        let api = try PadAPI(address: CommandLine.arguments[1], key: key)
+        let tls = ProcessInfo.processInfo.environment["TEST_HTTPS_URL"]
+        let address = tls ?? CommandLine.arguments[1]
+        func checkStrictTrust() async throws {
+            let strict = try PadAPI(address: address, key: key)
+            defer { strict.close() }
+            do {
+                try await strict.execute(["op": "page", "path": "."])
+                fatalError("Default session accepted a self-signed certificate")
+            } catch let error as URLError where [.serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+                                                   .secureConnectionFailed].contains(error.code) {}
+        }
+        if tls != nil { try await checkStrictTrust() }
+        let api = try PadAPI(address: address, key: key, allowInvalidCertificate: tls != nil)
         defer { api.close() }
 
-        let wrong = try PadAPI(address: CommandLine.arguments[1], key: String(repeating: "0", count: 64))
+        let wrong = try PadAPI(address: address, key: String(repeating: "0", count: 64),
+                               allowInvalidCertificate: tls != nil)
         do {
             try await wrong.execute(["op": "page", "path": "."])
             fatalError("Invalid key was accepted")
@@ -49,6 +62,11 @@ enum Smoke {
         var events = [String]()
         let reply = try await api.diagnose([ChatTurn(role: .user, text: "检查主机")]) { events.append($0.type) }
         precondition(reply == "诊断完成" && events == ["begin", "tool", "delta"])
+        if tls != nil {
+            api.close()
+            try await checkStrictTrust()
+            print("Passed self-signed HTTPS and WSS, strict trust before and after disconnection.")
+        }
         print("Passed encrypted API, file transfer, Docker fixture, shell, PTY and diagnostic stream checks.")
     }
 }

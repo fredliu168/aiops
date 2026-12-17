@@ -5,6 +5,36 @@ import XCTest
 final class PadAPITests: XCTestCase {
     private let key = String(repeating: "A7", count: 32)
 
+    func testCertificateExceptionIsOptInAndSessionScoped() throws {
+        let address = "https://Ops.Example:8443/prefix"
+        let session = try PadAPI(address: address, key: key, allowInvalidCertificate: true)
+        XCTAssertTrue(session.allowInvalidCertificate)
+        XCTAssertFalse(try PadAPI(address: address, key: key).allowInvalidCertificate)
+        XCTAssertFalse(try PadAPI(address: "http://localhost", key: key, allowInvalidCertificate: true)
+            .allowInvalidCertificate)
+        XCTAssertThrowsError(try PadAPI(address: "http://ops.example", key: key, allowInvalidCertificate: true))
+        XCTAssertNil(ServerTrustException(base: session.base, enabled: false))
+    }
+
+    func testCertificateExceptionRequiresMatchingServerTrustChallenge() throws {
+        func space(_ host: String, port: Int = 443, scheme: String = "https",
+                   method: String = NSURLAuthenticationMethodServerTrust) -> URLProtectionSpace {
+            URLProtectionSpace(host: host, port: port, protocol: scheme, realm: nil, authenticationMethod: method)
+        }
+        let base = try XCTUnwrap(URL(string: "https://Ops.Example:8443/prefix"))
+        let exception = try XCTUnwrap(ServerTrustException(base: base, enabled: true))
+        XCTAssertTrue(exception.matches(space("ops.example", port: 8443)))
+        XCTAssertTrue(exception.matches(space("OPS.EXAMPLE", port: 8443)))
+        XCTAssertFalse(exception.matches(space("ops.example")))
+        XCTAssertFalse(exception.matches(space("ops.example.evil", port: 8443)))
+        XCTAssertFalse(exception.matches(space("ops.example", port: 8443, scheme: "http")))
+        XCTAssertFalse(exception.matches(space("ops.example", port: 8443, method: NSURLAuthenticationMethodHTTPBasic)))
+        XCTAssertFalse(exception.matches(URLProtectionSpace(proxyHost: "ops.example", port: 8443,
+            type: NSURLProtectionSpaceHTTPSProxy, realm: nil, authenticationMethod: NSURLAuthenticationMethodServerTrust)))
+        let ipv6 = try XCTUnwrap(URL(string: "https://[::1]"))
+        XCTAssertTrue(try XCTUnwrap(ServerTrustException(base: ipv6, enabled: true)).matches(space("::1")))
+    }
+
     func testAddressesAndPrefixes() throws {
         for address in ["", "http://192.168.0.10", "http://127.0.0.1.example.org", "https://:9443",
                         "https://ops.example:70000", "https://acct@ops.example", "https://ops.example#anchor",

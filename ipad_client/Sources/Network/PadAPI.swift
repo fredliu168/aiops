@@ -18,7 +18,50 @@ enum PadError: LocalizedError {
     }
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+// This exception belongs to one connection. It never changes the system trust
+// store or the policy used by another window, proxy or server.
+struct ServerTrustException: Sendable {
+    private let host: String
+    private let port: Int
+
+    init?(base: URL, enabled: Bool) {
+        guard enabled, base.scheme == "https", let host = base.host else { return nil }
+        self.host = Self.normalized(host)
+        self.port = base.port ?? 443
+    }
+
+    private static func normalized(_ host: String) -> String {
+        // URL represents IPv6 literals with brackets, URLProtectionSpace may omit them.
+        host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+    }
+
+    func matches(_ space: URLProtectionSpace) -> Bool {
+        guard !space.isProxy(), space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let scheme = space.protocol?.lowercased(), scheme == "https" || scheme == "wss"
+        else { return false }
+        return space.port == port && Self.normalized(space.host) == host
+    }
+}
+
+private final class SessionDelegate: NSObject, URLSessionTaskDelegate {
+    let exception: ServerTrustException?
+
+    init(exception: ServerTrustException?) {
+        self.exception = exception
+    }
+
+    func urlSession(
+        _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let space = challenge.protectionSpace
+        guard exception?.matches(space) == true, let trust = space.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
@@ -59,9 +102,10 @@ struct Envelope: Codable {
 final class PadAPI: Sendable {
     let base: URL
     let secret: SymmetricKey
+    let allowInvalidCertificate: Bool
     private let session: URLSession
 
-    init(address: String, key: String, configuration: URLSessionConfiguration = .ephemeral) throws {
+    static func serverURL(_ address: String) throws -> URL {
         let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var url = URLComponents(string: raw), let host = url.host?.lowercased(),
               !host.isEmpty, !raw.contains("\\"), url.user == nil, url.password == nil,
@@ -72,13 +116,20 @@ final class PadAPI: Sendable {
         while url.percentEncodedPath.hasSuffix("/") { url.percentEncodedPath.removeLast() }
         url.scheme = scheme
         guard let addressURL = url.url else { throw PadError.address }
-        base = addressURL
+        return addressURL
+    }
+
+    init(address: String, key: String, allowInvalidCertificate: Bool = false,
+         configuration: URLSessionConfiguration = .ephemeral) throws {
+        base = try Self.serverURL(address)
         secret = SymmetricKey(data: try Self.decodeKey(key.trimmingCharacters(in: .whitespacesAndNewlines)))
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
         configuration.timeoutIntervalForRequest = 45
-        session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        let exception = ServerTrustException(base: base, enabled: allowInvalidCertificate)
+        self.allowInvalidCertificate = exception != nil
+        session = URLSession(configuration: configuration, delegate: SessionDelegate(exception: exception), delegateQueue: nil)
     }
 
     static func decodeKey(_ hex: String) throws -> Data {

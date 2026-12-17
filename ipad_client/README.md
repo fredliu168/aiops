@@ -10,7 +10,9 @@
 2. 点「体验离线演示」即可浏览示例主机、预览文件、模拟启停容器、试用命令和诊断。演示不访问网络，退出后清空。
 3. 连接实际服务时，输入完整的 HTTPS 地址和服务端 KEY_FILE 中的 64 位十六进制密钥。密钥拥有服务账号的操作权限。客户端只在当前会话内持有密钥，断开后需重新输入。
 
-支持反向代理路径前缀，例如 `https://ops.example.com/xingxun`。请使用系统信任的证书和最终地址，客户端拒绝 HTTP 重定向。明文 HTTP 仅限 localhost、127.0.0.1 和 [::1]。模拟器可通过 127.0.0.1 连接 Mac 上的服务，真机的回环地址指向 iPad 自己。
+支持反向代理路径前缀，例如 `https://ops.example.com/xingxun`。请填写最终地址，客户端拒绝 HTTP 重定向。明文 HTTP 仅限 localhost、127.0.0.1 和 [::1]。模拟器可通过 127.0.0.1 连接 Mac 上的服务，真机的回环地址指向 iPad 自己。
+
+**iPad 默认验证 HTTPS 证书。** 若在可信环境中临时使用系统不信任的自签名证书，先输入完整的 HTTPS 地址，再打开「忽略 HTTPS 证书验证」。顶栏会显示「证书未验证」。此时无法确认服务器身份，可能遭遇中间人攻击。例外只适用于当前主机和端口下的本次会话，涵盖文件、终端和 AI 诊断。修改地址或断开后会恢复校验，客户端不保存该选项。
 
 代理需保留以下路径相对于前缀的映射，允许至少 8 MiB 的请求体。
 
@@ -53,6 +55,8 @@ xcodebuild -project ipad_client/XingxunPad.xcodeproj -scheme XingxunPad \
 # 使用独立临时目录和随机回环端口联调，需要 Rust、Node.js 和 OpenSSL
 cargo build --locked
 sh ipad_client/Tools/smoke.sh
+sh ipad_client/Tools/smoke.sh --https
 ```
 
 联调脚本只启动本机测试服务。它使用真实加密 API 检查错误密钥、跨块文件传输、命令执行、PTY 行列调整和流式回复。Docker CLI 和模型工作进程由临时脚本模拟，不需要真实容器或模型密钥。
+`--https` 使用临时自签名证书，验证默认拒绝、显式允许和断开后再次拒绝，也覆盖 WSS 终端。

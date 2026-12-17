@@ -4,6 +4,7 @@ struct ConnectScreen: View {
     @Binding var address: String
     let enter: (Workspace) -> Void
     @State private var key = ""
+    @State private var allowInvalidCertificate = false
     @State private var error: String?
     @State private var attempt: Task<Void, Never>?
     @FocusState private var focus: Field?
@@ -12,9 +13,9 @@ struct ConnectScreen: View {
     var body: some View {
         GeometryReader { available in
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(spacing: 12) {
                     VStack(spacing: 5) {
-                        Image(desktop: "servers").resizable().scaledToFit().frame(width: 72, height: 72)
+                        Image(desktop: "servers").resizable().scaledToFit().frame(width: 60, height: 60)
                         Text("星巡运维").font(.title2.bold())
                     }
                     .accessibilityElement(children: .combine)
@@ -40,6 +41,13 @@ struct ConnectScreen: View {
                                     .accessibilityLabel("清除密钥")
                             }
                         }
+                        MacStyle.separator.frame(height: 0.5).padding(.leading, 14)
+                        Toggle("忽略 HTTPS 证书验证", isOn: $allowInvalidCertificate)
+                            .accessibilityIdentifier("connection.ignoreCertificate")
+                            .font(.subheadline)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 48)
+                            .disabled((try? PadAPI.serverURL(address).scheme) != "https")
                     }
                     .background(MacStyle.surface, in: RoundedRectangle(cornerRadius: 10))
                     .overlay {
@@ -49,8 +57,16 @@ struct ConnectScreen: View {
                             .allowsHitTesting(false)
                     }
                     .disabled(attempt != nil)
-                    Label("密钥仅用于本次连接，不保存在设备上。", systemImage: "lock.fill")
-                        .font(.footnote).foregroundStyle(MacStyle.secondary)
+                    if allowInvalidCertificate {
+                        Label("仅本次连接跳过验证。无法确认服务器身份，请只在可信网络中使用。",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("connection.certificateWarning")
+                    } else {
+                        Label("密钥仅用于本次连接，不保存在设备上。", systemImage: "lock.fill")
+                            .font(.footnote).foregroundStyle(MacStyle.secondary)
+                    }
                     if let error {
                         Label(error, systemImage: "exclamationmark.circle.fill")
                             .font(.footnote).foregroundStyle(.red)
@@ -67,6 +83,10 @@ struct ConnectScreen: View {
         }
         .background(MacStyle.canvas)
         .macWindowToolbar { EmptyView() }
+        .onChange(of: address) { _, _ in
+            allowInvalidCertificate = false
+            error = nil
+        }
         .onDisappear { attempt?.cancel() }
     }
 
@@ -129,7 +149,7 @@ struct ConnectScreen: View {
         attempt = Task { @MainActor in
             defer { attempt = nil }
             do {
-                let api = try PadAPI(address: address, key: key)
+                let api = try PadAPI(address: address, key: key, allowInvalidCertificate: allowInvalidCertificate)
                 let initial: HostStatus?
                 do {
                     initial = try await api.call(["op": "serverstatus"], as: HostStatus.self)

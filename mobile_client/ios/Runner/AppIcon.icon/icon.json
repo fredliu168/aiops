@@ -1,0 +1,18 @@
+{
+  "fill": {
+    "solid": "extended-srgb:0.83922,0.92549,1.00000,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Star.png",
+          "name": "星巡",
+          "glass": false
+        }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0 }
+    }
+  ],
+  "supported-platforms": { "squares": ["iOS"] }
+}

@@ -163,8 +163,14 @@ private struct Workbench: View {
             Spacer(minLength: 4)
             if let workspace {
                 HStack(spacing: 8) {
-                    Image(systemName: demo ? "wifi.slash" : "lock.fill")
-                        .font(.system(size: 13, weight: .medium))
+                    if workspace.api?.allowInvalidCertificate == true {
+                        Label("证书未验证", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .fixedSize()
+                    } else {
+                        Image(systemName: demo ? "wifi.slash" : "lock.fill")
+                            .font(.system(size: 13, weight: .medium))
+                    }
                     if width >= 620 {
                         Text(workspace.initial?.host ?? workspace.api?.base.host ?? "")
                             .lineLimit(1).truncationMode(.middle)

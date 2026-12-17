@@ -2,6 +2,27 @@ import XCTest
 
 final class WorkbenchTests: XCTestCase {
     @MainActor
+    func testCertificateExceptionResetsWhenServerChanges() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        XCUIDevice.shared.orientation = .portrait
+        let address = app.textFields["connection.address"]
+        let toggle = app.switches["connection.ignoreCertificate"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 15))
+        XCTAssertFalse(toggle.isEnabled)
+        address.tap()
+        address.typeText("https://localhost")
+        XCTAssertTrue(toggle.isEnabled)
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(app.descendants(matching: .any)["connection.certificateWarning"].firstMatch.exists)
+        address.tap()
+        address.typeText(":8443")
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    @MainActor
     func testOfflineWorkspace() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

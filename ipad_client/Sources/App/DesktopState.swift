@@ -102,7 +102,7 @@ struct WindowPlacement {
         let available = CGSize(width: max(0, area.width - pad * 2), height: max(0, area.height - pad * 2))
         let preferred: CGSize
         if login {
-            preferred = CGSize(width: 508, height: 464)
+            preferred = CGSize(width: 508, height: 500)
         } else if compact {
             preferred = available
         } else if let size {

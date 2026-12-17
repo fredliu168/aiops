@@ -1,0 +1,20 @@
+name: xingxun_mobile
+description: "星巡移动运维"
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+version: 1.0.6+7
+environment:
+  sdk: ^3.14.2
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cryptography: ^2.9.0
+  flutter_secure_storage: ^11.2.0
+  xterm: ^4.0.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets: [icon.png]
