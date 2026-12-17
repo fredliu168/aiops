@@ -2853,19 +2853,13 @@ class _FilesPanelState extends State<_FilesPanel> {
     if (audioExtensions.contains(ext)) {
       final desktop = context.findAncestorStateOfType<_DesktopHomeState>();
       if (desktop != null && desktop._api == widget.api) {
-        final queue = [
-          for (final row in sortedRows)
-            if (row case {'kind': 'file', 'name': String file})
-              if (_validFileName(file) &&
-                  (hidden || !file.startsWith('.')) &&
-                  audioExtensions.contains(extensionOf(file)))
-                MusicTrack(
-                  path: join(relative!, file),
-                  source: MusicSource.remote,
-                ),
-        ];
+        final queue = _serverSongs(relative!, sortedRows, showHidden: hidden);
         final start = queue.indexWhere((track) => track.path == target);
-        if (start >= 0) desktop._playRemoteMusic(queue, start);
+        if (start >= 0) {
+          desktop._playRemoteMusic(queue, start);
+        } else {
+          widget.notify(_ui(context, '未找到可播放的音频'));
+        }
         return;
       }
     }

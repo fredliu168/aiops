@@ -21,7 +21,42 @@ extension _DesktopMusic on _DesktopHomeState {
     _music = null;
   }
 
-  Widget _musicPanel() => MusicPanel(player: _player);
+  Widget _musicPanel() =>
+      MusicPanel(player: _player, onAddFolder: _addMusicFolder);
+
+  Future<void> _addMusicFolder() async {
+    final api = _api;
+    final server = _activeServer;
+    if (api == null || server == null) {
+      _openSection('servers');
+      _message(_ui(context, '请先连接服务器再添加目录'));
+      return;
+    }
+    final player = _player;
+    final songs = await showMacDialog<List<MusicTrack>>(
+      context: context,
+      builder: (_) => _MusicFolderDialog(
+        api: api,
+        serverName: server.name.isEmpty ? server.origin : server.name,
+      ),
+    );
+    if (!mounted || _api != api || _music != player || songs == null) return;
+    if (songs.isEmpty) {
+      _message(_ui(context, '未找到可播放的音频'));
+      return;
+    }
+    if (_onlyDemos(player)) player.clear();
+    final before = player.tracks.length;
+    player.add(songs);
+    final added = player.tracks.length - before;
+    _message(
+      added == 0
+          ? _ui(context, '歌曲已在播放列表中')
+          : _english(context)
+          ? 'Added $added ${added == 1 ? 'track' : 'tracks'}'
+          : '已添加 $added 首歌曲',
+    );
+  }
 
   void _playRemoteMusic(List<MusicTrack> album, int start) {
     final player = _player;
@@ -69,7 +104,8 @@ extension _MusicLabels on MusicTrack {
   String subtitle(BuildContext context) => switch (source) {
     MusicSource.asset => _ui(context, '星巡'),
     MusicSource.local => '${_ui(context, '本地文件')} · ${extension.toUpperCase()}',
-    MusicSource.remote => '${_ui(context, '服务器')} · ${extension.toUpperCase()}',
+    MusicSource.remote =>
+      '${path.contains('/') ? path.substring(0, path.lastIndexOf('/')) : _ui(context, '工作目录')} · ${extension.toUpperCase()}',
   };
 
   Duration get demoDuration => source == MusicSource.asset
@@ -80,8 +116,9 @@ extension _MusicLabels on MusicTrack {
 const _musicAccent = Color(0xffde3758);
 
 class MusicPanel extends StatefulWidget {
-  const MusicPanel({super.key, required this.player});
+  const MusicPanel({super.key, required this.player, this.onAddFolder});
   final MusicPlayer player;
+  final VoidCallback? onAddFolder;
 
   @override
   State<MusicPanel> createState() => _MusicPanelState();
@@ -152,10 +189,10 @@ class _MusicPanelState extends State<MusicPanel> {
     }
   }
 
-  Future<void> _choose() async {
+  Future<void> _openLocal() async {
     try {
       final selection = await FilePicker.pickFiles(
-        dialogTitle: _ui(context, '添加本地音乐'),
+        dialogTitle: _ui(context, '打开本地音乐'),
         type: FileType.custom,
         allowedExtensions: audioExtensions.toList(),
       );
@@ -270,7 +307,7 @@ class _MusicPanelState extends State<MusicPanel> {
         tags?.title ?? track?.displayName(context) ?? _ui(context, '暂无歌曲');
     final subtitle = player.failed
         ? _ui(context, '播放失败，点击重试或切换歌曲')
-        : tags?.artist ?? track?.subtitle(context) ?? _ui(context, '添加本地音乐');
+        : tags?.artist ?? track?.subtitle(context) ?? _ui(context, '添加服务器目录');
     final caption = Column(
       crossAxisAlignment: compact
           ? CrossAxisAlignment.start
@@ -492,6 +529,11 @@ class _MusicPanelState extends State<MusicPanel> {
                   ),
                 ),
               ),
+              IconButton(
+                tooltip: _ui(context, '打开本地音乐'),
+                icon: const Icon(Icons.computer_rounded, size: 18),
+                onPressed: _openLocal,
+              ),
               if (!_demos.every(tracks.contains))
                 IconButton(
                   tooltip: _ui(context, '添加试听曲'),
@@ -505,9 +547,9 @@ class _MusicPanelState extends State<MusicPanel> {
               ),
               const SizedBox(width: 6),
               Tooltip(
-                message: _ui(context, '添加本地音乐'),
+                message: _ui(context, '添加服务器目录'),
                 child: FilledButton.icon(
-                  onPressed: _choose,
+                  onPressed: widget.onAddFolder,
                   style: FilledButton.styleFrom(
                     backgroundColor: _musicAccent,
                     foregroundColor: Colors.white,
@@ -522,8 +564,8 @@ class _MusicPanelState extends State<MusicPanel> {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  icon: const Icon(Icons.add_rounded, size: 17),
-                  label: const _UiLabel('添加音乐'),
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+                  label: const _UiLabel('添加目录'),
                 ),
               ),
             ],

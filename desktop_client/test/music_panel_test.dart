@@ -1,19 +1,49 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
+import 'package:xingxun_desktop/music_player.dart' show MusicSource;
 
 import 'files_cross_window_test.dart' show CrossWindowApi, boot, openRow;
 
 class _MusicApi extends CrossWindowApi {
   final downloads = <String>[];
+  final pages = <Map<String, Object?>>[];
+  Completer<void>? nestedRead;
+  bool offline = false;
 
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
     if (op['op'] == 'transfer') {
       downloads.add((op['file'] as Map)['path'] as String);
       throw StateError('连接已断开');
+    }
+    if (op['op'] == 'page') {
+      pages.add(op);
+      if (op['path'] == '唱片库/现场') await nestedRead?.future;
+      if (offline) throw StateError('连接已断开');
+      final first = op['path'] == '唱片库' && op['after'] == null;
+      return {
+        if (first) 'next': 'a.mp3',
+        'entries': <Map<String, dynamic>>[
+          if (op['path'] == '.') ...[
+            {'kind': 'dir', 'name': '唱片库'},
+            {'kind': 'dir', 'name': '空目录'},
+          ] else if (first) ...[
+            {'kind': 'link', 'name': 'link.mp3'},
+            {'kind': 'file', 'name': 'empty.mp3', 'bytes': 0},
+            for (final name in ['a.mp3', '.hidden.mp3', '../bad.mp3', 'a.txt'])
+              {'kind': 'file', 'name': name},
+          ] else if (op['path'] == '唱片库' && op['after'] == 'a.mp3') ...[
+            {'kind': 'file', 'name': 'b.M4A'},
+            {'kind': 'dir', 'name': '现场'},
+          ] else if (op['path'] == '唱片库/现场')
+            {'kind': 'file', 'name': 'a.mp3'},
+        ],
+      };
     }
     if (op['op'] != 'home') return super.call(op, prefix: prefix);
     return {
@@ -25,6 +55,7 @@ class _MusicApi extends CrossWindowApi {
         else ...[
           {'kind': 'dir', 'name': 'folder.wav'},
           {'kind': 'link', 'name': 'link.mp3'},
+          {'kind': 'file', 'name': 'empty.mp3', 'bytes': 0},
           for (final name in ['b.MP3', '../bad.mp3', 'movie.mp4', 'a.flac'])
             {'kind': 'file', 'name': name, 'bytes': 42},
         ],
@@ -47,9 +78,111 @@ Future<void> _offline(WidgetTester tester, {required bool desktop}) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _tap(WidgetTester tester, Finder target) async {
+  await tester.tap(target.hitTestable());
+  await tester.pumpAndSettle();
+}
+
 void main() {
   final panel = find.byType(MusicPanel);
   final dock = find.byKey(const Key('dock-music'));
+
+  testWidgets('未连接时添加目录打开我的服务器', (tester) async {
+    await _offline(tester, desktop: true);
+    await _tap(tester, find.text('添加目录'));
+    expect(frontDesktopSection.value, 'servers');
+    expect(find.text('选择服务器目录'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('添加服务器目录读取全部分页，递归时按完整路径去重，不预先下载', (tester) async {
+    final api = _MusicApi();
+    await boot(tester, api);
+    await _tap(tester, dock);
+    final player = tester.widget<MusicPanel>(panel).player;
+    for (final recursive in [false, true]) {
+      await _tap(tester, find.text('添加目录'));
+      expect(find.text('选择服务器目录'), findsOneWidget);
+      await _tap(tester, find.text('唱片库'));
+      if (recursive) await _tap(tester, find.text('包含子目录'));
+      await _tap(tester, find.text('添加此目录'));
+      expect(find.byType(MacDialog), findsNothing);
+      expect(
+        player.tracks.map((t) => t.path),
+        unorderedEquals([
+          '唱片库/a.mp3',
+          '唱片库/b.M4A',
+          if (recursive) '唱片库/现场/a.mp3',
+        ]),
+      );
+      expect(
+        player.tracks.map((t) => t.source),
+        everyElement(MusicSource.remote),
+      );
+      expect(api.pages.any((p) => p['path'] == '唱片库/现场'), recursive);
+      expect(player.playing, isFalse);
+      expect(api.downloads, isEmpty);
+    }
+    expect(api.pages.map((p) => p['hide_hidden']), everyElement(true));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('目录读取失败可重试，空目录和取消不影响已有列表', (tester) async {
+    final api = _MusicApi();
+    await boot(tester, api);
+    await _tap(tester, dock);
+    final player = tester.widget<MusicPanel>(panel).player;
+    final original = player.tracks.toList();
+    api.offline = true;
+    await _tap(tester, find.text('添加目录'));
+    api.offline = false;
+    await _tap(tester, find.text('重试'));
+    await _tap(tester, find.text('空目录'));
+    final add = find.widgetWithText(FilledButton, '添加此目录');
+    expect(tester.widget<FilledButton>(add).onPressed, isNull);
+    await _tap(tester, find.byTooltip('上一级'));
+    await _tap(tester, find.text('唱片库'));
+    await _tap(tester, find.text('取消'));
+    expect(find.byType(MacDialog), findsNothing);
+    expect(player.tracks, original);
+    expect(api.downloads, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('扫描子目录时取消或断线不加入部分曲目，重试成功后一次加入', (tester) async {
+    final api = _MusicApi();
+    await boot(tester, api);
+    await _tap(tester, dock);
+    final player = tester.widget<MusicPanel>(panel).player;
+    final original = player.tracks.toList();
+    for (final cancel in [true, false]) {
+      await _tap(tester, find.text('添加目录'));
+      await _tap(tester, find.text('唱片库'));
+      await _tap(tester, find.text('包含子目录'));
+      api.nestedRead = Completer<void>();
+      await tester.tap(find.text('添加此目录'));
+      await tester.pump();
+      expect(find.text('正在扫描子目录…'), findsOneWidget);
+      if (cancel) {
+        await _tap(tester, find.text('取消'));
+      } else {
+        api.offline = true;
+      }
+      api.nestedRead!.complete();
+      await tester.pumpAndSettle();
+      expect(player.tracks, original);
+    }
+    expect(find.text('/唱片库/现场'), findsOneWidget);
+    api.offline = false;
+    await _tap(tester, find.text('重试'));
+    expect(player.tracks.map((t) => t.path), [
+      '唱片库/a.mp3',
+      '唱片库/b.M4A',
+      '唱片库/现场/a.mp3',
+    ]);
+    expect(api.downloads, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('离线播放器可缩到最小，最小化保留列表，退出后重开', (tester) async {
     await _offline(tester, desktop: true);

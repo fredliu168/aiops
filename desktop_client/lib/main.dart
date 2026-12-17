@@ -80,6 +80,7 @@ import 'windows_browser.dart';
 part 'file_editor.dart';
 part 'gallery_image.dart';
 part 'image_browser.dart';
+part 'music_folder.dart';
 part 'music_panel.dart';
 part 'server_gallery.dart';
 part 'server_list.dart';
