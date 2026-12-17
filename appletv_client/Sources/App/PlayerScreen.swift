@@ -22,6 +22,8 @@ struct PlayerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session = CinemaSession()
     @State private var attempt = 0
+    @State private var cues: [SubtitleCue] = []
+    @State private var subtitlesEnabled = true
 
     var body: some View {
         ZStack {
@@ -37,12 +39,20 @@ struct PlayerScreen: View {
                     }
                 }
             } else if let player = session.player {
-                SystemPlayer(
-                    player: player,
-                    qualities: session.qualities,
-                    selectedQuality: session.selectedQuality,
-                    onSelect: { session.selectQuality($0) }
-                )
+                ZStack(alignment: .bottom) {
+                    SystemPlayer(
+                        player: player,
+                        qualities: session.qualities,
+                        selectedQuality: session.selectedQuality,
+                        onSelect: { session.selectQuality($0) },
+                        hasSubtitles: !cues.isEmpty,
+                        subtitlesEnabled: subtitlesEnabled,
+                        onToggleSubtitles: { subtitlesEnabled.toggle() }
+                    )
+                    if subtitlesEnabled && !cues.isEmpty {
+                        SubtitleOverlay(player: player, cues: cues)
+                    }
+                }
             } else {
                 ProgressView(choice.movie.title)
             }
@@ -52,6 +62,12 @@ struct PlayerScreen: View {
             await session.start(choice: choice, server: server) { time, duration in
                 library.record(choice.movie, time: time, duration: duration)
             }
+        }
+        .task(id: "subtitle-\(attempt)") {
+            cues = []
+            let loaded = await SubtitleService(server: server).load(for: choice.movie)
+            guard !Task.isCancelled else { return }
+            cues = loaded?.cues ?? []
         }
         .onDisappear { session.stop() }
         .onExitCommand { dismiss() }
@@ -63,6 +79,9 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     let qualities: [PlaybackQuality]
     let selectedQuality: Int
     let onSelect: (Int) -> Void
+    let hasSubtitles: Bool
+    let subtitlesEnabled: Bool
+    let onToggleSubtitles: () -> Void
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -78,16 +97,26 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     }
 
     private func menuItems() -> [UIMenuElement] {
-        guard qualities.count > 1 else { return [] }
-        let actions = qualities.map { quality in
-            UIAction(
-                title: quality.title,
-                state: quality.height == selectedQuality ? .on : .off
-            ) { _ in
-                onSelect(quality.height)
+        var menus: [UIMenuElement] = []
+        if qualities.count > 1 {
+            let actions = qualities.map { quality in
+                UIAction(
+                    title: quality.title,
+                    state: quality.height == selectedQuality ? .on : .off
+                ) { _ in
+                    onSelect(quality.height)
+                }
             }
+            menus.append(UIMenu(title: "清晰度", children: actions))
         }
-        return [UIMenu(title: "清晰度", children: actions)]
+        if hasSubtitles {
+            menus.append(UIMenu(title: "字幕", children: [
+                UIAction(title: "显示字幕", state: subtitlesEnabled ? .on : .off) { _ in
+                    onToggleSubtitles()
+                }
+            ]))
+        }
+        return menus
     }
 }
 
@@ -152,7 +181,7 @@ private final class CinemaSession: ObservableObject {
               qualities.contains(where: { $0.height == quality }) else { return }
         let current = player?.currentTime().seconds ?? .nan
         let start = current.isFinite && current > 0 ? current : (retryStart ?? 0)
-        let autoplay = (player?.timeControlStatus ?? .paused) != .paused
+        let autoplay = !prepared || (player?.timeControlStatus ?? .paused) != .paused
         checkpoint()
         preferredQuality = quality
         selectedQuality = quality
