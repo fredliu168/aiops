@@ -15,6 +15,22 @@ ${end ? '@@END@@' : ''}
 ''';
 
 void main() {
+  test('GPU 采样支持统一内存、独立显存和缺失值', () {
+    final sample = parseLoadSample(
+      _probe().replaceFirst('@@END@@', '''@@GPU@@
+0, NVIDIA GB10, 0, 41, 9.95, [N/A], [N/A]
+1, NVIDIA A100, 87, 55, N/A, 3000, 40960
+bad output
+@@END@@'''),
+    );
+    expect(sample.gpus, hasLength(2));
+    expect(sample.gpus.first.utilization, 0);
+    expect(sample.gpus.first.total, isNull);
+    expect(sample.gpus.first.watts, 9.95);
+    expect(sample.gpus.last.used, 3000);
+    expect(sample.gpus.last.watts, isNull);
+    expect(parseLoadSample(_probe()).gpus, isEmpty);
+  });
   test('解析 /proc/loadavg 与核心数', () {
     final sample = parseLoadSample(_probe());
     expect(sample.available, isTrue);

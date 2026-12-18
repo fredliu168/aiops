@@ -47,7 +47,9 @@ const _loadProbe = '''
 ''';
 
 class OverviewApi extends Fake implements ServerApi {
-  OverviewApi({this.stdout, this.growing = false});
+  OverviewApi({this.stdout, this.growing = false, this.load = _loadProbe});
+
+  final String load;
 
   /// 固定返回的探针输出；为 null 时按 [growing] 递增生成。
   final String? stdout;
@@ -80,7 +82,7 @@ class OverviewApi extends Fake implements ServerApi {
       },
       'shell' => <String, dynamic>{
         'stdout': '${operation['command'] ?? ''}'.contains('loadavg')
-            ? _loadProbe
+            ? load
             : growing
             ? _probe(step: _step++)
             : (stdout ?? _probe()),
@@ -120,10 +122,26 @@ Future<void> openOverview(WidgetTester tester, ServerApi api) async {
   }
   await tester.tap(find.text('Monitor'));
   await tester.pump();
-  await tester.pump(const Duration(milliseconds:300));
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 void main() {
+  testWidgets('Monitor 显示 GB10 实时指标并省略不可用的显存值', (tester) async {
+    final api = OverviewApi(
+      load: _loadProbe.replaceFirst('@@END@@', '''@@GPU@@
+0, NVIDIA GB10, 37, 41, 9.90, [N/A], [N/A]
+@@END@@'''),
+    );
+    await openOverview(tester, api);
+    expect(find.textContaining('NVIDIA GB10'), findsOneWidget);
+    expect(find.textContaining('37%'), findsWidgets);
+    expect(find.text('41 °C'), findsOneWidget);
+    expect(find.text('9.9 W'), findsOneWidget);
+    expect(find.textContaining('[N/A]'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('概览页网络卡片按进程显示上传下载数量', (tester) async {
     final api = OverviewApi();
     await openOverview(tester, api);

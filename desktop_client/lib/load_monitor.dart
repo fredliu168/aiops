@@ -15,12 +15,55 @@ echo "@@LOAD@@"
 cat /proc/loadavg 2>/dev/null
 echo "@@CORES@@"
 nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo 2>/dev/null
+if command -v nvidia-smi >/dev/null 2>&1; then
+  echo "@@GPU@@"
+  timeout 3 nvidia-smi --query-gpu=index,name,utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null
+fi
 echo "@@END@@"
 ''';
+
+class GpuReading {
+  GpuReading._(
+    this.index,
+    this.name,
+    this.utilization,
+    this.temperature,
+    this.watts,
+    this.used,
+    this.total,
+  );
+  final int index;
+  final String name;
+  final double? utilization, temperature, watts, used, total;
+
+  static Iterable<GpuReading> parse(String raw) sync* {
+    for (final line in raw.split('\n')) {
+      final fields = line.split(',').map((f) => f.trim()).toList();
+      if (fields.length != 7) continue;
+      final index = int.tryParse(fields.first);
+      if (index == null || fields[1].isEmpty) continue;
+      double? metric(int i) {
+        final value = double.tryParse(fields[i]);
+        return value != null && value.isFinite && value >= 0 ? value : null;
+      }
+
+      yield GpuReading._(
+        index,
+        fields[1],
+        metric(2),
+        metric(3),
+        metric(4),
+        metric(5),
+        metric(6),
+      );
+    }
+  }
+}
 
 /// 一次负载采样。
 class LoadSample {
   const LoadSample({
+    this.gpus = const [],
     this.one = 0,
     this.five = 0,
     this.fifteen = 0,
@@ -30,6 +73,8 @@ class LoadSample {
     this.available = false,
     this.note = '',
   });
+
+  final List<GpuReading> gpus;
 
   /// 1 / 5 / 15 分钟平均负载。
   final double one;
@@ -100,6 +145,7 @@ LoadSample parseLoadSample(String raw) {
     running: int.tryParse(queue.isNotEmpty ? queue[0] : '') ?? 0,
     total: int.tryParse(queue.length > 1 ? queue[1] : '') ?? 0,
     cores: cores != null && cores > 0 ? cores : 0,
+    gpus: GpuReading.parse(sections['GPU']?.toString() ?? '').toList(),
     available: true,
     note: notes.join(' '),
   );

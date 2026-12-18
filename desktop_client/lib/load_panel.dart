@@ -23,6 +23,7 @@ class _LoadPanelState extends State<_LoadPanel> {
   Timer? _timer;
   bool _inFlight = false;
   bool _loading = true;
+  List<GpuReading> _gpus = const [];
   int _cores = 0;
   int _running = 0;
   int _total = 0;
@@ -70,6 +71,7 @@ class _LoadPanelState extends State<_LoadPanel> {
       final sample = parseLoadSample('${result['stdout'] ?? ''}');
       if (!mounted) return;
       setState(() {
+        _gpus = sample.gpus;
         if (sample.available) {
           _push(_one, sample.one);
           _push(_five, sample.five);
@@ -85,6 +87,7 @@ class _LoadPanelState extends State<_LoadPanel> {
     } catch (error) {
       if (mounted) {
         setState(() {
+          _gpus = const [];
           _note = '负载采样失败：$error';
           _loading = false;
         });
@@ -174,6 +177,41 @@ class _LoadPanelState extends State<_LoadPanel> {
               ],
             ),
           ),
+          for (final gpu in _gpus) ...[
+            const Divider(height: 20),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 6,
+                children: [
+                  Text(
+                    'GPU ${gpu.index} · ${gpu.name}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    '${english ? "Usage" : "利用率"}  ${gpu.utilization == null ? "—" : "${gpu.utilization!.toStringAsFixed(0)}%"}',
+                  ),
+                  if (gpu.temperature case final temp?)
+                    Text('${temp.toStringAsFixed(0)} °C'),
+                  if (gpu.watts case final watts?)
+                    Text('${watts.toStringAsFixed(1)} W'),
+                  if (gpu.used != null && gpu.total != null)
+                    Text(
+                      '${english ? "VRAM" : "显存"}  ${gpu.used!.round()} / ${gpu.total!.round()} MiB',
+                    ),
+                ],
+              ),
+            ),
+            if (gpu.utilization case final usage?) ...[
+              const SizedBox(height: 7),
+              _monitorBar(
+                colors,
+                (usage / 100).clamp(0.0, 1.0),
+                colors.monitorTeal,
+              ),
+            ],
+          ],
           if (_note.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
