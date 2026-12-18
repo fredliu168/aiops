@@ -24,7 +24,7 @@ ARG APT_MIRROR=
 RUN if [ -n "$APT_MIRROR" ]; then \
       sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list 2>/dev/null || true; \
     fi && \
-    apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates curl iproute2 procps ffmpeg && rm -rf /var/lib/apt/lists/*
+    apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates curl inetutils-telnet net-tools iproute2 procps ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY playground/package.json playground/package-lock.json ./playground/
 RUN cd playground && npm ci --omit=dev --ignore-scripts
