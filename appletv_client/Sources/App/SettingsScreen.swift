@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsScreen: View {
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("cinema.autoSkip") private var autoSkip = true
     @State private var draft: Connection
     @State private var fingerprint: String
     @State private var error: String?
@@ -25,7 +26,7 @@ struct SettingsScreen: View {
                 Text("影片目录相对于服务器工作目录，留空将扫描全部子目录。")
                 Spacer()
                 Image("TMDB").resizable().scaledToFit().frame(width: 190)
-                Text("选填 TMDB 读访问令牌后，仅使用片名、类型和年份在线匹配海报与简介。")
+                Text("选填 TMDB 读访问令牌后，通过片名、类型、年份和 TMDB 编号补充海报、评分与演职员。")
                 Text("This product uses the TMDB API but is not endorsed or certified by TMDB.")
                     .font(.system(size: 23)).opacity(0.7)
             }
@@ -44,6 +45,8 @@ struct SettingsScreen: View {
                     field("服务器证书指纹（可选）") {
                         TextField("SHA-256，留空使用系统验证", text: $fingerprint)
                     }
+                    Toggle("自动跳过已标记的片头片尾", isOn: $autoSkip)
+                        .padding(.vertical, 10)
                     HStack(spacing: 30) {
                         Button(connecting ? "正在连接…" : "连接并扫描", action: save)
                             .buttonStyle(CinemaButton(prominent: true))
@@ -74,7 +77,7 @@ struct SettingsScreen: View {
                 do { try library.disconnect(); dismiss() }
                 catch { self.error = error.localizedDescription }
             }
-        } message: { Text("将清除这台 Apple TV 上的连接信息、缓存的影片目录和播放进度，服务器文件会保留。") }
+        } message: { Text("将清除这台 Apple TV 上的连接信息、片库缓存、收藏、稍后观看和播放记录，服务器文件会保留。") }
     }
 
     private func field<Content: View>(_ name: String, @ViewBuilder input: () -> Content) -> some View {

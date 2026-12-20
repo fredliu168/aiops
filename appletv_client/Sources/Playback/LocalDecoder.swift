@@ -33,6 +33,23 @@ final class LocalDecoder: ObservableObject {
     var hasVideo: Bool { engine.hasVideoOut }
     private var monitor: Task<Void, Never>?
     private var pendingSeek: Double?
+    private(set) var chapterMarkers: SkipMarkers?
+    var canSkip: Bool { started && !paused && pendingSeek == nil && engine.isSeekable }
+
+    private func loadChapters() {
+        guard chapterMarkers == nil, duration > 0 else { return }
+        var markers = SkipMarkers()
+        let chapters = engine.chapterDescriptions(ofTitle: engine.currentTitleIndex)
+        for case let chapter as [String: Any] in chapters {
+            guard let title = chapter[VLCChapterDescriptionName] as? String,
+                  let offset = chapter[VLCChapterDescriptionTimeOffset] as? NSNumber,
+                  let length = chapter[VLCChapterDescriptionDuration] as? NSNumber else { continue }
+            let start = offset.doubleValue / 1000
+            markers.addChapter(title, start: start, end: start + length.doubleValue / 1000)
+        }
+        chapterMarkers = markers
+    }
+
     private var subtitleChosen = false
     private var started = false
     private var active = true
@@ -116,6 +133,7 @@ final class LocalDecoder: ObservableObject {
             if duration > 0 { onCheckpoint?(elapsed, duration) }
         }
         guard started else { return }
+        loadChapters()
         let voices = MovieTrack.available(indexes: engine.audioTrackIndexes, names: engine.audioTrackNames)
         let captions = MovieTrack.available(indexes: engine.videoSubTitlesIndexes, names: engine.videoSubTitlesNames)
         if voices != audio { audio = voices }

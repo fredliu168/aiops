@@ -14,11 +14,36 @@ actor MovieMetadata {
         var backdrop_path: String?
         var genre_ids: [Int]?
         var overview: String?
+        var vote_average: Double?
 
         var year: Int? { (release_date ?? first_air_date).flatMap { Int($0.prefix(4)) } }
         var titles: [String] { [title, original_title, name, original_name].compactMap { $0 } }
     }
 
+    struct Details: Decodable {
+        struct Person: Decodable { let name: String; let job: String? }
+        struct Credits: Decodable { let cast: [Person]?; let crew: [Person]? }
+        struct Collection: Decodable { let name: String }
+        let credits: Credits?
+        let belongs_to_collection: Collection?
+        let vote_average: Double?
+
+        func applying(to movie: TVMovie) -> TVMovie {
+            var item = movie
+            if item.rating == nil, let value = vote_average, value > 0 && value <= 10 { item.rating = value }
+            if item.actors == nil, let cast = credits?.cast, !cast.isEmpty {
+                item.actors = cast.prefix(16).map(\.name)
+            }
+            if item.directors == nil, let crew = credits?.crew {
+                let names = crew.filter { $0.job == "Director" }.map(\.name)
+                if !names.isEmpty { item.directors = names }
+            }
+            if item.collection == nil { item.collection = belongs_to_collection?.name }
+            return item
+        }
+    }
+
+    private var details = [URL: Details]()
     private struct Results: Decodable { let results: [Match] }
     private let token: String
     private var cache: [String: [Match]] = [:]
@@ -57,7 +82,25 @@ actor MovieMetadata {
             }
             cache[url.absoluteString] = try JSONDecoder().decode(Results.self, from: data).results
         }
-        return Self.merge(movie, with: cache[url.absoluteString] ?? [])
+        let matched = Self.merge(movie, with: cache[url.absoluteString] ?? [])
+        guard let id = matched.tmdbID, id > 0 else { return matched }
+        let type = series ? "tv" : "movie"
+        let detailURL = URL(string: "https://api.themoviedb.org/3/\(type)/\(id)?language=zh-CN&append_to_response=credits")!
+        if details[detailURL] == nil {
+            var request = URLRequest(url: detailURL)
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            do {
+                try await Task.sleep(for: .milliseconds(145))
+                let (data, response) = try await session.data(for: request)
+                if (response as? HTTPURLResponse)?.statusCode == 200 {
+                    details[detailURL] = try JSONDecoder().decode(Details.self, from: data)
+                }
+            } catch {
+                try Task.checkCancellation()
+                // A failed credits request must not discard the search result.
+            }
+        }
+        return details[detailURL]?.applying(to: matched) ?? matched
     }
 
     static func merge(_ movie: TVMovie, with results: [Match]) -> TVMovie {
@@ -79,6 +122,9 @@ actor MovieMetadata {
         guard let best = matches.first else { return movie }
         var merged = movie
         merged.tmdbID = best.id
+        if merged.rating == nil, let rating = best.vote_average, rating > 0 && rating <= 10 {
+            merged.rating = rating
+        }
         merged.remotePoster = image(best.poster_path, size: "w500")
         merged.remoteBackdrop = image(best.backdrop_path, size: "w1280")
         merged.year = movie.year ?? best.year

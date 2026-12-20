@@ -47,6 +47,7 @@ struct PlayerScreen: View {
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session = CinemaSession()
+    @AppStorage("cinema.autoSkip") private var autoSkip = true
     @State private var attempt = 0
     @State private var cues: [SubtitleCue] = []
     @State private var subtitlesEnabled = true
@@ -91,7 +92,9 @@ struct PlayerScreen: View {
         }
         .ignoresSafeArea()
         .task(id: attempt) {
-            await session.start(choice: choice, server: server) { time, duration in
+            await session.start(choice: choice, autoSkip: autoSkip, open: {
+                try await server.stream(path: choice.movie.path)
+            }) { time, duration in
                 library.record(choice.movie, time: time, duration: duration)
             }
         }
@@ -101,6 +104,7 @@ struct PlayerScreen: View {
             guard !Task.isCancelled else { return }
             cues = loaded?.cues ?? []
         }
+        .onChange(of: session.finished) { _, finished in if finished { dismiss() } }
         .onDisappear { session.stop() }
         .onExitCommand { if session.local == nil { dismiss() } }
     }
@@ -153,13 +157,17 @@ private struct SystemPlayer: UIViewControllerRepresentable {
 }
 
 @MainActor
-private final class CinemaSession: ObservableObject {
+final class CinemaSession: ObservableObject {
     @Published private(set) var local: LocalDecoder?
     @Published private(set) var player: AVPlayer?
     @Published private(set) var error: String?
     @Published private(set) var qualities: [PlaybackQuality] = []
     @Published private(set) var selectedQuality: PlaybackQuality = .system
 
+    @Published private(set) var finished = false
+    private var skipping: SkipSession?
+    private var skipTask: Task<Void, Never>?
+    private var chapterTask: Task<Void, Never>?
     private var resource: MovieAsset?
     private var stream: (any MovieStream)?
     private var segments: (any VideoSegmentSource)?
@@ -177,14 +185,26 @@ private final class CinemaSession: ObservableObject {
     private var loadingAutoplay = true
     private var fallingBack = false
 
-    func start(choice: PlaybackChoice, server: TVServer, save: @escaping (Double, Double) -> Void) async {
+    func start(choice: PlaybackChoice, autoSkip: Bool, open: () async throws -> any MovieStream,
+               save: @escaping (Double, Double) -> Void) async {
         stop()
         error = nil
         self.save = save
+        finished = false
+        if autoSkip {
+            skipping = SkipSession(choice.movie.skips ?? SkipMarkers())
+            skipTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard !Task.isCancelled, let self else { return }
+                    self.skipIfNeeded()
+                }
+            }
+        }
         title = choice.movie.title
         container = choice.movie.container
         do {
-            let stream = try await server.stream(path: choice.movie.path)
+            let stream = try await open()
             try Task.checkCancellation()
             let segments = stream.videoSegments
             self.stream = stream
@@ -290,6 +310,13 @@ private final class CinemaSession: ObservableObject {
         }
         resource = newResource
 
+        if skipping != nil && quality == .system {
+            chapterTask = Task { [weak self] in
+                let chapters = await SkipMarkers.read(from: newResource.asset)
+                guard !Task.isCancelled else { return }
+                self?.skipping?.markers.merge(chapters)
+            }
+        }
         let item = AVPlayerItem(asset: newResource.asset)
         item.preferredForwardBufferDuration = 8
         let titleItem = AVMutableMetadataItem()
@@ -330,6 +357,31 @@ private final class CinemaSession: ObservableObject {
         }
     }
 
+    private func skipIfNeeded() {
+        guard !finished, !fallingBack else { return }
+        let time: Double
+        let duration: Double
+        if let local, local.canSkip {
+            if let chapters = local.chapterMarkers { skipping?.markers.merge(chapters) }
+            time = local.elapsed
+            duration = local.duration
+        } else if prepared, let player, player.rate > 0, let item = player.currentItem {
+            time = item.currentTime().seconds
+            duration = item.duration.seconds
+        } else { return }
+        guard let target = skipping?.destination(at: time, duration: duration) else { return }
+        if target >= duration {
+            finished = true
+            save?(duration, duration)
+            save = nil
+            player?.pause()
+        } else if let local {
+            local.seek(to: target)
+        } else {
+            player?.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
     private func checkpoint() {
         if let local, local.duration > 0 {
             save?(local.elapsed, local.duration)
@@ -352,6 +404,8 @@ private final class CinemaSession: ObservableObject {
     }
 
     private func detach() {
+        chapterTask?.cancel()
+        chapterTask = nil
         local?.stop()
         local = nil
         prepared = false
@@ -368,6 +422,9 @@ private final class CinemaSession: ObservableObject {
     }
 
     func stop() {
+        skipTask?.cancel()
+        skipTask = nil
+        skipping = nil
         checkpoint()
         loadTask?.cancel()
         loadTask = nil

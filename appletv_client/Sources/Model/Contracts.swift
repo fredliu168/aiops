@@ -58,6 +58,14 @@ struct TVMovie: Identifiable, Hashable, Codable, Sendable {
     var imdbID: String? = nil
     var remotePoster: URL? = nil
     var remoteBackdrop: URL? = nil
+    var season: Int?
+    var episode: Int?
+    var rating: Double?
+    var actors: [String]?
+    var directors: [String]?
+    var collection: String?
+    var skips: SkipMarkers?
+    var addedAt: Date?
     var id: String { path }
 }
 

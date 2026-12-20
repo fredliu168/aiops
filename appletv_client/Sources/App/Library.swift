@@ -24,6 +24,15 @@ final class Library: ObservableObject {
     @Published private(set) var movies: [TVMovie] = []
     @Published private(set) var status = ""
     @Published private(set) var warning = ""
+    @Published private(set) var lists = PersonalLists()
+    private var listsKey: String { "lists." + (connection?.namespace ?? "") }
+    private var scanDate = Date()
+
+    func toggle(_ kind: PersonalLists.Kind, movie: TVMovie) {
+        lists.toggle(kind, id: movie.listID)
+        lists.save(listsKey)
+    }
+
     @Published private(set) var history = [String: Position]()
     @Published private(set) var loading = false
     @Published private(set) var caching = false
@@ -81,10 +90,10 @@ final class Library: ObservableObject {
         history = UserDefaults.standard.data(forKey: historyKey).flatMap {
             try? JSONDecoder().decode([String: Position].self, from: $0)
         } ?? [:]
+        lists = PersonalLists.load(listsKey)
         art = ArtworkStore(server: server)
         if let snapshot = LibraryCache.load(namespace: value.namespace) {
-            replaceMovies(snapshot.movies)
-            lastScan = snapshot.savedAt
+            restore(snapshot)
             if snapshot.complete,
                Date().timeIntervalSince(snapshot.savedAt) < Self.cacheLifetime {
                 return
@@ -93,6 +102,24 @@ final class Library: ObservableObject {
             lastScan = .distantPast
         }
         refresh()
+    }
+
+    func restore(_ snapshot: LibrarySnapshot) {
+        // Older snapshots stored the episode code in the display title only.
+        replaceMovies(snapshot.movies.map { movie in
+            var item = movie
+            item.addedAt = movie.addedAt ?? snapshot.savedAt
+            if movie.seriesTitle != nil && movie.episode == nil {
+                let name = MovieName(stem: movie.title, directory: (movie.path as NSString).deletingLastPathComponent)
+                item.episode = name.episode
+                item.season = name.season
+            }
+            if let seen = history[movie.bookmark], lists.watched[movie.listID] == nil {
+                lists.viewed(movie.listID, completed: false, now: seen.updated)
+            }
+            return item
+        })
+        lastScan = snapshot.savedAt
     }
 
     func disconnect() throws {
@@ -106,6 +133,8 @@ final class Library: ObservableObject {
         scanBuffer.removeAll()
         scanGeneration = UUID()
         caching = false
+        UserDefaults.standard.removeObject(forKey: listsKey)
+        lists = PersonalLists()
         UserDefaults.standard.removeObject(forKey: historyKey)
         if let namespace { try? LibraryCache.remove(namespace: namespace) }
         connection = nil
@@ -165,6 +194,7 @@ final class Library: ObservableObject {
         caching = false
         let generation = UUID()
         scanGeneration = generation
+        scanDate = Date()
         let namespace = connection.namespace
         status = "正在扫描影片"
         loading = true
@@ -193,10 +223,12 @@ final class Library: ObservableObject {
                 self.flushScanned(generation: generation)
                 let metadata = await Self.serverMetadata(server: server)
                 guard self.scanGeneration == generation, !Task.isCancelled else { return }
+                let previous = Dictionary(self.movies.map { ($0.path, $0) }, uniquingKeysWith: { _, new in new })
                 let scanned = result.movies.map { movie -> TVMovie in
-                    guard let old = self.movies.first(where: { $0.path == movie.path }),
-                          old.revision == movie.revision else { return movie }
                     var copy = movie
+                    copy.addedAt = self.scanDate
+                    guard let old = previous[movie.path], old.revision == movie.revision else { return copy }
+                    copy.addedAt = old.addedAt ?? self.scanDate
                     copy.tmdbID = old.tmdbID
                     copy.imdbID = old.imdbID
                     copy.remotePoster = old.remotePoster
@@ -239,7 +271,7 @@ final class Library: ObservableObject {
         caching = true
         posterTask = Task { [weak self] in
             await art.prefetch(snapshot) { [weak self] done, total in
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, self.scanGeneration == generation, !Task.isCancelled else { return }
                     self.status = "正在下载海报  \(done) / \(total)"
                 }
@@ -266,7 +298,8 @@ final class Library: ObservableObject {
             try Task.checkCancellation()
             guard scanGeneration == generation else { return }
             let item = movies[index]
-            if item.posterPath != nil && !item.genres.isEmpty && !item.overview.isEmpty { continue }
+            if item.posterPath != nil && !item.genres.isEmpty && !item.overview.isEmpty &&
+                item.rating != nil && item.actors != nil && item.directors != nil && item.collection != nil { continue }
             status = "正在匹配影片  \(index + 1) / \(movies.count)"
             let enriched = try await provider.supplement(item)
             try Task.checkCancellation()
@@ -309,14 +342,11 @@ final class Library: ObservableObject {
         var updated = movies
         var updatedKeys = keys
         for var movie in batch {
+            movie.addedAt = scanDate
             if let index = updated.firstIndex(where: { $0.path == movie.path }) {
                 let old = updated[index]
-                if old.revision == movie.revision {
-                    movie.tmdbID = old.tmdbID
-                    movie.imdbID = old.imdbID
-                    movie.remotePoster = old.remotePoster
-                    movie.remoteBackdrop = old.remoteBackdrop
-                }
+                // Keep the enriched snapshot visible until the complete scan is merged.
+                if old.revision == movie.revision { continue }
                 if movie.categories != old.categories {
                     updateCategories(adding: movie.categories, removing: old.categories)
                 }
@@ -341,7 +371,12 @@ final class Library: ObservableObject {
     func record(_ movie: TVMovie, time: Double, duration: Double) {
         guard time.isFinite, time >= 0, duration.isFinite, duration > 0 else { return }
         let key = movie.bookmark
-        if time < 3 || time >= min(duration * 0.98, duration - 3) {
+        let completed = time >= min(duration * 0.98, max(duration / 2, duration - 3))
+        if time >= 3 || completed {
+            lists.viewed(movie.listID, completed: completed)
+            lists.save(listsKey)
+        }
+        if time < 3 || completed {
             history.removeValue(forKey: key)
         } else {
             history[key] = Position(time: time, duration: duration)

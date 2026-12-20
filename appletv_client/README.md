@@ -28,6 +28,13 @@ node Tools/lan-relay.mjs 0.0.0.0 7906 10.144.144.5 7906
 
 设置指纹后，客户端仅接受该主机和端口上与指纹匹配的证书。更换证书后需重新核对并更新指纹。编辑草稿不会改动已保存的配置，连接成功后才会更新；只修改服务器地址时会保留已填写的密钥和指纹，方便切换到局域网中继地址。
 
+## 浏览片库
+
+- 右上角的放大镜可在当前片库离线搜索。用空格组合片名、路径、剧名、合集、演员、导演、年份、类型、简介或 IMDb 编号，各个词都要命中。搜索词不会发给在线服务。
+- 在详情页点击「收藏」或「稍后观看」，再次点击即可移除。播放完成后会自动移出「稍后观看」，并保留收藏。「最近观看」包含已看完的影片，保留最近 200 条；「继续观看」只列出可续播的影片。清单按服务器地址与目录隔离，保存在本机，移除服务器时一并清除。
+- 「最近添加」按片库首次发现时间显示最近 50 个文件，同一批次按文件修改时间排序。旧缓存以其保存时间作为初始值。系统清理片库缓存后首次发现时间会重建。
+- 「剧集」按剧名归组，按季和集号排列，第 0 季显示为特别篇。「系列合集」优先采用 NFO、服务器或 TMDB 的合集名，也能合并「星海」「星海2」等带数字的续集。至少两部电影才显示合集。可从影片详情进入所属剧集或合集。
+
 ## 如何整理文件
 
 ```text
@@ -62,6 +69,10 @@ Movies/
 <movie>
   <title>群星尽头</title>
   <year>2026</year>
+  <rating>8.6</rating>
+  <director>林舟</director>
+  <actor><name>张晨</name></actor>
+  <set><name>深空之旅</name></set>
   <genre>科幻</genre>
   <genre>冒险</genre>
   <plot>一支探险队在陌生星系中寻找回家的路。</plot>
@@ -75,18 +86,38 @@ Movies/
 - 本地播放时按遥控器播放键暂停或继续。进度条获得焦点时左右跳转，连续操作会加大步长。向下可选音轨、内嵌或外挂字幕，以及可用的清晰度。切换清晰度会保留播放位置。
 - 系统播放失败时尝试本地解码。本地解码失败或长时间无进展且 NAS 提供转码时，自动切到 HLS，优先选择不高于 480p 的档位。也可在「清晰度」中手动选择。转码需要服务器安装 ffprobe 和带 libx264、AAC 编码器的 FFmpeg。当前 HLS 仅含第一条音轨，转码后不含内嵌字幕，仍可显示外挂字幕。
 
+### 自动跳过片头、片尾
+
+设置页的「自动跳过已标记的片头片尾」默认开启。原画播放可识别片源中名称明确的章节，例如「片头曲」「片尾字幕」、Opening、End Credits。也可在单片 NFO 中用 `introstart`、`introend`、`creditsstart`、`creditsend` 标注秒数，或在下方服务器元数据中配置 `skips`。播放转码版本时，请提供时间标记，因为 HLS 分段不含原片章节。
+
+片头默认从 0 秒开始，需要提供结束时间。片尾需要提供开始时间；若后面有彩蛋，请提供片尾结束时间，否则会按播完处理。手工标记优先，每段在同一次播放中只自动跳过一次，回退可以重看。没有标记和已识别章节时不会猜测跳转位置。
+
 ## 可选的在线匹配
 
-在影片库设置填入自己的 [TMDB API Read Access Token](https://developer.themoviedb.org/docs/authentication-application)，即可按片名、年份和电影或剧集类型补全图片、简介与分类。留空时只读本地资料。在线查询不会发送服务器密钥或完整目录。片名会取自 NFO 或文件名，必要时包含剧名。若同名影片有多个版本，请在文件名中注明年份，或提供本地 NFO 和海报。匹配或联网失败时仍可使用本地资料。
+在影片库设置填入自己的 [TMDB API Read Access Token](https://developer.themoviedb.org/docs/authentication-application)，即可按片名、年份和电影或剧集类型匹配，再按 TMDB 编号请求详情和演职员表，补全图片、简介、分类、评分、演员、导演和电影合集。留空时只读本地资料。在线查询不会发送服务器密钥或完整目录。片名会取自 NFO 或文件名，必要时包含剧名。若同名影片有多个版本，请在文件名中注明年份，或提供本地 NFO 和海报。匹配或联网失败时仍可使用本地资料。
 
 匹配到的海报和宽幅背景会在后台自动下载，并缓存到服务端工作目录下的隐藏文件夹 `.xingxun/posters`。缓存按图片地址命名，同一服务器上的 Apple TV 共用；重新启动或重新扫描时会直接从 NAS 读取，不再重复向 TMDB 下载。图片只写入这个缓存目录，不改动影片所在目录。服务端不可写或图片超过 3 MiB 时仍会直接从 TMDB 加载。需要清理缓存时，可在服务器删除该隐藏文件夹。
 
 也可以把其他来源的海报预先放入同一个缓存目录，命名为 `<影片路径的 SHA-256>.jpg`（例如影片路径为 `Multimedia/Movie/Film.mkv`，就保存为 `.xingxun/posters/` 下对应摘要加 `.jpg`）。客户端显示封面时会优先使用这份海报，无需 TMDB 令牌。
 
-影片名称、简介、分类和 IMDb 编号同样可以从服务端缓存补充：在 `.xingxun/metadata.json` 中按影片路径写入 `title`、`overview`、`genres` 和 `imdb`，例如：
+服务端可以在 `.xingxun/metadata.json` 中按影片路径补充资料。以下字段均可选，评分采用十分制，演职员使用姓名数组，时间单位为秒。
 
 ```json
-{"version":1,"movies":{"Multimedia/Movie/Film.mkv":{"title":"星际穿越 Interstellar","overview":"一支探险队穿越虫洞寻找新家园。","genres":["电影","剧情","科幻"],"imdb":"tt0816692"}}}
+{
+  "version": 1,
+  "movies": {
+    "Multimedia/Movie/Film.mkv": {
+      "title": "群星尽头",
+      "overview": "远征队再次出发。",
+      "genres": ["电影", "科幻"],
+      "rating": 8.6,
+      "directors": ["林舟"],
+      "actors": ["张晨", "李星"],
+      "collection": "深空之旅",
+      "skips": {"introStart": 12, "introEnd": 70, "creditsStart": 5400, "creditsEnd": 5500}
+    }
+  }
+}
 ```
 
 每次扫描或刷新片库时会读取该文件；`title` 用于修订影片显示名称，`overview` 用于简介，`imdb` 用于字幕匹配，`genres` 与 NFO、目录标签和 TMDB 匹配得到的分类合并。名称、简介和分类只影响影片库显示，不会改动服务器上的影片文件。
@@ -121,7 +152,7 @@ node site-sync.mjs --config "$HOME/Library/Application Support/Xingxun/site-sync
 
 使用 Swift、SwiftUI、AVKit、CryptoKit 和 [TVVLCKit 3.7.3](https://code.videolan.org/videolan/VLCKit)。[安装脚本](Tools/setup-vlc.sh)从 VideoLAN 下载官方动态框架，核对 SHA-256 后解压到 Git 忽略的 `.build` 目录。清理该目录后需重新运行脚本。[许可文本](Resources/TVVLCKit-LICENSE.txt)随应用打包。
 
-`Tests/Fixtures/tracks.mkv` 为 FFmpeg 生成的 9 秒测试片，仅含色块图形、静音 DTS 和 TrueHD 音轨及一条 SubRip 字幕，仅打包进测试目标。
+`Tests/Fixtures/tracks.mkv` 为 FFmpeg 生成的 9 秒测试片，含色块图形、静音 DTS 和 TrueHD 音轨、一条 SubRip 字幕及片头、正片、片尾章节，仅打包进测试目标。
 
 工程清单在 [project.yml](project.yml)，新增文件后可用 XcodeGen 重新生成工程，并同步提交工程文件。可从 Xcode 用 ⌘U 运行测试，或指定本机可用的模拟器。
 

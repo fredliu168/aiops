@@ -41,7 +41,7 @@ struct MovieScanner: Sendable {
             try Task.checkCancellation()
             var show = folder.show
             if let entry = files.sidecars["tvshow.nfo"], let nfo = try await readNFO(entry, in: files) {
-                show = Show(title: nfo.title, genres: nfo.genres, year: nfo.year,
+                show = Show(metadata: nfo, title: nfo.title, genres: nfo.genres, year: nfo.year,
                             poster: files.image(named: nfo.poster, stems: ["poster", "folder"]),
                             backdrop: files.image(named: nfo.fanart, stems: ["fanart", "backdrop"]))
             }
@@ -124,12 +124,19 @@ struct MovieScanner: Sendable {
         movie.year = nfo?.year ?? name.year ?? show?.year
         movie.genres = MovieGenres.normalized((nfo?.genres ?? []) + (show?.genres ?? []) + genres + name.genres)
         movie.overview = nfo?.plot ?? nfo?.outline ?? ""
+        movie.rating = [nfo?.rating, show?.metadata.rating].compactMap { $0 }.first { $0 > 0 && $0 <= 10 }
+        movie.actors = [nfo?.actors, show?.metadata.actors].compactMap { $0 }.first { !$0.isEmpty }
+        movie.directors = [nfo?.directors, show?.metadata.directors].compactMap { $0 }.first { !$0.isEmpty }
+        movie.collection = nfo?.collection
+        if let markers = nfo?.skips, markers != SkipMarkers() { movie.skips = markers }
         movie.bytes = video.bytes ?? 0
         movie.modified = video.modified ?? 0
         movie.seriesTitle = nfo?.showTitle ?? show?.title ?? name.series
         if movie.seriesTitle != nil && !movie.genres.contains("电视剧") { movie.genres.append("电视剧") }
         if let episode = nfo?.episode ?? name.episode {
             let season = nfo?.season ?? name.season ?? 1
+            movie.episode = episode
+            movie.season = season
             let code = String(format: "S%02dE%02d", season, episode)
             let caption = nfo?.title ?? name.episodeTitle
             movie.title = [movie.seriesTitle ?? "", code, caption].filter { !$0.isEmpty }.joined(separator: " ")
@@ -143,6 +150,7 @@ struct MovieScanner: Sendable {
 }
 
 private struct Show {
+    let metadata: MovieNFO
     let title: String?
     let genres: [String]
     let year: Int?

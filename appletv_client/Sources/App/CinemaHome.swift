@@ -1,12 +1,16 @@
 import SwiftUI
 
 enum Shelf: Hashable {
-    case all, resume, genre(String)
+    case all, resume, added, recent, favorites, later, genre(String)
 
     var label: String {
         switch self {
         case .all: return "全部影片"
         case .resume: return "继续观看"
+        case .added: return "最近添加"
+        case .recent: return "最近观看"
+        case .favorites: return "我的收藏"
+        case .later: return "稍后观看"
         case .genre(let value): return value
         }
     }
@@ -22,7 +26,7 @@ struct CinemaHome: View {
 
     private var shelves: [Shelf] {
         let resume: [Shelf] = library.history.isEmpty ? [] : [.resume]
-        return [.all] + resume + library.genres.map(Shelf.genre)
+        return [.all] + resume + [.favorites, .later, .added, .recent] + library.genres.map(Shelf.genre)
     }
 
     private var visible: [TVMovie] {
@@ -32,6 +36,11 @@ struct CinemaHome: View {
             return library.movies.compactMap { item in
                 library.position(item).map { (item, $0.updated) }
             }.sorted { $0.1 > $1.1 }.map { $0.0 }
+        case .favorites: return library.lists.movies(.favorites, in: library.movies)
+        case .later: return library.lists.movies(.later, in: library.movies)
+        case .recent: return library.lists.movies(.watched, in: library.movies)
+        case .added:
+            return Array(library.movies.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }.prefix(50))
         case .genre(let category):
             return library.movies.filter { $0.categories.contains(category) }
         }
@@ -56,7 +65,11 @@ struct CinemaHome: View {
                         if let selected {
                             hero(selected)
                         } else {
-                            Text("还没有观看记录").font(.title2)
+                            VStack(alignment: .leading, spacing: 14) {
+                                Text(shelf.label).font(.title.bold())
+                                Text(shelf == .favorites || shelf == .later ? "在影片详情页添加影片，即可在这里查看。" : "还没有观看记录")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .padding(.horizontal, 90)
@@ -111,6 +124,9 @@ struct CinemaHome: View {
             } else if !library.warning.isEmpty && !library.movies.isEmpty {
                 Text(library.warning).lineLimit(2).font(.system(size: 24)).foregroundStyle(Color.cinemaGold)
             }
+            NavigationLink(value: LibraryPage.search) {
+                Image(systemName: "magnifyingglass").accessibilityLabel("搜索片库")
+            }
             Button(action: library.refresh) {
                 Image(systemName: "arrow.clockwise").accessibilityLabel("重新扫描")
             }.disabled(library.loading)
@@ -145,7 +161,8 @@ struct CinemaHome: View {
     private func hero(_ movie: TVMovie) -> some View {
         let position = library.position(movie)
         let year = movie.year.map { [String($0)] } ?? []
-        let info = (year + movie.categories.prefix(3) + [movie.container.uppercased()]).joined(separator: "   ·   ")
+        let score = movie.score.map { [$0] } ?? []
+        let info = (score + year + movie.categories.prefix(3) + [movie.container.uppercased()]).joined(separator: "   ·   ")
         return VStack(alignment: .leading, spacing: 14) {
             Text(info).font(.system(size: 26, weight: .semibold)).foregroundStyle(Color.cinemaGold)
             Text(movie.title).lineLimit(1).minimumScaleFactor(0.56).font(.system(size: 72, weight: .bold))
@@ -175,6 +192,13 @@ struct CinemaHome: View {
         ScrollView(.horizontal) {
             HStack(spacing: 16) {
                 ForEach(shelves, id: \.self) { filter in
+                    if filter == .added {
+                        ForEach([LibraryGroup.Kind.series, .collection], id: \.self) { kind in
+                            NavigationLink(value: LibraryPage.index(kind)) {
+                                Label(kind.rawValue, systemImage: kind == .series ? "tv" : "square.stack")
+                            }.buttonStyle(FilterStyle(selected: false))
+                        }
+                    }
                     Button(filter.label) {
                         if filter != shelf {
                             shelf = filter
@@ -284,7 +308,7 @@ private struct ToolbarStyle: ButtonStyle {
     }
 }
 
-private struct FilterStyle: ButtonStyle {
+struct FilterStyle: ButtonStyle {
     let selected: Bool
     @Environment(\.isFocused) private var focused
     func makeBody(configuration: Configuration) -> some View {

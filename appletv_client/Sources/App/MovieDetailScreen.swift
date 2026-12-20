@@ -24,7 +24,7 @@ struct MovieDetailScreen: View {
             }
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Spacer().frame(height: 170)
+                    Spacer().frame(height: 108)
                     Text(metadata.joined(separator: "   ·   "))
                         .font(.system(size: 26, weight: .semibold))
                         .foregroundStyle(Color.cinemaGold)
@@ -34,6 +34,8 @@ struct MovieDetailScreen: View {
                         .minimumScaleFactor(0.6)
                         .frame(maxWidth: 1400, alignment: .leading)
                         .padding(.top, 14)
+                    if let names = movie.directors, !names.isEmpty { credit("导演", names) }
+                    if let names = movie.actors, !names.isEmpty { credit("主演", names) }
                     Text("简介")
                         .font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(Color.cinemaGold)
@@ -45,6 +47,12 @@ struct MovieDetailScreen: View {
                         .frame(maxWidth: 1120, alignment: .leading)
                         .padding(.top, 12)
                     actions(position)
+                    if let group = LibraryGroup.groups(movie.seriesTitle == nil ? .collection : .series, in: library.movies)
+                        .first(where: { $0.items.contains(where: { $0.id == movie.id }) }) {
+                        NavigationLink(value: LibraryPage.group(group.id)) {
+                            Label(group.id.kind == .series ? "查看全部剧集" : "查看系列合集", systemImage: "square.stack")
+                        }.buttonStyle(CinemaButton()).padding(.top, 24)
+                    }
                     if !related.isEmpty {
                         relatedSection(related)
                     }
@@ -59,8 +67,19 @@ struct MovieDetailScreen: View {
         .defaultFocus($focus, .play)
     }
 
+    private func credit(_ role: String, _ names: [String]) -> some View {
+        HStack(spacing: 18) {
+            Text(role).foregroundStyle(Color.cinemaGold)
+            Text(names.prefix(8).joined(separator: " · ")).lineLimit(1)
+                .foregroundStyle(.white.opacity(0.88))
+        }
+        .font(.system(size: 26, weight: .medium))
+        .frame(maxWidth: 1180, alignment: .leading).padding(.top, 14)
+    }
+
     private var metadata: [String] {
         var parts: [String] = []
+        if let score = movie.score { parts.append(score) }
         if let year = movie.year { parts.append(String(year)) }
         parts.append(movie.categories.joined(separator: "、"))
         parts.append(movie.container.uppercased())
@@ -86,6 +105,14 @@ struct MovieDetailScreen: View {
                 .buttonStyle(CinemaButton())
                 .focused($focus, equals: .restart)
             }
+            let favorite = library.lists.favorites[movie.listID] != nil
+            Button { library.toggle(.favorites, movie: movie) } label: {
+                Label(favorite ? "已收藏" : "收藏", systemImage: favorite ? "heart.fill" : "heart")
+            }.buttonStyle(CinemaButton())
+            let later = library.lists.later[movie.listID] != nil
+            Button { library.toggle(.later, movie: movie) } label: {
+                Label(later ? "移出稍后观看" : "稍后观看", systemImage: later ? "checkmark.circle.fill" : "clock")
+            }.buttonStyle(CinemaButton())
         }
         .padding(.top, 30)
         .focusSection()

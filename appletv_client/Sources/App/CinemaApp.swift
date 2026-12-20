@@ -33,8 +33,11 @@ struct MainScreen: View {
                     WelcomeScreen(warning: library.warning) { settings = true }
                 }
             }
+            .navigationDestination(for: LibraryPage.self) { page in
+                LibraryBrowser(page: page)
+            }
             .navigationDestination(for: TVMovie.self) { movie in
-                MovieDetailScreen(movie: movie, play: { selection = $0 })
+                MovieDetailScreen(movie: library.movies.first { $0.id == movie.id } ?? movie, play: { selection = $0 })
             }
         }
         .fullScreenCover(isPresented: $settings) { SettingsScreen(initial: library.connection) }

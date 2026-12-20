@@ -305,6 +305,40 @@ extension PlaybackTests {
     }
 
     @MainActor
+    func testCinemaSessionAutomaticallySkipsMarkedChapters() async throws {
+        let bundle = Bundle(for: PlaybackTests.self)
+        let url = try XCTUnwrap(bundle.url(forResource: "tracks", withExtension: "mkv"))
+        let fixture = MatroskaFixture(bytes: try Data(contentsOf: url))
+        let session = CinemaSession()
+        var savedTime: Double?
+        var savedDuration: Double?
+        let choice = PlaybackChoice(movie: TVMovie(path: "sample.mkv", title: "章节测试"), start: 0)
+        await session.start(choice: choice, autoSkip: true, open: { fixture }) { time, duration in
+            savedTime = time
+            savedDuration = duration
+        }
+        let decoder = try XCTUnwrap(session.local)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        controller.view = decoder.surface
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { session.stop(); window.isHidden = true }
+        session.begin(decoder)
+        let deadline = Date().addingTimeInterval(15)
+        while !decoder.canSkip && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertGreaterThanOrEqual(decoder.elapsed, 1.5)
+        decoder.seek(to: 7.55)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertTrue(session.finished)
+        XCTAssertNotNil(savedTime)
+        XCTAssertEqual(savedTime, savedDuration)
+        XCTAssertNil(session.error)
+    }
+
+    @MainActor
     func testOriginalHEVCWithTracks() async throws {
         let bundle = Bundle(for: PlaybackTests.self)
         let url = try XCTUnwrap(bundle.url(forResource: "tracks", withExtension: "mkv"))
@@ -335,6 +369,8 @@ extension PlaybackTests {
         XCTAssertGreaterThan(decoder.surface.bounds.width, 0)
         XCTAssertEqual(decoder.audio.count, 2)
         XCTAssertGreaterThan(decoder.duration, 8)
+        XCTAssertEqual(decoder.chapterMarkers?.introEnd, 1.5)
+        XCTAssertEqual(decoder.chapterMarkers?.creditsStart, 7.5)
         let track = try XCTUnwrap(decoder.audio.first { $0.id != decoder.audioID })
         let subtitle = try XCTUnwrap(decoder.subtitles.first)
         decoder.toggle()

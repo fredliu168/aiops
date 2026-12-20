@@ -276,3 +276,25 @@ private actor FlakySource: LibrarySource {
     func smallFile(path: String, limit: Int) async throws -> Data { Data() }
     func thumbnail(path: String) async throws -> Data { Data() }
 }
+
+extension CatalogTests {
+    func testScannerReadsStructuredCreditsAndEpisodeMarkers() async throws {
+        let source = CatalogSource([".": .init(entries: [file("Show.mkv"), file("Show.nfo")])],
+                                   metadata: ["Show.nfo": """
+                <episodedetails><showtitle>雨季</showtitle><season>0</season><episode>2</episode>
+                <title>特别篇</title><director>李林</director><actor><name>林舟</name><role>侦探</role></actor>
+                <ratings><rating><value>8.7</value></rating></ratings><introend>35</introend>
+                <creditsstart>1250</creditsstart></episodedetails>
+                """])
+        let result = try await MovieScanner(source: source).scan(root: "") { _ in }
+        let item = try XCTUnwrap(result.movies.first)
+        XCTAssertEqual(item.season, 0)
+        XCTAssertEqual(item.episode, 2)
+        XCTAssertEqual(item.actors, ["林舟"])
+        XCTAssertEqual(item.directors, ["李林"])
+        XCTAssertEqual(item.rating, 8.7)
+        XCTAssertEqual(item.skips?.introEnd, 35)
+        XCTAssertEqual(item.skips?.creditsStart, 1250)
+        XCTAssertEqual(MovieNFO.parse(Data("<movie><set><name>山海</name></set></movie>".utf8))?.collection, "山海")
+    }
+}
