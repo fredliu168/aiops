@@ -8,11 +8,37 @@ struct PlaybackChoice: Identifiable {
     var id: String { movie.id }
 }
 
-struct PlaybackQuality: Identifiable, Hashable {
-    /// Zero plays the original file; positive values are server-transcoded heights.
-    let height: Int
-    let title: String
-    var id: Int { height }
+enum PlaybackQuality: Hashable, Identifiable {
+    case system
+    case original
+    case transcode(Int)
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: return "原画 · 系统"
+        case .original: return "原画 · 本地解码"
+        case .transcode(let height): return "\(height)p"
+        }
+    }
+
+    static func options(localOnly: Bool, heights: [Int]) -> [Self] {
+        (localOnly ? [.original] : [.system, .original]) + heights.map(Self.transcode)
+    }
+
+    func fallback(in options: [Self]) -> Self? {
+        switch self {
+        case .system: return .original
+        case .original:
+            let heights = options.compactMap { item -> Int? in
+                if case let .transcode(height) = item { return height }
+                return nil
+            }
+            return (heights.first { $0 <= MovieHLSServer.preferredMaxHeight } ?? heights.last).map(Self.transcode)
+        case .transcode: return nil
+        }
+    }
 }
 
 struct PlayerScreen: View {
@@ -38,6 +64,12 @@ struct PlayerScreen: View {
                         Button("返回影片库") { dismiss() }.buttonStyle(CinemaButton())
                     }
                 }
+            } else if let local = session.local {
+                LocalPlayerView(decoder: local, title: choice.movie.title, cues: cues,
+                                captionsEnabled: $subtitlesEnabled, qualities: session.qualities,
+                                select: session.selectQuality, close: { dismiss() })
+                    .id(ObjectIdentifier(local))
+                    .onAppear { session.begin(local) }
             } else if let player = session.player {
                 ZStack(alignment: .bottom) {
                     SystemPlayer(
@@ -50,7 +82,7 @@ struct PlayerScreen: View {
                         onToggleSubtitles: { subtitlesEnabled.toggle() }
                     )
                     if subtitlesEnabled && !cues.isEmpty {
-                        SubtitleOverlay(player: player, cues: cues)
+                        SubtitleOverlay(clock: { player.currentTime().seconds }, cues: cues)
                     }
                 }
             } else {
@@ -70,15 +102,15 @@ struct PlayerScreen: View {
             cues = loaded?.cues ?? []
         }
         .onDisappear { session.stop() }
-        .onExitCommand { dismiss() }
+        .onExitCommand { if session.local == nil { dismiss() } }
     }
 }
 
 private struct SystemPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
     let qualities: [PlaybackQuality]
-    let selectedQuality: Int
-    let onSelect: (Int) -> Void
+    let selectedQuality: PlaybackQuality
+    let onSelect: (PlaybackQuality) -> Void
     let hasSubtitles: Bool
     let subtitlesEnabled: Bool
     let onToggleSubtitles: () -> Void
@@ -102,9 +134,9 @@ private struct SystemPlayer: UIViewControllerRepresentable {
             let actions = qualities.map { quality in
                 UIAction(
                     title: quality.title,
-                    state: quality.height == selectedQuality ? .on : .off
+                    state: quality == selectedQuality ? .on : .off
                 ) { _ in
-                    onSelect(quality.height)
+                    onSelect(quality)
                 }
             }
             menus.append(UIMenu(title: "清晰度", children: actions))
@@ -122,10 +154,11 @@ private struct SystemPlayer: UIViewControllerRepresentable {
 
 @MainActor
 private final class CinemaSession: ObservableObject {
+    @Published private(set) var local: LocalDecoder?
     @Published private(set) var player: AVPlayer?
     @Published private(set) var error: String?
     @Published private(set) var qualities: [PlaybackQuality] = []
-    @Published private(set) var selectedQuality = 0
+    @Published private(set) var selectedQuality: PlaybackQuality = .system
 
     private var resource: MovieAsset?
     private var stream: (any MovieStream)?
@@ -138,14 +171,11 @@ private final class CinemaSession: ObservableObject {
     private var save: ((Double, Double) -> Void)?
     private var prepared = false
     private var retryStart: Double?
-    private var preferredQuality: Int?
+    private var preferredQuality: PlaybackQuality?
     private var loadStart: Double = 0
     private var loadTask: Task<Void, Never>?
-    private var autoFallbackTried = false
-
-    private enum DirectCompatibility {
-        case supported, hinted, unsupported
-    }
+    private var loadingAutoplay = true
+    private var fallingBack = false
 
     func start(choice: PlaybackChoice, server: TVServer, save: @escaping (Double, Double) -> Void) async {
         stop()
@@ -162,82 +192,95 @@ private final class CinemaSession: ObservableObject {
             let heights = segments.map {
                 MovieHLSServer.availableHeights(shortSide: $0.videoInfo.shortSide)
             } ?? []
-            let isMKV = choice.movie.container == "mkv"
-            let canTranscode = !heights.isEmpty
-            var compatibility = DirectCompatibility.supported
+            var useLocal = container == "mkv" || DirectPlaybackPolicy.prefersLocalDecoder(path: choice.movie.path)
             var directResource: MovieAsset?
-            if !isMKV, segments != nil {
-                let probe = MovieAsset(stream: stream, fileExtension: choice.movie.container)
-                let unsupported = await probe.directPlaybackUnsupported()
-                let hint = DirectPlaybackPolicy.prefersTranscoding(path: choice.movie.path)
-                if unsupported || hint {
-                    probe.cancel()
-                    compatibility = unsupported ? .unsupported : .hinted
-                } else {
-                    directResource = probe
-                }
+            if !useLocal {
+                let probe = MovieAsset(stream: stream, fileExtension: container)
+                useLocal = await probe.directPlaybackUnsupported()
+                if useLocal { probe.cancel() } else { directResource = probe }
                 try Task.checkCancellation()
             }
-            var options: [PlaybackQuality] = []
-            if !isMKV && (compatibility != .unsupported || !canTranscode) {
-                options.append(PlaybackQuality(height: 0, title: "原画"))
-            }
-            options.append(contentsOf: heights.map { PlaybackQuality(height: $0, title: "\($0)p") })
+            let options = PlaybackQuality.options(localOnly: useLocal, heights: heights)
             qualities = options
-            let hlsInitial = heights.first { $0 <= MovieHLSServer.preferredMaxHeight } ?? heights.last ?? 0
-            let initial = isMKV || (compatibility != .supported && canTranscode) ? hlsInitial : 0
-            let quality = preferredQuality.flatMap { value in
-                options.contains { $0.height == value } ? value : nil
-            } ?? initial
+            let quality = preferredQuality.flatMap { options.contains($0) ? $0 : nil } ?? options[0]
             selectedQuality = quality
             preferredQuality = quality
-            autoFallbackTried = false
-            if quality != 0 {
+            if quality != .system {
                 directResource?.cancel()
                 directResource = nil
             }
             try await load(quality: quality, start: retryStart ?? choice.start, autoplay: true,
                            directResource: directResource)
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled { fail(error) }
         }
     }
 
-    func selectQuality(_ quality: Int) {
-        guard quality != selectedQuality,
-              qualities.contains(where: { $0.height == quality }) else { return }
-        let current = player?.currentTime().seconds ?? .nan
-        let start = current.isFinite && current > 0 ? current : (retryStart ?? 0)
-        let autoplay = !prepared || (player?.timeControlStatus ?? .paused) != .paused
+    func begin(_ decoder: LocalDecoder) {
+        guard decoder === local else { return }
+        decoder.begin(checkpoint: { [weak self] time, duration in
+            self?.save?(time, duration)
+        }, failure: { [weak self, weak decoder] in
+            guard let self, let decoder, self.local === decoder else { return }
+            self.fail(TVMessage("本地解码失败，请检查网络、文件编码或服务器转码能力。"))
+        })
+    }
+
+    private var position: Double {
+        let time = local?.elapsed ?? player?.currentTime().seconds ?? .nan
+        return time.isFinite && time > 0 ? time : loadStart
+    }
+
+    private var shouldPlay: Bool {
+        if let local { return !local.paused }
+        return prepared ? player?.timeControlStatus != .paused : loadingAutoplay
+    }
+
+    func selectQuality(_ quality: PlaybackQuality) {
+        guard quality != selectedQuality, qualities.contains(quality) else { return }
+        switchTo(quality, start: position, autoplay: shouldPlay)
+    }
+
+    private func switchTo(_ quality: PlaybackQuality, start: Double, autoplay: Bool) {
         checkpoint()
         preferredQuality = quality
         selectedQuality = quality
         loadTask?.cancel()
         loadTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             do {
                 try await self.load(quality: quality, start: start, autoplay: autoplay)
-            } catch is CancellationError {
-                // A newer quality selection superseded this load.
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
+                self.fail(error)
             }
         }
     }
 
-    private func load(quality: Int, start: Double, autoplay: Bool,
+    private func load(quality: PlaybackQuality, start: Double, autoplay: Bool,
                       directResource: MovieAsset? = nil) async throws {
         checkpoint()
         detach()
         error = nil
         loadStart = start
+        loadingAutoplay = autoplay
+        fallingBack = false
         let newResource: MovieAsset
-        if quality > 0 {
+        switch quality {
+        case .original:
+            guard let stream else { throw TVMessage("视频尚未准备好。") }
+            let decoder = try await LocalDecoder(stream: stream, container: container, start: start, autoplay: autoplay)
+            if Task.isCancelled {
+                decoder.stop()
+                throw CancellationError()
+            }
+            local = decoder
+            return
+        case .transcode(let height):
             directResource?.cancel()
             guard let segments else { throw TVMessage("无法读取视频分段信息。") }
-            newResource = try await MovieAsset(segments: segments, start: start, height: quality)
-        } else {
+            newResource = try await MovieAsset(segments: segments, start: start, height: height)
+        case .system:
             guard let stream else { throw TVMessage("视频尚未准备好。") }
             newResource = directResource ?? MovieAsset(stream: stream, fileExtension: container)
         }
@@ -288,44 +331,29 @@ private final class CinemaSession: ObservableObject {
     }
 
     private func checkpoint() {
-        if prepared, let item = player?.currentItem {
+        if let local, local.duration > 0 {
+            save?(local.elapsed, local.duration)
+        } else if prepared, let item = player?.currentItem {
             save?(item.currentTime().seconds, item.duration.seconds)
         }
     }
 
     private func fail(_ cause: Error?) {
-        if selectedQuality == 0, !autoFallbackTried, segments != nil,
-           let quality = Self.fallbackHeight(in: qualities) {
-            autoFallbackTried = true
-            let current = player?.currentTime().seconds ?? .nan
-            let time = current.isFinite && current > 0 ? current : loadStart
-            selectedQuality = quality
-            preferredQuality = quality
-            loadTask?.cancel()
-            loadTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    try await self.load(quality: quality, start: time, autoplay: true)
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    self.error = error.localizedDescription
-                }
-            }
+        guard !fallingBack else { return }
+        if let next = selectedQuality.fallback(in: qualities), qualities.contains(next) {
+            fallingBack = true
+            switchTo(next, start: position, autoplay: local.map { !$0.paused } ?? loadingAutoplay)
             return
         }
-        let current = player?.currentTime().seconds ?? .nan
-        let time = current.isFinite && current > 0 ? current : loadStart
+        let time = position
         if time.isFinite && time > 0 { retryStart = time }
         stop()
         error = cause?.localizedDescription ?? "请检查服务器连接和影片编码，或重新扫描影片库。"
     }
 
-    private static func fallbackHeight(in qualities: [PlaybackQuality]) -> Int? {
-        let heights = qualities.map(\.height).filter { $0 > 0 }
-        return heights.first { $0 <= MovieHLSServer.preferredMaxHeight } ?? heights.last
-    }
-
     private func detach() {
+        local?.stop()
+        local = nil
         prepared = false
         observation = nil
         if let failure { NotificationCenter.default.removeObserver(failure) }
@@ -347,7 +375,8 @@ private final class CinemaSession: ObservableObject {
         stream = nil
         segments = nil
         qualities = []
-        selectedQuality = 0
+        fallingBack = false
+        selectedQuality = .system
         save = nil
         container = ""
         title = ""

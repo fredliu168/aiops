@@ -22,7 +22,7 @@ protocol MovieStream: Sendable {
     var total: Int64 { get }
     /// Return the next min(4 MiB, total - offset) bytes.
     func read(offset: Int64) async throws -> Data
-    /// Present when the container needs server-side transcoding before AVPlayer can read it.
+    /// Optional server transcoding for manual quality selection and decoder fallback.
     var videoSegments: (any VideoSegmentSource)? { get }
 }
 

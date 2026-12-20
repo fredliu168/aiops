@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 enum DirectPlaybackPolicy {
     private static let hints = ["HEVC", "H265", "H.265", "X265", "DTS", "TRUEHD", "HEV1"]
 
-    static func prefersTranscoding(path: String) -> Bool {
+    static func prefersLocalDecoder(path: String) -> Bool {
         let name = (path as NSString).lastPathComponent.uppercased()
         return hints.contains { name.contains($0) }
     }
@@ -54,8 +54,7 @@ final class MovieAsset {
 
     /// Some MP4s use codecs AVPlayer can open as tracks but cannot render
     /// (for example HEVC tagged `hev1` or DTS-HD audio), leaving a black
-    /// screen with no sound. When the server offers HLS segments, callers
-    /// should switch these files to transcoded playback.
+    /// screen with no sound. Route these to the local decoder before considering HLS.
     func directPlaybackUnsupported() async -> Bool {
         let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
         let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []

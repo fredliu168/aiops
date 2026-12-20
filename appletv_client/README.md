@@ -1,12 +1,12 @@
 # 星巡影院 · Apple TV
 
-原生 SwiftUI 客户端，支持 tvOS 17 及以上。用遥控器浏览海报、按类型筛选，在影片详情页查看简介和同类型影片，再选择由系统播放器直接播放远端文件。使用现有星巡服务的加密接口，无需在服务器安装独立的影视库服务。
+原生 SwiftUI 客户端，支持 tvOS 17 及以上。用遥控器浏览海报、按类型筛选，在影片详情页查看简介和同类型影片，再选择播放原画或服务器转码版本。使用现有星巡服务的加密接口，无需在服务器安装独立的影视库服务。
 
 ![星巡影院在 tvOS 模拟器中的示例片库](Preview/Library.png)
 
 ## 在 Apple TV 上运行
 
-1. 用安装了 tvOS SDK 的 Xcode 打开 [XingxunTV.xcodeproj](XingxunTV.xcodeproj)，选择 XingxunTV 方案和一台 Apple TV 模拟器，按 ⌘R 运行。已包含工程文件，无需先安装依赖。
+1. 首次构建前在 `appletv_client` 目录执行 `./Tools/setup-vlc.sh`，下载并验证 TVVLCKit。然后用安装了 tvOS SDK 的 Xcode 打开 [XingxunTV.xcodeproj](XingxunTV.xcodeproj)，选择 XingxunTV 方案和一台 Apple TV 模拟器，按 ⌘R 运行。已包含工程文件，无需先安装依赖。
 2. 安装到真机时，在 Signing & Capabilities 里选择自己的开发团队，按需更换 Bundle Identifier。选择已与 Xcode 配对的 Apple TV 运行。
 3. 点击「连接服务器」，填写星巡 HTTPS 服务地址、64 位十六进制连接密钥及影片目录。可通过 Apple TV 的 iPhone 键盘输入长密钥。地址支持反向代理前缀，例如 `https://media.example.com/xingxun`。HTTP 只用于本机回环调试。请确保 Apple TV 能直接访问填写的地址，并在首次连接局域网时允许访问。
 4. 影片目录相对于服务端 `FILE_ROOT`。填 `Movies` 扫描该目录及其子目录，留空则扫描整个工作区。优先选择专门的影片目录。连接信息保存在本机钥匙串。设置中的「移除服务器」会清除当前连接、缓存的影片目录和该片库在本机的观看进度。
@@ -50,7 +50,7 @@ Movies/
         海岸线.S01E01.m4v
 ```
 
-- 识别 MP4、MOV、M4V 和 MKV。MP4、MOV、M4V 默认读取原画；如果原画使用设备无法直接播放的编码（例如 HEVC 的 `hev1` 标记或 DTS 音轨），且服务端返回转码信息，会自动切换到服务端转码并显示在「清晰度」菜单中。服务端返回转码信息时，其他 MP4、MOV、M4V 也可以在「清晰度」菜单中手动切换档位。MKV 由服务端按需转码为 HLS，需要带 libx264、AAC 编码器的 FFmpeg 和 ffprobe，默认选择不高于 480p 的档位，可在播放器的「清晰度」菜单中切换。MKV 没有内嵌海报或视频帧预览，请提供同名海报或通过 TMDB 在线匹配。支持进度拖动、暂停、继续观看和从头播放。超过 10 GiB 的影片需要支持流式下载令牌的新版星巡服务。
+- 识别 MP4、MOV、M4V 和 MKV。播放超过 10 GiB 的影片需要支持流式下载令牌的星巡服务。MKV 封面请使用同名海报、服务端缓存或 TMDB。
 - 在影片库中选中海报会先进入影片详情，显示年份、类型、文件和简介信息；可以在详情页点击「播放」「继续播放」或「从头播放」。详情页下方会列出共享类型最多的其他影片，向下选中后进入该片详情，再选择播放。
 - 自动跳过隐藏条目和符号链接。优先使用同名海报或 `-poster`，也会识别 `poster`、`folder`、`cover`、`fanart`、`backdrop`。建议海报使用竖版 JPEG，宽幅背景使用 16:9 的 JPEG。缺少海报时会尝试读取内嵌图片、提取视频帧，最后才显示片名占位。
 - 支持同名 UTF-8 NFO、单片文件夹的 `movie.nfo` 和剧集的 `tvshow.nfo`。单个 NFO 上限 512 KiB，远程链接不会从 NFO 中自动加载。
@@ -67,6 +67,13 @@ Movies/
   <plot>一支探险队在陌生星系中寻找回家的路。</plot>
 </movie>
 ```
+
+## 原画与转码
+
+- 兼容的 MP4、MOV、M4V 默认用系统播放器。MKV、文件名带有 HEVC 或 DTS 等提示的影片和系统探测不兼容的文件默认使用 TVVLCKit 本地解封装、解码。两种原画模式均从 NAS 按需读取文件，不要求服务器安装 FFmpeg。
+- 本地播放优先使用 VideoToolbox，具体能否硬解取决于设备和片源。DTS、TrueHD 在设备上解码，未实现音频源码直通。本地解码通过仅绑定回环地址的临时 HTTP 服务读取原始字节，每次最多预读下一块，复用最近四个 4 MiB 数据块。关闭播放器后会释放连接和缓存。
+- 本地播放时按遥控器播放键暂停或继续。进度条获得焦点时左右跳转，连续操作会加大步长。向下可选音轨、内嵌或外挂字幕，以及可用的清晰度。切换清晰度会保留播放位置。
+- 系统播放失败时尝试本地解码。本地解码失败或长时间无进展且 NAS 提供转码时，自动切到 HLS，优先选择不高于 480p 的档位。也可在「清晰度」中手动选择。转码需要服务器安装 ffprobe 和带 libx264、AAC 编码器的 FFmpeg。当前 HLS 仅含第一条音轨，转码后不含内嵌字幕，仍可显示外挂字幕。
 
 ## 可选的在线匹配
 
@@ -108,13 +115,18 @@ node site-sync.mjs --config "$HOME/Library/Application Support/Xingxun/site-sync
 2. 影片所在目录的同名外挂字幕，支持 SRT、ASS、SSA 和 WebVTT，例如 `电影.mkv` 对应的 `电影.srt`、`电影.zh.srt`、`电影.chs&eng.ass`。优先选择简体中文或中英双语版本。
 3. 通过 [The Subtitle Database](https://thesubtitledb.org) 按 IMDb 编号、TMDB 编号、发布名和片名自动下载匹配字幕。逐种语言查询，优先中文和双语字幕；下载结果会转换为 WebVTT 并缓存到服务端 `.xingxun/subtitles`，之后直接从 NAS 读取。Mac 上的同步工具也会在后台提前为影片补上这份缓存。
 
-字幕默认显示，可在播放器菜单的「字幕」中关闭或重新打开。在线查询只发送片名、年份、文件名、IMDb 和 TMDB 编号，不会发送服务器地址或连接密钥。没有网络、服务端不可写或找不到匹配时不会显示字幕，也不影响播放。MKV 内嵌字幕暂不读取；需要字幕时请使用同名外挂字幕或在线下载。
+字幕默认显示，可在播放器菜单的「字幕」中关闭或重新打开。在线查询只发送片名、年份、文件名、IMDb 和 TMDB 编号，不会发送服务器地址或连接密钥。没有网络、服务端不可写或找不到匹配时不会显示字幕，也不影响播放。本地解码时，可在「字幕」菜单改选内嵌轨道，避免内嵌和外挂字幕同时显示。
 
 ## 开发
 
-使用 Swift、SwiftUI、AVKit 和 CryptoKit。工程清单在 [project.yml](project.yml)，新增文件后可用 XcodeGen 重新生成工程，并同步提交工程文件。可从 Xcode 用 ⌘U 运行测试，或指定本机可用的模拟器。
+使用 Swift、SwiftUI、AVKit、CryptoKit 和 [TVVLCKit 3.7.3](https://code.videolan.org/videolan/VLCKit)。[安装脚本](Tools/setup-vlc.sh)从 VideoLAN 下载官方动态框架，核对 SHA-256 后解压到 Git 忽略的 `.build` 目录。清理该目录后需重新运行脚本。[许可文本](Resources/TVVLCKit-LICENSE.txt)随应用打包。
+
+`Tests/Fixtures/tracks.mkv` 为 FFmpeg 生成的 9 秒测试片，仅含色块图形、静音 DTS 和 TrueHD 音轨及一条 SubRip 字幕，仅打包进测试目标。
+
+工程清单在 [project.yml](project.yml)，新增文件后可用 XcodeGen 重新生成工程，并同步提交工程文件。可从 Xcode 用 ⌘U 运行测试，或指定本机可用的模拟器。
 
 ```sh
+./Tools/setup-vlc.sh
 xcodegen generate
 xcodebuild -project XingxunTV.xcodeproj -scheme XingxunTV \
   -destination 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation) (at 1080p)' test

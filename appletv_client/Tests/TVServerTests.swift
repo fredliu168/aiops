@@ -153,6 +153,13 @@ final class TVServerTests: XCTestCase {
         }
     }
 
+    func testMatroskaWithoutServerTranscodingCanReadOriginal() async throws {
+        let file = try await server("original.invalid").stream(path: "movie.mkv")
+        XCTAssertNil(file.videoSegments)
+        let tail = try await file.read(offset: file.total - 4)
+        XCTAssertEqual(tail, Data([1, 2, 3, 4]))
+    }
+
     func testMatroskaProbeAndSegmentsUseTheStreamToken() async throws {
         let stream = try await server().stream(path: "movie.mkv")
         let segments = try XCTUnwrap(stream.videoSegments)
@@ -303,7 +310,7 @@ private final class LibraryProtocol: URLProtocol, @unchecked Sendable {
             XCTAssertEqual(file["direction"] as? String, "download")
             XCTAssertTrue(["movie.mp4", "movie.mkv"].contains(path))
             XCTAssertEqual(file["stream"] as? Bool, true)
-            result = ["token": path == "movie.mkv" ? mkvTicket : ticket]
+            result = ["token": path == "movie.mkv" && host != "original.invalid" ? mkvTicket : ticket]
         default:
             XCTAssertEqual(operation["op"] as? String, "page")
             XCTAssertEqual(operation["hide_hidden"] as? Bool, true)

@@ -3,15 +3,15 @@ import SwiftUI
 
 /// AVPlayer has no easy way to attach a standalone WebVTT file to a direct or
 /// transcoded movie, so draw the active cue above the video and read the
-/// player's clock directly. It never receives focus, keeping the system
+/// active decoder's clock directly. It never receives focus, keeping the system
 /// transport controls usable.
 struct SubtitleOverlay: View {
-    let player: AVPlayer
+    let clock: () -> Double
     let cues: [SubtitleCue]
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-            if let cue = SubtitleParser.cue(at: player.currentTime().seconds, in: cues) {
+            if let cue = SubtitleParser.cue(at: clock(), in: cues) {
                 Text(cue.text)
                     .font(.system(size: 38, weight: .semibold))
                     .foregroundStyle(.white)

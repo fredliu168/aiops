@@ -1,6 +1,8 @@
 import AVFoundation
 import Foundation
 import XCTest
+import UIKit
+import SwiftUI
 @testable import XingxunTV
 
 private let blockSize: Int64 = 4 * 1024 * 1024
@@ -34,11 +36,11 @@ private actor SampleStream: MovieStream {
 }
 
 final class PlaybackTests: XCTestCase {
-    func testKnownUnsupportedMediaNamesPreferServerTranscoding() {
-        XCTAssertTrue(DirectPlaybackPolicy.prefersTranscoding(
+    func testKnownUnsupportedMediaNamesPreferLocalDecoding() {
+        XCTAssertTrue(DirectPlaybackPolicy.prefersLocalDecoder(
             path: "Movies/The.Odyssey.2026.2160p.UHD.BluRay.HEVC.DTS.中英字幕.mp4"))
-        XCTAssertTrue(DirectPlaybackPolicy.prefersTranscoding(path: "Movies/Film.x265.mkv"))
-        XCTAssertFalse(DirectPlaybackPolicy.prefersTranscoding(
+        XCTAssertTrue(DirectPlaybackPolicy.prefersLocalDecoder(path: "Movies/Film.x265.mkv"))
+        XCTAssertFalse(DirectPlaybackPolicy.prefersLocalDecoder(
             path: "Movies/Avatar.The.Way.of.Water.2022.1080p.mp4"))
     }
 
@@ -222,5 +224,133 @@ private actor VideoFixture: VideoSegmentSource {
     func segment(height: Int, index: Int) async throws -> Data {
         requests.append((height, index))
         return data
+    }
+}
+
+private struct MatroskaFixture: MovieStream {
+    let bytes: Data
+    var total: Int64 { Int64(bytes.count) }
+    func read(offset: Int64) async throws -> Data {
+        bytes.dropFirst(Int(offset)).prefix(Int(blockSize))
+    }
+}
+
+extension PlaybackTests {
+    func testQualityFallbackDoesNotLoop() {
+        let all = PlaybackQuality.options(localOnly: false, heights: [1080, 720, 480, 360])
+        XCTAssertEqual(all.first, .system)
+        XCTAssertEqual(PlaybackQuality.system.fallback(in: all), .original)
+        XCTAssertEqual(PlaybackQuality.original.fallback(in: all), .transcode(480))
+        XCTAssertNil(PlaybackQuality.transcode(480).fallback(in: all))
+        let local = PlaybackQuality.options(localOnly: true, heights: [])
+        XCTAssertEqual(local, [.original])
+        XCTAssertNil(PlaybackQuality.original.fallback(in: local))
+    }
+
+    func testRangesForLargeOriginals() {
+        let size: Int64 = 13_810_000_000
+        func range(_ value: String) -> Range<Int64>? {
+            MovieRange(headers: ["rAnGe: bytes=\(value)"], total: size)?.bytes
+        }
+        XCTAssertEqual(range("-256"), (size - 256)..<size)
+        XCTAssertEqual(range("12000000000-"), 12_000_000_000..<size)
+        XCTAssertEqual(range("0-9223372036854775807"), 0..<size)
+        XCTAssertEqual(range("3-3"), 3..<4)
+        for value in ["-", "-0", "0-1,3-5", "20-9", "1--2", "13810000000-", "x-"] {
+            XCTAssertNil(range(value))
+        }
+        XCTAssertNil(MovieRange(headers: ["Range: bytes=0-1", "Range: bytes=3-4"], total: size))
+    }
+
+    func testOriginalHTTPSeekAndHead() async throws {
+        let source = SampleStream(total: 13_810_000_000)
+        let proxy = try OriginalStream(stream: source, container: "mkv")
+        defer { proxy.close() }
+        let url = try await proxy.start()
+        XCTAssertEqual(url.host, "127.0.0.1")
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        let (head, response) = try await URLSession.shared.data(for: request)
+        XCTAssertTrue(head.isEmpty)
+        XCTAssertEqual(response.expectedContentLength, source.total)
+        let reads = await source.reads
+        XCTAssertTrue(reads.isEmpty)
+        request.httpMethod = "GET"
+        request.setValue("bytes=-4096", forHTTPHeaderField: "Range")
+        let (bytes, partial) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((partial as? HTTPURLResponse)?.statusCode, 206)
+        XCTAssertEqual(bytes.count, 4096)
+        XCTAssertEqual(bytes.last, 255)
+        request.setValue("bytes=13810000000-", forHTTPHeaderField: "Range")
+        let (_, invalid) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((invalid as? HTTPURLResponse)?.statusCode, 416)
+        let (_, unknown) = try await URLSession.shared.data(from: url.appendingPathComponent("other"))
+        XCTAssertEqual((unknown as? HTTPURLResponse)?.statusCode, 404)
+    }
+
+    func testOriginalPrefetchCrossesBlocksAndReusesBytes() async throws {
+        let source = SampleStream(total: 4 * blockSize)
+        let proxy = try OriginalStream(stream: source, container: "mp4")
+        defer { proxy.close() }
+        var request = URLRequest(url: try await proxy.start())
+        request.setValue("bytes=0-4194335", forHTTPHeaderField: "Range")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual(data.count, Int(blockSize) + 32)
+        XCTAssertEqual(data[Int(blockSize) - 1], 255)
+        request.setValue("bytes=4194300-4194310", forHTTPHeaderField: "Range")
+        let (replayed, _) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual(replayed, data[4194300...4194310])
+        let offsets = await source.reads
+        XCTAssertEqual(offsets, [0, blockSize])
+    }
+
+    @MainActor
+    func testOriginalHEVCWithTracks() async throws {
+        let bundle = Bundle(for: PlaybackTests.self)
+        let url = try XCTUnwrap(bundle.url(forResource: "tracks", withExtension: "mkv"))
+        let movie = MatroskaFixture(bytes: try Data(contentsOf: url))
+        let decoder = try await LocalDecoder(stream: movie, container: "mkv", start: 0, autoplay: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let screen = UIHostingController(rootView: LocalPlayerView(
+            decoder: decoder, title: "本地原画测试", cues: [], captionsEnabled: .constant(true),
+            qualities: [.original, .transcode(480)], select: { _ in }, close: {}
+        ).ignoresSafeArea())
+        window.rootViewController = screen
+        window.isHidden = false
+        defer {
+            decoder.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        var failed = false
+        decoder.begin(checkpoint: { _, _ in }, failure: { failed = true })
+        let deadline = Date().addingTimeInterval(14)
+        while !failed && Date() < deadline && (decoder.elapsed < 0.2 || decoder.audio.count < 2 || !decoder.hasVideo) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertFalse(failed)
+        XCTAssertTrue(decoder.hasVideo)
+        XCTAssertTrue(decoder.surface.window === window)
+        XCTAssertGreaterThan(decoder.surface.bounds.width, 0)
+        XCTAssertEqual(decoder.audio.count, 2)
+        XCTAssertGreaterThan(decoder.duration, 8)
+        let track = try XCTUnwrap(decoder.audio.first { $0.id != decoder.audioID })
+        let subtitle = try XCTUnwrap(decoder.subtitles.first)
+        decoder.toggle()
+        XCTAssertTrue(decoder.paused)
+        decoder.toggle()
+        XCTAssertFalse(decoder.paused)
+        decoder.selectAudio(track.id)
+        decoder.selectSubtitle(subtitle.id)
+        decoder.seek(to: 4)
+        try await Task.sleep(for: .milliseconds(1600))
+        XCTAssertEqual(decoder.audioID, track.id)
+        XCTAssertEqual(decoder.subtitleID, subtitle.id)
+        XCTAssertGreaterThan(decoder.elapsed, 4)
+        decoder.selectSubtitle(-1)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(decoder.subtitleID, -1)
+        XCTAssertFalse(failed)
     }
 }

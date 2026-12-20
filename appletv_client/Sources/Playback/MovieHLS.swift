@@ -11,16 +11,11 @@ final class MovieHLSServer: @unchecked Sendable {
     static let preferredMaxHeight = 480
     private static let allowedHeights = [240, 360, 480, 720, 1080, 1440]
 
-    private let listener: NWListener
-    private let queue = DispatchQueue(label: "xingxun.hls")
+    private let http: LoopbackHTTP
     private let durationMs: Int
     private let height: Int
     private let segmentCount: Int
     private let cache: HLSSegmentCache
-    private let lock = NSLock()
-    private var connections: [ObjectIdentifier: NWConnection] = [:]
-    private var closed = false
-    private var started = false
 
     /// Heights the server can transcode for a source of this size, best first.
     static func availableHeights(shortSide: Int) -> [Int] {
@@ -42,47 +37,20 @@ final class MovieHLSServer: @unchecked Sendable {
         let heights = Self.availableHeights(shortSide: info.shortSide)
         let selected = requestedHeight.flatMap { heights.contains($0) ? $0 : nil }
             ?? Self.preferredHeight(shortSide: info.shortSide)
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
-        listener = try NWListener(using: parameters, on: .any)
+        http = try LoopbackHTTP()
         durationMs = info.durationMs
         height = selected
         segmentCount = (info.durationMs + Self.segmentSeconds * 1000 - 1) / (Self.segmentSeconds * 1000)
         cache = HLSSegmentCache(source: segments, height: height)
-        listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
     }
 
     deinit { close() }
 
     func start(startMs: Int?) async throws -> URL {
-        guard !beginStart() else { throw URLError(.cannotConnectToHost) }
-
-        let port = try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<NWEndpoint.Port, Error>) in
-            let ready = ReadyGate(continuation)
-            listener.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .ready:
-                    if let port = self?.listener.port {
-                        ready.resume(.success(port))
-                    } else {
-                        ready.resume(.failure(URLError(.cannotConnectToHost)))
-                    }
-                case .failed(let error):
-                    ready.resume(.failure(error))
-                case .cancelled:
-                    ready.resume(.failure(CancellationError()))
-                default:
-                    break
-                }
-            }
-            listener.start(queue: queue)
+        var components = try await http.start { [weak self] connection, url, head, _ in
+            await self?.serve(connection, components: url, isHead: head)
         }
         let start = startMs.flatMap { $0 > 0 && $0 < durationMs ? $0 : nil }
-        var components = URLComponents()
-        components.scheme = "http"
-        components.host = "127.0.0.1"
-        components.port = Int(port.rawValue)
         components.path = "/index.m3u8"
         if let start { components.queryItems = [URLQueryItem(name: "start", value: String(start))] }
         guard let url = components.url else { throw URLError(.badURL) }
@@ -90,150 +58,35 @@ final class MovieHLSServer: @unchecked Sendable {
     }
 
     func close() {
-        let (alreadyClosed, open) = takeConnectionsToClose()
-        guard !alreadyClosed else { return }
-        listener.cancel()
-        for connection in open { connection.cancel() }
+        http.close()
         let cache = cache
         Task { await cache.cancel() }
     }
 
-    private func beginStart() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        let unavailable = started || closed
-        started = true
-        return unavailable
-    }
-
-    private func takeConnectionsToClose() -> (alreadyClosed: Bool, open: [NWConnection]) {
-        lock.lock()
-        defer { lock.unlock() }
-        if closed { return (true, []) }
-        closed = true
-        let open = Array(connections.values)
-        connections.removeAll()
-        return (false, open)
-    }
-
-    private var isClosed: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return closed
-    }
-
-    private func accept(_ connection: NWConnection) {
-        lock.lock()
-        if closed {
-            lock.unlock()
-            connection.cancel()
-            return
-        }
-        connections[ObjectIdentifier(connection)] = connection
-        lock.unlock()
-        connection.stateUpdateHandler = { [weak self] state in
-            switch state {
-            case .failed, .cancelled: self?.remove(connection)
-            default: break
-            }
-        }
-        connection.start(queue: queue)
-        Task { [weak self] in
-            guard let self else {
-                connection.cancel()
+    private func serve(_ connection: NWConnection, components: URLComponents, isHead: Bool) async {
+        let path = components.path
+        if path == "/index.m3u8" {
+            let start = components.queryItems?.first { $0.name == "start" }?.value.flatMap { Int($0) }
+            await LoopbackHTTP.respond(connection, status: "200 OK", contentType: "application/vnd.apple.mpegurl",
+                          body: playlist(startMs: start), isHead: isHead)
+        } else if path.hasPrefix("/seg/") && path.hasSuffix(".ts") {
+            guard let index = Int(path.dropFirst(5).dropLast(3)),
+                  index >= 0, index < segmentCount else {
+                await LoopbackHTTP.respondError(connection, status: "404 Not Found")
                 return
             }
-            await self.serve(connection)
-            self.remove(connection)
-            connection.cancel()
-        }
-    }
-
-    private func remove(_ connection: NWConnection) {
-        lock.lock()
-        connections.removeValue(forKey: ObjectIdentifier(connection))
-        lock.unlock()
-    }
-
-    private func serve(_ connection: NWConnection) async {
-        do {
-            let request = try await readRequest(connection)
-            guard !isClosed else { return }
-            guard let end = request.range(of: Data("\r\n\r\n".utf8))?.lowerBound,
-                  let head = String(data: request[..<end], encoding: .utf8),
-                  let line = head.components(separatedBy: "\r\n").first else {
-                await respondError(connection, status: "400 Bad Request")
+            do {
+                let body = try await cache.get(index)
+                await LoopbackHTTP.respond(connection, status: "200 OK", contentType: "video/mp2t", body: body, isHead: isHead)
+            } catch is CancellationError {
                 return
+            } catch let error as URLError where error.code == .timedOut {
+                await LoopbackHTTP.respondError(connection, status: "504 Gateway Timeout")
+            } catch {
+                await LoopbackHTTP.respondError(connection, status: "502 Bad Gateway")
             }
-            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard parts.count >= 2 else {
-                await respondError(connection, status: "400 Bad Request")
-                return
-            }
-            let method = String(parts[0])
-            let target = String(parts[1])
-            guard method == "GET" || method == "HEAD" else {
-                await respondError(connection, status: "405 Method Not Allowed")
-                return
-            }
-            guard let components = URLComponents(string: target) else {
-                await respondError(connection, status: "400 Bad Request")
-                return
-            }
-            let path = components.path
-            let isHead = method == "HEAD"
-            if path == "/index.m3u8" {
-                let start = components.queryItems?.first { $0.name == "start" }?.value.flatMap { Int($0) }
-                await respond(connection, status: "200 OK", contentType: "application/vnd.apple.mpegurl",
-                              body: playlist(startMs: start), isHead: isHead)
-            } else if path.hasPrefix("/seg/") && path.hasSuffix(".ts") {
-                guard let index = Int(path.dropFirst(5).dropLast(3)),
-                      index >= 0, index < segmentCount else {
-                    await respondError(connection, status: "404 Not Found")
-                    return
-                }
-                do {
-                    let body = try await cache.get(index)
-                    guard !isClosed else { return }
-                    await respond(connection, status: "200 OK", contentType: "video/mp2t", body: body, isHead: isHead)
-                } catch is CancellationError {
-                    return
-                } catch let error as URLError where error.code == .timedOut {
-                    await respondError(connection, status: "504 Gateway Timeout")
-                } catch {
-                    await respondError(connection, status: "502 Bad Gateway")
-                }
-            } else {
-                await respondError(connection, status: "404 Not Found")
-            }
-        } catch {
-            // The player can close a probe or segment connection at any time.
-            connection.cancel()
-        }
-    }
-
-    private func readRequest(_ connection: NWConnection) async throws -> Data {
-        var data = Data()
-        let terminator = Data("\r\n\r\n".utf8)
-        while true {
-            let chunk = try await receive(connection, maximumLength: 8192)
-            guard !chunk.isEmpty else { throw URLError(.networkConnectionLost) }
-            data.append(chunk)
-            if data.range(of: terminator) != nil { return data }
-            if data.count > 16 * 1024 { throw URLError(.badServerResponse) }
-        }
-    }
-
-    private func receive(_ connection: NWConnection, maximumLength: Int) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: maximumLength) {
-                data, _, _, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: data ?? Data())
-                }
-            }
+        } else {
+            await LoopbackHTTP.respondError(connection, status: "404 Not Found")
         }
     }
 
@@ -256,48 +109,6 @@ final class MovieHLSServer: @unchecked Sendable {
         }
         lines.append("#EXT-X-ENDLIST")
         return Data((lines.joined(separator: "\n") + "\n").utf8)
-    }
-
-    private func respond(_ connection: NWConnection, status: String, contentType: String,
-                         body: Data, isHead: Bool) async {
-        var head = "HTTP/1.1 \(status)\r\n"
-        head += "Content-Type: \(contentType)\r\n"
-        head += "Content-Length: \(body.count)\r\n"
-        head += "Cache-Control: no-store\r\n"
-        head += "Connection: close\r\n\r\n"
-        var payload = Data(head.utf8)
-        if !isHead { payload.append(body) }
-        await withCheckedContinuation { continuation in
-            connection.send(content: payload, completion: .contentProcessed { _ in
-                continuation.resume()
-            })
-        }
-        connection.cancel()
-    }
-
-    private func respondError(_ connection: NWConnection, status: String) async {
-        await respond(connection, status: status, contentType: "text/plain; charset=utf-8",
-                      body: Data(), isHead: false)
-    }
-}
-
-private final class ReadyGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<NWEndpoint.Port, Error>?
-
-    init(_ continuation: CheckedContinuation<NWEndpoint.Port, Error>) {
-        self.continuation = continuation
-    }
-
-    func resume(_ result: Result<NWEndpoint.Port, Error>) {
-        lock.lock()
-        let continuation = self.continuation
-        self.continuation = nil
-        lock.unlock()
-        switch result {
-        case .success(let port): continuation?.resume(returning: port)
-        case .failure(let error): continuation?.resume(throwing: error)
-        }
     }
 }
 

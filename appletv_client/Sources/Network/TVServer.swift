@@ -198,9 +198,6 @@ actor TVServer: LibrarySource {
     func stream(path: String) async throws -> any MovieStream {
         let file = try await open(path: path, stream: true)
         guard file.total > 0 else { throw ServerError("视频文件为空，无法播放。") }
-        if (path as NSString).pathExtension.lowercased() == "mkv", file.video == nil {
-            throw ServerError("无法读取 MKV 播放信息。请确认服务端已安装 FFmpeg 和 ffprobe，并升级到支持视频转码的版本。")
-        }
         return file
     }
 

@@ -16,6 +16,9 @@ targets:
     type: application
     platform: tvOS
     sources: [Sources, Resources]
+    dependencies:
+      - framework: .build/TVVLCKit-binary/TVVLCKit.xcframework
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xingxun.cinema.tv
@@ -36,6 +39,7 @@ targets:
       - path: Tests/Fixtures
         includes:
           - sample.ts
+          - tracks.mkv
         buildPhase: resources
     settings:
       base:
