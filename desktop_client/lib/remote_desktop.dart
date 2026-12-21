@@ -25,7 +25,11 @@ class RemoteDesktopSession extends ChangeNotifier {
   MacDesktopClient? get native => _native;
   bool get connected => _proxy != null || _native != null;
 
-  Future<void> start(DesktopProtocol type, int port) async {
+  Future<void> start(
+    DesktopProtocol type,
+    int port, {
+    MacDesktopSettings settings = const MacDesktopSettings(),
+  }) async {
     if (_closed || _busy || !secure || connected) {
       throw StateError('Invalid remote desktop session or port');
     }
@@ -37,7 +41,7 @@ class RemoteDesktopSession extends ChangeNotifier {
     notifyListeners();
     if (type.native) {
       try {
-        final client = await MacDesktopClient.connect(api);
+        final client = await MacDesktopClient.connect(api, settings: settings);
         if (_closed) {
           client.close();
           return;
@@ -95,6 +99,33 @@ class RemoteDesktopSession extends ChangeNotifier {
   }
 }
 
+class _MacDesktopResolution {
+  const _MacDesktopResolution(this.width, this.height);
+  final int width;
+  final int height;
+}
+
+const _macDesktopResolutions = <_MacDesktopResolution>[
+  _MacDesktopResolution(0, 0),
+  _MacDesktopResolution(2560, 1440),
+  _MacDesktopResolution(1920, 1080),
+  _MacDesktopResolution(1440, 0),
+  _MacDesktopResolution(1280, 720),
+  _MacDesktopResolution(960, 540),
+  _MacDesktopResolution(640, 360),
+];
+const _macDesktopFpsOptions = <int>[5, 8, 10, 15, 20, 30, 60];
+
+String _macResolutionLabel(_MacDesktopResolution resolution, bool en) {
+  if (resolution.width == 0) return en ? 'Display native' : '显示器原始分辨率';
+  if (resolution.height == 0) {
+    return en
+        ? '${resolution.width} wide (auto height)'
+        : '${resolution.width} 宽（高度自适应）';
+  }
+  return '${resolution.width} × ${resolution.height}';
+}
+
 class _DesktopDialog extends StatefulWidget {
   const _DesktopDialog(this.session);
   final RemoteDesktopSession session;
@@ -110,12 +141,42 @@ class _DesktopDialogState extends State<_DesktopDialog> {
   final username = TextEditingController();
   final password = TextEditingController();
   String? message;
+  MacDesktopSettings _macSettings = const MacDesktopSettings();
+
+  String get _macSettingsKey {
+    final profile = widget.session.api.profile;
+    return 'macDesktop.${profile.id}.${profile.origin}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadMacSettings());
+  }
+
   @override
   void dispose() {
     username.dispose();
     password.dispose();
     port.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadMacSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = MacDesktopSettings.decode(prefs.getString(_macSettingsKey));
+    if (saved == null || !mounted) return;
+    final knownResolution = _macDesktopResolutions.any(
+      (resolution) =>
+          resolution.width == saved.width && resolution.height == saved.height,
+    );
+    if (!knownResolution || !_macDesktopFpsOptions.contains(saved.fps)) return;
+    setState(() => _macSettings = saved);
+  }
+
+  Future<void> _saveMacSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_macSettingsKey, _macSettings.encode());
   }
 
   Future<void> connect(bool en) async {
@@ -137,7 +198,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
     setState(() => message = null);
     try {
       final user = username.text.trim();
-      await session.start(type, number);
+      await session.start(type, number, settings: _macSettings);
       try {
         if (!mounted || !session.connected) return;
         final secret = type.native ? '' : password.text;
@@ -168,6 +229,17 @@ class _DesktopDialogState extends State<_DesktopDialog> {
             return Text(en ? 'Connect via HTTPS first.' : '请先通过 HTTPS 连接服务器。');
           }
           final busy = s._busy || s.connected;
+          final selectedResolution = _macDesktopResolutions.indexWhere(
+            (resolution) =>
+                resolution.width == _macSettings.width &&
+                resolution.height == _macSettings.height,
+          );
+          final resolutionIndex = selectedResolution < 0
+              ? 3
+              : selectedResolution;
+          final fpsValue = _macDesktopFpsOptions.contains(_macSettings.fps)
+              ? _macSettings.fps
+              : 8;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -212,6 +284,111 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                     ),
                 ],
               ),
+              if (type.native) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: en ? 'Resolution' : '分辨率',
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            12,
+                            8,
+                            8,
+                            8,
+                          ),
+                          helperText: en
+                              ? 'Fit to this size; height follows the Mac display'
+                              : '按 Mac 显示器比例缩放到所选范围内',
+                          helperMaxLines: 2,
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<int>(
+                            value: resolutionIndex,
+                            isExpanded: true,
+                            isDense: true,
+                            items: [
+                              for (
+                                var i = 0;
+                                i < _macDesktopResolutions.length;
+                                i++
+                              )
+                                DropdownMenuItem<int>(
+                                  value: i,
+                                  child: Text(
+                                    _macResolutionLabel(
+                                      _macDesktopResolutions[i],
+                                      en,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (value) {
+                                    if (value == null) return;
+                                    final preset =
+                                        _macDesktopResolutions[value];
+                                    setState(
+                                      () => _macSettings = MacDesktopSettings(
+                                        width: preset.width,
+                                        height: preset.height,
+                                        fps: _macSettings.fps,
+                                      ),
+                                    );
+                                    unawaited(_saveMacSettings());
+                                  },
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: en ? 'Refresh rate' : '刷新率',
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            12,
+                            8,
+                            8,
+                            8,
+                          ),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<int>(
+                            value: fpsValue,
+                            isExpanded: true,
+                            isDense: true,
+                            items: [
+                              for (final value in _macDesktopFpsOptions)
+                                DropdownMenuItem<int>(
+                                  value: value,
+                                  child: Text('$value FPS'),
+                                ),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (value) {
+                                    if (value == null) return;
+                                    setState(
+                                      () => _macSettings = MacDesktopSettings(
+                                        width: _macSettings.width,
+                                        height: _macSettings.height,
+                                        fps: value,
+                                      ),
+                                    );
+                                    unawaited(_saveMacSettings());
+                                  },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               if (!type.native)
                 TextField(
                   controller: port,

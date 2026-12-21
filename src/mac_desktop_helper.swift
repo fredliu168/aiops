@@ -69,8 +69,17 @@ func clampInt(_ value: Int, _ low: Int, _ high: Int) -> Int {
 
 struct Options {
     var maxWidth = 1440
+    var maxHeight = 0
     var fps = 8
     var quality = 0.62
+}
+
+/// A zero limit means "no cap on this axis"; positive limits are clamped to
+/// the ranges the server validates so bad arguments cannot create a huge
+/// capture configuration.
+func sizeLimit(_ value: String, low: Int, high: Int) -> Int? {
+    guard let number = Int(value) else { return nil }
+    return number == 0 ? 0 : clampInt(number, low, high)
 }
 
 func parseOptions() -> Options {
@@ -82,9 +91,11 @@ func parseOptions() -> Options {
         let value = arguments[index + 1]
         switch key {
         case "--max-width":
-            if let number = Int(value) { options.maxWidth = clampInt(number, 320, 4096) }
+            if let number = sizeLimit(value, low: 320, high: 7680) { options.maxWidth = number }
+        case "--max-height":
+            if let number = sizeLimit(value, low: 240, high: 4320) { options.maxHeight = number }
         case "--fps":
-            if let number = Int(value) { options.fps = clampInt(number, 1, 30) }
+            if let number = Int(value) { options.fps = clampInt(number, 1, 60) }
         case "--quality":
             if let number = Double(value) {
                 options.quality = min(max(number, 0.2), 0.95)
@@ -288,7 +299,13 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         self.bounds = bounds
         let nativeWidth = max(1, Int((bounds.width * CGFloat(filter.pointPixelScale)).rounded()))
         let nativeHeight = max(1, Int((bounds.height * CGFloat(filter.pointPixelScale)).rounded()))
-        let scale = min(1.0, Double(options.maxWidth) / Double(nativeWidth))
+        var scale = 1.0
+        if options.maxWidth > 0 {
+            scale = min(scale, Double(options.maxWidth) / Double(nativeWidth))
+        }
+        if options.maxHeight > 0 {
+            scale = min(scale, Double(options.maxHeight) / Double(nativeHeight))
+        }
         // JPEG 4:2:0 encoders expect even dimensions on each axis.
         self.outputWidth = max(2, Int(Double(nativeWidth) * scale) & ~1)
         self.outputHeight = max(2, Int(Double(nativeHeight) * scale) & ~1)
@@ -309,6 +326,7 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             "pointWidth": bounds.width,
             "pointHeight": bounds.height,
             "displayID": Int(displayID),
+            "fps": options.fps,
             "screenCapture": true,
             "accessibility": AXIsProcessTrusted(),
         ]

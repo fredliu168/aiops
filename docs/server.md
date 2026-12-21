@@ -97,7 +97,10 @@ instance="$HOME/.local/share/xingxun"
 - **屏幕录制**：由 ScreenCaptureKit 采集主显示器画面。
 - **辅助功能**：允许 CGEvent 注入鼠标和键盘事件。缺少时仍可查看画面，但操作会被系统忽略。
 
-从终端启动服务时，授权对象通常是 Terminal 或 iTerm；通过 LaunchAgent 启动时则是运行服务的程序。授权后需要重新启动该程序和星巡服务，再在客户端选择「远程桌面 → MAC」连接。服务端可用 `MAC_DESKTOP_FPS`（默认 `8`）、`MAC_DESKTOP_MAX_WIDTH`（默认 `1440`）、`MAC_DESKTOP_QUALITY`（默认 `0.62`）调节带宽与清晰度。原生模式仅采集主显示器；服务端进程退出或断开连接时会结束对应会话并释放已按下的按键。该功能未在 Linux 服务端实现，Linux 主机仍使用 RDP 或 VNC。
+从终端启动服务时，授权对象通常是 Terminal 或 iTerm；通过 LaunchAgent 启动时则是运行服务的程序。
+
+> macOS 按代码签名识别 TCC 授权。默认的 ad-hoc 签名把权限绑定到每次构建都会变化的 cdhash，重新构建服务端后需要重新授权。构建后运行 `deploy/sign-macos-server.sh target/release/xingxun-aiops` 可以固定 identifier 的 designated requirement；再次构建并用同一脚本签名后，已授权的屏幕录制和辅助功能权限可以继续沿用（首次切换到该签名时仍需重新授权一次）。
+授权后需要重新启动该程序和星巡服务，再在客户端选择「远程桌面 → MAC」连接。客户端可在连接前选择分辨率和刷新率（5–60 帧/秒），未指定时使用服务端缺省值：`MAC_DESKTOP_FPS`（默认 `8`）、`MAC_DESKTOP_MAX_WIDTH`（默认 `1440`）、`MAC_DESKTOP_MAX_HEIGHT`（默认不限）和 `MAC_DESKTOP_QUALITY`（默认 `0.62`）。分辨率为等比缩放的上限，填 `0` 表示不限制；超过显示器原始分辨率的请求会按原始像素输出。原生模式仅采集主显示器；服务端进程退出或断开连接时会结束对应会话并释放已按下的按键。该功能未在 Linux 服务端实现，Linux 主机仍使用 RDP 或 VNC。
 
 ## 配置与持久化
 

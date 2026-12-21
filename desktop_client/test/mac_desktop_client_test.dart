@@ -68,6 +68,7 @@ class _FakeMacServer {
   String? receiveError;
   bool denyScreen = false;
   Object? httpError;
+  Map<String, dynamic>? lastOperation;
 
   int get port => _server.port;
   String get keyHex =>
@@ -121,6 +122,7 @@ class _FakeMacServer {
         if (operation['op'] != 'macdesktop') {
           fail('unexpected operation $operation');
         }
+        lastOperation = Map<String, dynamic>.from(operation);
         final responseKey = await _derive(
           'api-ssh/v1/response',
           utf8.encode(challenge),
@@ -250,6 +252,12 @@ void main() {
     addTearDown(api.close);
 
     final client = await MacDesktopClient.connect(api);
+    expect(server.lastOperation, {
+      'op': 'macdesktop',
+      'width': 1440,
+      'height': 0,
+      'fps': 8,
+    });
     expect(client.width, 200);
     expect(client.height, 100);
     expect(client.accessibility, isFalse);
@@ -290,6 +298,40 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('自定义分辨率和刷新率随票据请求发送，并可持久化编解码', () async {
+    const settings = MacDesktopSettings(width: 1920, height: 1080, fps: 15);
+    expect(MacDesktopSettings.decode(settings.encode()), settings);
+    expect(MacDesktopSettings.decode('bad'), isNull);
+    expect(
+      const MacDesktopSettings(width: 100, height: 0, fps: 8).valid,
+      isFalse,
+    );
+    expect(const MacDesktopSettings(fps: 61).valid, isFalse);
+
+    final server = _FakeMacServer();
+    await server.start();
+    addTearDown(server.close);
+    final api = ServerApi(
+      ServerProfile(
+        id: 'mac',
+        name: 'mac',
+        origin: 'http://127.0.0.1:${server.port}',
+      ),
+      server.keyHex,
+    );
+    addTearDown(api.close);
+
+    final client = await MacDesktopClient.connect(api, settings: settings);
+    expect(server.lastOperation, {
+      'op': 'macdesktop',
+      'width': 1920,
+      'height': 1080,
+      'fps': 15,
+    });
+    expect(client.width, 200);
+    client.close();
   });
 
   test('缺少屏幕录制权限时握手错误直接反馈给调用方', () async {

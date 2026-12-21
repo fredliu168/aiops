@@ -1,5 +1,49 @@
 part of 'main.dart';
 
+/// Client-selected capture geometry for one native Mac desktop session.
+///
+/// [width] and [height] are maximum pixel limits; the server scales the display
+/// to fit inside them while preserving its aspect ratio. Zero means no limit on
+/// that axis, so `MacDesktopSettings(width: 0, height: 0)` requests the display's
+/// native resolution. [fps] is the maximum number of frames per second.
+class MacDesktopSettings {
+  const MacDesktopSettings({this.width = 1440, this.height = 0, this.fps = 8});
+
+  final int width;
+  final int height;
+  final int fps;
+
+  bool get valid =>
+      (width == 0 || (width >= 320 && width <= 7680)) &&
+      (height == 0 || (height >= 240 && height <= 4320)) &&
+      fps >= 1 &&
+      fps <= 60;
+
+  String encode() => '$width:$height:$fps';
+
+  static MacDesktopSettings? decode(String? value) {
+    if (value == null) return null;
+    final parts = value.split(':');
+    if (parts.length != 3) return null;
+    final width = int.tryParse(parts[0]);
+    final height = int.tryParse(parts[1]);
+    final fps = int.tryParse(parts[2]);
+    if (width == null || height == null || fps == null) return null;
+    final settings = MacDesktopSettings(width: width, height: height, fps: fps);
+    return settings.valid ? settings : null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is MacDesktopSettings &&
+      other.width == width &&
+      other.height == height &&
+      other.fps == fps;
+
+  @override
+  int get hashCode => Object.hash(width, height, fps);
+}
+
 /// Native macOS desktop streamed by the Xingxun server.
 ///
 /// The server captures the Mac display and injects input itself (ScreenCaptureKit
@@ -34,8 +78,26 @@ class MacDesktopClient implements DesktopTransport {
   ///
   /// Throws [StateError] carrying the server's permission guidance when the
   /// Mac does not allow screen recording.
-  static Future<MacDesktopClient> connect(ServerApi api) async {
-    final result = await api.call({'op': 'macdesktop'});
+  static Future<MacDesktopClient> connect(
+    ServerApi api, {
+    MacDesktopSettings settings = const MacDesktopSettings(),
+  }) async {
+    if (!settings.valid) throw StateError('分辨率或刷新率超出范围');
+    final request = {
+      'op': 'macdesktop',
+      'width': settings.width,
+      'height': settings.height,
+      'fps': settings.fps,
+    };
+    dynamic result;
+    try {
+      result = await api.call(request);
+    } on StateError catch (error) {
+      // A server from before these settings existed rejects the extra fields
+      // with the generic operation error. Fall back to its default capture size.
+      if (error.message != '请求格式无效') rethrow;
+      result = await api.call({'op': 'macdesktop'});
+    }
     if (result is! Map || result['session'] is! String) {
       throw StateError('服务器返回了无效的 Mac 桌面票据');
     }

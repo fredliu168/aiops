@@ -26,27 +26,83 @@ const SESSION_LIMIT: Duration = Duration::from_secs(3600);
 #[cfg(target_os = "macos")]
 const MAX_HELPER_FRAME: usize = 16 * 1024 * 1024;
 
+/// Capture size and frame pacing requested by one client session.
+///
+/// A zero width or height means "do not cap this axis": the helper then uses
+/// the display's native pixel dimensions while preserving its aspect ratio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SessionSettings {
+    width: u32,
+    height: u32,
+    fps: u32,
+}
+
+impl SessionSettings {
+    fn resolve(width: Option<u32>, height: Option<u32>, fps: Option<u32>) -> io::Result<Self> {
+        let settings = Self {
+            width: width.unwrap_or_else(|| configured("MAC_DESKTOP_MAX_WIDTH", 1440)),
+            height: height.unwrap_or_else(|| configured("MAC_DESKTOP_MAX_HEIGHT", 0)),
+            fps: fps.unwrap_or_else(|| configured("MAC_DESKTOP_FPS", 8)),
+        };
+        if (settings.width != 0 && !(320..=7680).contains(&settings.width))
+            || (settings.height != 0 && !(240..=4320).contains(&settings.height))
+            || !(1..=60).contains(&settings.fps)
+        {
+            return Err(io::Error::other("分辨率或刷新率超出范围"));
+        }
+        Ok(settings)
+    }
+}
+
+fn configured(name: &str, default: u32) -> u32 {
+    env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(default)
+}
+
 #[cfg(target_os = "macos")]
-static TICKETS: LazyLock<Mutex<HashMap<String, Instant>>> =
+struct Ticket {
+    created: Instant,
+    settings: SessionSettings,
+}
+
+#[cfg(target_os = "macos")]
+static TICKETS: LazyLock<Mutex<HashMap<String, Ticket>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 #[cfg(target_os = "macos")]
 static SLOTS: Semaphore = Semaphore::const_new(4);
 
 /// Issue a one-time WebSocket ticket for a native Mac desktop session.
-pub(super) fn ticket() -> io::Result<Value> {
+pub(super) fn ticket(
+    width: Option<u32>,
+    height: Option<u32>,
+    fps: Option<u32>,
+) -> io::Result<Value> {
+    let _ = (width, height, fps);
     #[cfg(target_os = "macos")]
     {
+        let settings = SessionSettings::resolve(width, height, fps)?;
         let mut tickets = TICKETS.lock().unwrap();
-        tickets.retain(|_, created| created.elapsed() < TICKET_TTL);
+        tickets.retain(|_, ticket| ticket.created.elapsed() < TICKET_TTL);
         if tickets.len() >= 64 {
             return Err(io::Error::other("原生 Mac 桌面连接请求过多，请稍后再试"));
         }
         let id = random_id();
-        tickets.insert(id.clone(), Instant::now());
+        tickets.insert(
+            id.clone(),
+            Ticket {
+                created: Instant::now(),
+                settings,
+            },
+        );
         Ok(json!({
             "session": id,
             "ttl_seconds": TICKET_TTL.as_secs(),
             "protocol": PROTOCOL,
+            "width": settings.width,
+            "height": settings.height,
+            "fps": settings.fps,
         }))
     }
     #[cfg(not(target_os = "macos"))]
@@ -95,15 +151,16 @@ pub(super) async fn connect(
     let Some(ticket) = params.get("s") else {
         return StatusCode::GONE.into_response();
     };
-    let fresh = {
+    let Some(entry) = ({
         let mut tickets = TICKETS.lock().unwrap();
-        tickets
-            .remove(ticket)
-            .is_some_and(|created| created.elapsed() < TICKET_TTL)
+        tickets.remove(ticket)
+    }) else {
+        return StatusCode::GONE.into_response();
     };
-    if !fresh {
+    if entry.created.elapsed() >= TICKET_TTL {
         return StatusCode::GONE.into_response();
     }
+    let settings = entry.settings;
     let Ok(salt) = hex::decode(ticket).and_then(|bytes| {
         <[u8; 32]>::try_from(bytes).map_err(|_| hex::FromHexError::InvalidStringLength)
     }) else {
@@ -118,7 +175,7 @@ pub(super) async fn connect(
         .max_message_size(1024 * 1024)
         .on_upgrade(move |socket| async move {
             let _slot = slot;
-            bridge(socket, &mut outgoing, &mut incoming).await;
+            bridge(socket, &mut outgoing, &mut incoming, settings).await;
         })
 }
 
@@ -400,8 +457,9 @@ async fn bridge(
     mut socket: WebSocket,
     outgoing: &mut terminal::Channel,
     incoming: &mut terminal::Channel,
+    settings: SessionSettings,
 ) {
-    let mut helper = match spawn_helper().await {
+    let mut helper = match spawn_helper(settings).await {
         Ok(helper) => helper,
         Err(error) => {
             let payload =
@@ -493,7 +551,7 @@ struct Helper {
 }
 
 #[cfg(target_os = "macos")]
-async fn spawn_helper() -> io::Result<Helper> {
+async fn spawn_helper(settings: SessionSettings) -> io::Result<Helper> {
     let executable = helper_executable()?;
     let mut command = tokio::process::Command::new(executable);
     command
@@ -501,15 +559,16 @@ async fn spawn_helper() -> io::Result<Helper> {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
-    for (name, argument) in [
-        ("MAC_DESKTOP_MAX_WIDTH", "--max-width"),
-        ("MAC_DESKTOP_FPS", "--fps"),
-        ("MAC_DESKTOP_QUALITY", "--quality"),
+    for (flag, value) in [
+        ("--max-width", settings.width),
+        ("--max-height", settings.height),
+        ("--fps", settings.fps),
     ] {
-        if let Ok(value) = env::var(name) {
-            if value.parse::<f64>().is_ok() {
-                command.args([argument, &value]);
-            }
+        command.arg(flag).arg(value.to_string());
+    }
+    if let Ok(value) = env::var("MAC_DESKTOP_QUALITY") {
+        if value.parse::<f64>().is_ok() {
+            command.args(["--quality", &value]);
         }
     }
     let mut child = command.spawn()?;
@@ -673,6 +732,39 @@ mod tests {
         key(&mut state, 0x39, false);
         let off = key(&mut state, 0x39, true);
         assert_eq!(off["f"].as_u64().unwrap() & FLAG_CAPS_LOCK, 0);
+    }
+
+    #[test]
+    fn resolves_client_resolution_and_refresh_rate_limits() {
+        assert_eq!(
+            SessionSettings::resolve(Some(1280), Some(720), Some(15)).unwrap(),
+            SessionSettings {
+                width: 1280,
+                height: 720,
+                fps: 15
+            }
+        );
+        assert_eq!(
+            SessionSettings::resolve(Some(0), Some(0), Some(30)).unwrap(),
+            SessionSettings {
+                width: 0,
+                height: 0,
+                fps: 30
+            }
+        );
+        for (width, height, fps) in [
+            (Some(100), None, None),
+            (None, Some(100), None),
+            (None, None, Some(0)),
+            (None, None, Some(61)),
+            (Some(9000), None, None),
+            (None, Some(5000), None),
+        ] {
+            assert!(
+                SessionSettings::resolve(width, height, fps).is_err(),
+                "{width:?} {height:?} {fps:?} should be rejected"
+            );
+        }
     }
 
     #[test]

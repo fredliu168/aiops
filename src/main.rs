@@ -138,7 +138,9 @@ async fn call(
             }
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
-            Ok(Operation::MacDesktop) => mac_desktop::ticket(),
+            Ok(Operation::MacDesktop { width, height, fps }) => {
+                mac_desktop::ticket(width, height, fps)
+            }
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path, false).await,
             Ok(Operation::HomePreview { path, offset, thumbnail }) => {
@@ -280,7 +282,17 @@ enum Operation {
     BrowserProxyTickets { count: u8 },
     BrowserProxy { host: String, port: u16 },
     /// 申请一次性票据，用 WebSocket 原生采集/控制 macOS 桌面。
-    MacDesktop,
+    MacDesktop {
+        /// 最大采集宽度（像素）；0 表示显示器原始宽度。
+        #[serde(default)]
+        width: Option<u32>,
+        /// 最大采集高度（像素）；0 或不传表示按显示器比例自适应。
+        #[serde(default)]
+        height: Option<u32>,
+        /// 刷新率（帧/秒）。
+        #[serde(default)]
+        fps: Option<u32>,
+    },
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },
     Docker { action: dashboard::Action, #[serde(default)] id: String, #[serde(default)] path: String },
@@ -702,7 +714,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
-        Operation::MacDesktop => {
+        Operation::MacDesktop { .. } => {
             return Err(io::Error::other("需要异步上下文"));
         }
         Operation::Admin { .. }
@@ -761,7 +773,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         | Operation::McpKeyReset { .. }
         | Operation::McpKeyExpiry { .. }
         | Operation::McpKeyDelete
-        | Operation::MacDesktop => {
+        | Operation::MacDesktop { .. } => {
             unreachable!()
         }
         Operation::Range { offset, .. } => {
