@@ -18,6 +18,10 @@ const _server = ServerProfile(
 class _SettingsApi extends Fake implements ServerApi {
   _SettingsApi({this.online = false});
   final bool online;
+  @override
+  ServerProfile get profile => _server;
+  @override
+  late final portMappings = PortMappings(this);
   final queries = <String>[];
 
   @override
@@ -110,6 +114,37 @@ void main() {
     expect(endpoint, findsOneWidget);
     expect(find.text('复制地址').hitTestable(), findsOneWidget);
     expect(find.text('生成访问密钥'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: platforms);
+
+  testWidgets('独立端口映射页管理多条规则，不触发 SSH 查询', (tester) async {
+    final api = _SettingsApi(online: true);
+    FlutterSecureStorage.setMockInitialValues({'server-key-local': 'test'});
+    await _launch(tester, api: api);
+    await openServersFromDesktop(tester);
+    await _select(tester, find.byTooltip('点击连接管理'));
+    await _select(tester, find.byTooltip('桌面与外观'));
+    await _select(tester, find.byKey(const ValueKey('settings-mappings')));
+    expect(find.text('映射列表'), findsOneWidget);
+    await _select(tester, find.text('添加'));
+    await _select(tester, find.text('保存'));
+    expect(find.text('51235'), findsOneWidget);
+    expect(find.text('127.0.0.1'), findsOneWidget);
+    await _select(tester, find.byKey(const ValueKey('mapping-menu-51235')));
+    await _select(tester, find.text('创建副本'));
+    await tester.enterText(find.byType(TextFormField).at(1), '51236');
+    await _select(tester, find.text('保存'));
+    expect(api.portMappings.rules, {51235: 22, 51236: 22});
+    await _select(tester, find.byKey(const ValueKey('mapping-menu-51235')));
+    await _select(tester, find.text('编辑').hitTestable().last);
+    await tester.enterText(find.byType(TextFormField).first, 'my ssh');
+    await _select(tester, find.text('保存'));
+    expect(find.text('my ssh'), findsOneWidget);
+    await _select(tester, find.byKey(const ValueKey('mapping-menu-51235')));
+    await _select(tester, find.text('删除').hitTestable().last);
+    await _select(tester, find.text('删除').hitTestable().last);
+    expect(api.portMappings.rules.length, 1);
+    expect(api.queries, isEmpty);
     await tester.pumpWidget(const SizedBox());
   }, variant: platforms);
 

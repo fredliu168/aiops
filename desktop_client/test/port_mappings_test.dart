@@ -24,6 +24,19 @@ void main() {
     return api.portMappings;
   }
 
+  test('旧端口配置可改名、改端口并保留其他映射', () async {
+    SharedPreferences.setMockInitialValues({
+      'tcpMappings.test.https://localhost': <String>['51235:22', '51000:8000'],
+    });
+    final m = await open('https://localhost');
+    expect(m.nameOf(51235), 'SSH');
+    await expectLater(m.edit(51235, 51000, 2222, 'test'), throwsStateError);
+    await m.edit(51235, 51236, 2222, 'SSH:work');
+    final restored = await open('https://localhost');
+    expect(restored.nameOf(51236), 'SSH:work');
+    expect(restored.rules, {51236: 2222, 51000: 8000});
+  });
+
   test('多条映射按服务器保存，拒绝非法、重复和非 HTTPS 启动', () async {
     final m = await open('http://localhost');
     await m.add(51235, 22);

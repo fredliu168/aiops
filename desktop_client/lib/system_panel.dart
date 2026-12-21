@@ -8,6 +8,7 @@ enum _SettingsPage {
   mcp('MCP 接入', Icons.link_rounded, Color(0xff00a992)),
   cinema('影院协同', Icons.movie_filter_rounded, Color(0xffd9741c)),
   ports('SSH 与端口', Icons.terminal_rounded, Color(0xff41414a)),
+  mappings('端口映射', Icons.swap_horiz_rounded, Color(0xff087af0)),
   about('关于', Icons.info_outline_rounded, Color(0xff8171dc));
 
   const _SettingsPage(this.label, this.icon, this.color);
@@ -163,6 +164,10 @@ class _SystemPanelState extends State<_SystemPanel> {
     _SettingsPage.about => const _AboutContent(),
     _SettingsPage.mcp => _mcp(),
     _SettingsPage.cinema => _CinemaSettings(api: widget.api),
+    _SettingsPage.mappings => _MappingPage(
+      widget.api!.portMappings,
+      key: ObjectKey(widget.api),
+    ),
     // Building PortsPanel runs remote commands, so only build it on request.
     _SettingsPage.ports => Padding(
       padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
@@ -279,7 +284,9 @@ class _SettingsNavigation extends StatelessWidget {
 
     Widget item(_SettingsPage dest) {
       final active = dest == page;
-      final enabled = dest != _SettingsPage.ports || connected;
+      final enabled =
+          connected ||
+          (dest != _SettingsPage.ports && dest != _SettingsPage.mappings);
       final label = _ui(context, dest.label);
       final color = active ? Colors.white : theme.colorScheme.onSurface;
       final glyph = Container(
@@ -306,7 +313,12 @@ class _SettingsNavigation extends StatelessWidget {
         enabled: enabled,
         child: Tooltip(
           message: !enabled
-              ? _ui(context, '连接服务器后可查看 SSH 与端口')
+              ? _ui(
+                  context,
+                  dest == _SettingsPage.mappings
+                      ? '连接服务器后可查看端口映射'
+                      : '连接服务器后可查看 SSH 与端口',
+                )
               : compact
               ? label
               : '',
@@ -419,6 +431,7 @@ class _SettingsNavigation extends StatelessWidget {
                 item(_SettingsPage.mcp),
                 item(_SettingsPage.cinema),
                 item(_SettingsPage.ports),
+                item(_SettingsPage.mappings),
               ],
             ),
     );

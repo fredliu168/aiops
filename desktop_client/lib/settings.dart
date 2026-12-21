@@ -783,6 +783,8 @@ const _englishLabels = <String, String>{
   '请先输入自定义密钥': 'Enter a custom key first',
   '保存自定义密钥': 'Save custom key',
   'MCP 接入': 'MCP connection',
+  '端口映射': 'Port mapping',
+  '连接服务器后可查看端口映射': 'Connect to a server to view port mappings',
   'SSH 与端口': 'SSH & ports',
   '请先在「我的服务器」添加服务器，再查看 MCP 地址。':
       'Add a server in My servers to see its MCP address.',
