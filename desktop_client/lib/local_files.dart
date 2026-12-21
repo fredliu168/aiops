@@ -190,7 +190,7 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
   }
 
   @override
-  bool get busy => loading || uploading;
+  bool get busy => loading || uploading || opening;
   @override
   bool get canNavigate => !busy;
   @override
@@ -204,14 +204,65 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
   });
 
   bool? showTree;
+  bool large = false, opening = false;
+  Future<void> _previewCode(_LocalEntry entry) async {
+    if (busy) return;
+    setState(() {
+      opening = true;
+      error = null;
+    });
+    try {
+      const limit = _FilesPanelState.textEditLimit;
+      if (entry.size > limit) throw StateError('文本预览上限为 4 MiB');
+      final file = await File(entry.path).open();
+      final Uint8List bytes;
+      try {
+        bytes = await file.read(limit + 1);
+      } finally {
+        await file.close();
+      }
+      if (bytes.length > limit) throw StateError('文本预览上限为 4 MiB');
+      final text = _decodeFileText(bytes);
+      if (text == null) throw StateError('无法按 UTF-8 文本预览此文件');
+      if (!mounted) return;
+      await showMacDialog<void>(
+        context: context,
+        builder: (_) => FileCodeEditorWindow(
+          name: entry.name,
+          path: entry.path,
+          initialText: text,
+          onSave: null,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => error = e is StateError ? e.message : _friendlyFsError(e),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => opening = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Theme(
     data: _macPanelTheme(Theme.of(context)),
-    child: _MacPanelWindow(
-      title: _ui(context, '本地文件'),
-      size: const Size(1060, 680),
-      unifiedToolbar: true,
-      child: LayoutBuilder(builder: _window),
+    child: _MovableFileFrame(
+      large: large,
+      maxWidth: 1060,
+      maxHeight: 680,
+      inset: 24,
+      builder: (move, _) => _MacWindowFrame(
+        title: Text(_ui(context, '本地文件')),
+        unifiedToolbar: true,
+        zoomed: large,
+        onMove: move,
+        onZoom: () => setState(() => large = !large),
+        onClose: () => Navigator.maybePop(context),
+        onMinimize: () => Navigator.maybePop(context),
+        child: LayoutBuilder(builder: _window),
+      ),
     ),
   );
 
@@ -389,32 +440,46 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
         void toggle() => setState(() {
           if (!selected.remove(entry.path)) selected.add(entry.path);
         });
-        void open() => enter(entry.path);
+        final preview =
+            entry.isFile &&
+            !binaryFileExtensions.contains(
+              entry.name.toLowerCase().split('.').last,
+            );
+        void open() =>
+            entry.isDirectory ? enter(entry.path) : _previewCode(entry);
         return finderTile(
           picked: picked,
           active: !busy && !entry.isDirectory,
           stripe: i.isOdd,
           height: 20,
           dir: entry.isDirectory,
-          open: !busy && entry.isDirectory ? open : null,
+          open: !busy && (entry.isDirectory || preview) ? open : null,
           toggle: toggle,
-          content: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: busy
-                ? null
-                : entry.isDirectory
-                ? open
-                : toggle,
-            child: finderCells(
-              row,
-              width,
-              picked,
-              _localIcon(entry),
-              (name, style) => Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style,
+          content: Listener(
+            onPointerDown: !busy && preview
+                ? (event) {
+                    if (event.buttons == 1) toggle();
+                  }
+                : null,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onDoubleTap: !busy && preview ? open : null,
+              onTap: busy || preview
+                  ? null
+                  : entry.isDirectory
+                  ? open
+                  : toggle,
+              child: finderCells(
+                row,
+                width,
+                picked,
+                _localIcon(entry),
+                (name, style) => Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
               ),
             ),
           ),

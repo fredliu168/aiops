@@ -867,7 +867,7 @@ class _FilesPanelState extends State<_FilesPanel>
     );
     check();
     // 追加模式从空内容开始；编辑模式必须先确认是可解码的文本。
-    final text = append ? '' : decodeText(data);
+    final text = append ? '' : _decodeFileText(data);
     if (text == null) {
       widget.notify('$name 不是可编辑的文本文件');
       return;
@@ -886,16 +886,6 @@ class _FilesPanelState extends State<_FilesPanel>
       binaryFileExtensions.contains(extensionOf(name));
 
   /// 可解码为 UTF-8 且不含 NUL 字节时返回文本，否则按二进制处理。
-  String? decodeText(Uint8List data) {
-    if (data.take(8192).contains(0)) return null;
-    try {
-      final text = utf8.decode(data);
-      return text.startsWith('\uFEFF') ? text.substring(1) : text;
-    } on FormatException {
-      return null;
-    }
-  }
-
   /// 读取整个文件；超过上限时返回 null。
   Future<Uint8List?> readWhole(String target, int limit) =>
       _FileTransfer.forDownload(widget.api, target).readWhole(
@@ -2870,15 +2860,16 @@ class _FilesPanelState extends State<_FilesPanel>
     final data = await _readHomePreview(widget.api, join(path, name));
     check();
     final content = !binaryName(name) && data.length <= textEditLimit
-        ? decodeText(data)
+        ? _decodeFileText(data)
         : null;
     if (content != null) {
       await showFileWindow(
         name,
-        (_) => MacDialog(
-          width: 820,
-          title: Text(name),
-          content: SelectableText(content),
+        (_) => FileCodeEditorWindow(
+          name: name,
+          path: join(join(home, path), name),
+          initialText: content,
+          onSave: null,
         ),
       );
     } else if (Platform.isMacOS) {
@@ -2975,7 +2966,7 @@ class _FilesPanelState extends State<_FilesPanel>
     // 文本和代码文件在本机代码编辑器里打开。
     if (!binaryName(name)) {
       final raw = await readText(target);
-      final content = raw == null ? null : decodeText(raw);
+      final content = raw == null ? null : _decodeFileText(raw);
       if (raw != null && content != null) {
         await showEditor(
           name: name,

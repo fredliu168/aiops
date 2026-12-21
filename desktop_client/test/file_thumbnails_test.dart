@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:re_editor/re_editor.dart' show CodeEditor;
 import 'package:xingxun_desktop/main.dart';
 
 import 'files_cross_window_test.dart' show CrossWindowApi, boot, filesWindows;
@@ -197,12 +198,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(api.reads, [name]);
-      expect(
-        name == 'notes.txt'
-            ? find.text('read-only content')
-            : find.byKey(const Key('file-quick-look')),
-        findsOneWidget,
-      );
+      if (name == 'notes.txt') {
+        final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+        expect(editor.readOnly, isTrue);
+        expect(editor.controller!.text, 'read-only content');
+        expect(find.text('保存'), findsNothing);
+      } else {
+        expect(find.byKey(const Key('file-quick-look')), findsOneWidget);
+      }
     });
   }
 

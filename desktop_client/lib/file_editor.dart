@@ -96,12 +96,32 @@ const binaryFileExtensions = {
   'avro',
 };
 
+String? _decodeFileText(Uint8List data) {
+  if (data.take(8192).contains(0)) return null;
+  try {
+    final text = utf8.decode(data);
+    return text.startsWith('\uFEFF') ? text.substring(1) : text;
+  } on FormatException {
+    return null;
+  }
+}
+
 /// 按文件名挑选语法高亮规则，未知类型按纯文本处理。
 Mode codeModeFor(String name) {
   final base = name.split('/').last.toLowerCase();
   final dot = base.lastIndexOf('.');
   // 没有扩展名时用整个文件名比较，这样 Dockerfile / Makefile 也能识别。
-  final ext = dot > 0 ? base.substring(dot + 1) : base;
+  final ext = switch (base) {
+    '.bashrc' ||
+    '.bash_profile' ||
+    '.zshrc' ||
+    '.zprofile' ||
+    '.profile' => 'sh',
+    '.env' || '.gitconfig' || '.editorconfig' => 'ini',
+    _ when base.startsWith('dockerfile.') => 'dockerfile',
+    _ when base.startsWith('.env.') => 'ini',
+    _ => dot > 0 ? base.substring(dot + 1) : base,
+  };
   final key = switch (ext) {
     'sql' => 'sql',
     'py' || 'pyw' || 'pyi' => 'python',
@@ -465,7 +485,8 @@ class FileCodeEditorWindow extends StatefulWidget {
   final String initialText;
 
   /// 保存回调；append 为 true 表示把内容追加到原文件末尾。
-  final Future<void> Function(String text, bool append) onSave;
+  /// 只读预览传 null，不注册保存快捷键。
+  final Future<void> Function(String text, bool append)? onSave;
 
   /// 打开时即为追加模式；追加是一次性操作，保存成功后关闭窗口。
   final bool append;
@@ -496,6 +517,9 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
   bool large = false, saving = false, dirty = false;
   String? error;
   bool hasSaved = false;
+  bool get readOnly => widget.onSave == null;
+  int zoom = 100;
+  void setZoom(int value) => setState(() => zoom = value.clamp(50, 300));
 
   bool get _mac => Platform.isMacOS;
 
@@ -550,14 +574,15 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
   }
 
   Future<void> save({bool shortcut = false}) async {
-    if (saving) return;
+    final write = widget.onSave;
+    if (saving || write == null) return;
     setState(() {
       saving = true;
       error = null;
     });
     final text = controller.text;
     try {
-      await widget.onSave(text, append);
+      await write(text, append);
       if (!mounted) return;
       hasSaved = true;
       if (!shortcut && (append || widget.closeOnSave)) {
@@ -624,43 +649,53 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
     return MacFileWindow(
       title: widget.name,
       modified: dirty,
-      onSave: () => save(shortcut: true),
+      onSave: readOnly ? null : () => save(shortcut: true),
       path: widget.path,
       large: large,
       dark: dark,
       background: background,
       error: error,
-      hint: _mac ? '⌘S 保存 · Esc 关闭' : 'Ctrl+S 保存 · Esc 关闭',
-      status: dirty ? '未保存' : (append ? '追加模式' : null),
+      hint: readOnly
+          ? 'Esc 关闭'
+          : _mac
+          ? '⌘S 保存 · Esc 关闭'
+          : 'Ctrl+S 保存 · Esc 关闭',
+      status: readOnly
+          ? _ui(context, '只读')
+          : dirty
+          ? '未保存'
+          : (append ? '追加模式' : null),
       statusColor: dark ? const Color(0xFFE0A44A) : const Color(0xFFB06A00),
       onToggleLarge: () => setState(() => large = !large),
       onToggleDark: () => setState(() => dark = !dark),
       onClose: close,
-      actions: [
-        if (widget.allowAppend && !append)
-          TextButton(
-            onPressed: saving ? null : switchToAppend,
-            child: const _UiLabel('追加模式'),
-          ),
-        const SizedBox(width: 4),
-        FilledButton.icon(
-          onPressed: saving ? null : save,
-          icon: saving
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.save_outlined, size: 16),
-          label: const _UiLabel('保存'),
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 34),
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            textStyle: Theme.of(context).textTheme.labelLarge
-                ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-        ),
-      ],
+      actions: readOnly
+          ? const []
+          : [
+              if (widget.allowAppend && !append)
+                TextButton(
+                  onPressed: saving ? null : switchToAppend,
+                  child: const _UiLabel('追加模式'),
+                ),
+              const SizedBox(width: 4),
+              FilledButton.icon(
+                onPressed: saving ? null : save,
+                icon: saving
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save_outlined, size: 16),
+                label: const _UiLabel('保存'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  textStyle: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
       child: Column(
         children: [
           if (widget.header != null)
@@ -684,7 +719,7 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
     Color foreground,
   ) => CodeEditor(
     controller: controller,
-    readOnly: saving && append,
+    readOnly: readOnly || (saving && append),
     wordWrap: false,
     onChanged: (_) => _changed(),
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -703,7 +738,7 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
       color: dark ? const Color(0xFF2C2F34) : const Color(0xFFE9EDF3),
     ),
     style: CodeEditorStyle(
-      fontSize: 13.5,
+      fontSize: 13.5 * zoom / 100,
       fontFamily: _mac ? 'Menlo' : 'Consolas',
       fontFamilyFallback: const ['SF Mono', 'Menlo', 'Consolas', 'monospace'],
       textColor: foreground,
@@ -736,20 +771,82 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
       ),
     ),
     alignment: Alignment.centerLeft,
-    child: ValueListenableBuilder<CodeLineEditingValue>(
-      valueListenable: controller,
-      builder: (context, value, child) {
-        final selection = controller.selection;
-        return Text(
-          '行 ${selection.extentIndex + 1} · 列 ${selection.extentOffset + 1}',
-          style: TextStyle(
-            fontSize: 11,
-            color: dark ? const Color(0xFF8A9099) : const Color(0xFF8993A7),
+    child: Row(
+      children: [
+        Expanded(
+          child: ValueListenableBuilder<CodeLineEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, child) {
+              final selection = controller.selection;
+              return Text(
+                '行 ${selection.extentIndex + 1} · 列 ${selection.extentOffset + 1}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: dark
+                      ? const Color(0xFF8A9099)
+                      : const Color(0xFF8993A7),
+                ),
+              );
+            },
           ),
-        );
-      },
+        ),
+        Flexible(
+          child: Text(
+            mode.name ?? 'Text',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color: dark ? Colors.white70 : Colors.black54,
+            ),
+          ),
+        ),
+        _zoomButton(
+          '缩小字号',
+          Icons.remove,
+          zoom > 50 ? () => setZoom(zoom - 10) : null,
+        ),
+        Tooltip(
+          message: _ui(context, '重置字号'),
+          child: InkWell(
+            onTap: () => setZoom(100),
+            child: SizedBox(
+              width: 46,
+              child: Center(
+                child: Text(
+                  '$zoom%',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: dark ? Colors.white : Colors.black87,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        _zoomButton(
+          '放大字号',
+          Icons.add,
+          zoom < 300 ? () => setZoom(zoom + 10) : null,
+        ),
+      ],
     ),
   );
+
+  Widget _zoomButton(String label, IconData icon, VoidCallback? action) =>
+      SizedBox(
+        width: 28,
+        height: 24,
+        child: IconButton(
+          tooltip: _ui(context, label),
+          onPressed: action,
+          icon: Icon(icon, size: 15),
+          padding: EdgeInsets.zero,
+          color: dark ? Colors.white : Colors.black87,
+        ),
+      );
 }
 
 /// 直接打开内存图片时也使用同一个图片浏览入口。
@@ -970,10 +1067,11 @@ class _MovableFileFrame extends StatefulWidget {
     required this.large,
     required this.maxWidth,
     required this.maxHeight,
+    this.inset = 80,
     required this.builder,
   });
   final bool large;
-  final double maxWidth, maxHeight;
+  final double maxWidth, maxHeight, inset;
   final Widget Function(ValueChanged<Offset>, double width) builder;
   @override
   State<_MovableFileFrame> createState() => _MovableFileFrameState();
@@ -995,8 +1093,8 @@ class _MovableFileFrameState extends State<_MovableFileFrame> {
     builder: (_, c) {
       final area = c.biggest;
       final initial = Size(
-        min(widget.maxWidth, max(360, area.width - 80)),
-        min(widget.maxHeight, max(260, area.height - 80)),
+        min(widget.maxWidth, max(360, area.width - widget.inset)),
+        min(widget.maxHeight, max(260, area.height - widget.inset)),
       );
       final preferred =
           normal ??

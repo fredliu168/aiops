@@ -375,14 +375,12 @@ class _MacPanelWindow extends StatefulWidget {
     required this.size,
     required this.child,
     this.frameKey,
-    this.unifiedToolbar = false,
     this.trailing,
   });
   final String title;
   final Size size;
   final Widget child;
   final Key? frameKey;
-  final bool unifiedToolbar;
   final Widget? trailing;
 
   @override
@@ -416,7 +414,6 @@ class _MacPanelWindowState extends State<_MacPanelWindow> {
             size: size,
             child: _MacWindowFrame(
               key: widget.frameKey,
-              unifiedToolbar: widget.unifiedToolbar,
               title: Text(widget.title),
               trailing: widget.trailing,
               onClose: close,

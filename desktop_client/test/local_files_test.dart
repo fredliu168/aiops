@@ -2,9 +2,78 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:re_editor/re_editor.dart' show CodeEditor;
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
+  testWidgets('本地双击 Python 文件以高亮只读窗口预览，拖拽和缩放保留内容', (tester) async {
+    final root = Directory.systemTemp.createTempSync('local-code-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File('${root.path}/hello.py').writeAsStringSync('print(42)');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LocalBrowserPanel(
+            initialDirectory: root.path,
+            remoteCount: 0,
+            onDirectoryChanged: (_) {},
+            onUpload: (_) async {},
+            onDownloadHere: (_) async {},
+          ),
+        ),
+      ),
+    );
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 30 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(finder, findsOneWidget);
+    }
+
+    final name = find.text('hello.py');
+    await waitFor(name);
+    await tester.tap(name);
+    await tester.pump(const Duration(milliseconds: 70));
+    await tester.tap(name);
+    await waitFor(find.byType(CodeEditor));
+    await tester.pump(const Duration(milliseconds: 400));
+    CodeEditor editor() => tester.widget<CodeEditor>(find.byType(CodeEditor));
+    expect(editor().readOnly, isTrue);
+    expect(editor().style!.codeTheme!.languages.keys, contains('python'));
+    expect(find.text('保存'), findsNothing);
+    final frame = find.byKey(const ValueKey('file-window-frame'));
+    final start = tester.getRect(frame);
+    await tester.dragFrom(
+      start.bottomRight - const Offset(4, 4),
+      const Offset(-120, -80),
+    );
+    await tester.pump();
+    final resized = tester.getRect(frame);
+    expect(resized.width, lessThan(start.width));
+    expect(resized.height, lessThan(start.height));
+    await tester.tap(find.byTooltip('最大化').last);
+    await tester.pump();
+    expect(tester.getSize(frame).width, greaterThan(resized.width));
+    await tester.tap(find.byTooltip('还原'));
+    await tester.pump();
+    expect(tester.getRect(frame), resized);
+    await tester.tap(find.byTooltip('放大字号'));
+    await tester.pump();
+    expect(editor().style!.fontSize, greaterThan(13.5));
+    await tester.tap(find.text('110%'));
+    await tester.pump();
+    expect(editor().style!.fontSize, 13.5);
+    await tester.tap(find.byTooltip('缩小字号'));
+    await tester.pump();
+    expect(editor().style!.fontSize, lessThan(13.5));
+    expect(editor().controller!.text, 'print(42)');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('本地浏览面板列出目录内容并能进入子目录', (tester) async {
     final root = Directory.systemTemp.createTempSync('local-browse-');
     addTearDown(() => root.deleteSync(recursive: true));
