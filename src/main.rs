@@ -1173,6 +1173,20 @@ async fn terminal_handler(
         })
 }
 
+fn terminal_shell(configured: Option<&str>, bash_available: bool) -> String {
+    configured
+        .filter(|path| path.starts_with('/'))
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            // The default container shell is sh, which lacks readline completion.
+            if bash_available {
+                "/bin/bash".into()
+            } else {
+                "/bin/sh".into()
+            }
+        })
+}
+
 async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
     let mut c2s = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/term/c2s");
     let mut s2c = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/term/s2c");
@@ -1194,10 +1208,10 @@ async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
         (80, 24)
     };
 
-    let shell = env::var("SHELL")
-        .ok()
-        .filter(|path| path.starts_with('/'))
-        .unwrap_or_else(|| "/bin/sh".into());
+    let shell = terminal_shell(
+        env::var("SHELL").ok().as_deref(),
+        Path::new("/bin/bash").is_file(),
+    );
     let pty = match terminal::spawn(cols, rows, &app.home_path, &app.home_path, &shell) {
         Ok(pty) => pty,
         Err(error) => {
@@ -1719,6 +1733,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Client API listening on {}", listener.local_addr()?);
     axum::serve(listener, api).await?;
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn terminal_uses_configured_shell_and_falls_back_to_bash() {
+    assert_eq!(terminal_shell(Some("/bin/zsh"), true), "/bin/zsh");
+    assert_eq!(terminal_shell(Some("relative-shell"), true), "/bin/bash");
+    assert_eq!(terminal_shell(None, true), "/bin/bash");
+    assert_eq!(terminal_shell(None, false), "/bin/sh");
 }
 
 #[cfg(test)]

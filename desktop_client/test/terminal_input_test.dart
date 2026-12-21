@@ -44,6 +44,20 @@ void main() {
     },
   );
 
+  testWidgets('macOS terminal forwards Tab to the shell', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final output = <String>[];
+    final terminal = Terminal()..onOutput = output.add;
+    await tester.pumpWidget(
+      MaterialApp(home: TerminalSessionView(terminal: terminal)),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab, character: '\t');
+    expect(output.join(), '\t');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Windows terminal supports committed IME text and control keys', (
     tester,
   ) async {
