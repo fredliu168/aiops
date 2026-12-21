@@ -88,8 +88,23 @@ class VncClient implements DesktopTransport {
       );
       socket.add(des.encrypt(await _read(16)));
     }
-    if ((auth == 2 || v == 8) && await _uint() != 0) {
-      throw const FormatException('VNC authentication failed / VNC 认证失败');
+    if (auth == 2 || v == 8) {
+      final result = await _uint();
+      if (result == 2) {
+        throw const FormatException(
+          'Too many VNC attempts. Try later. / VNC 尝试次数过多，请稍后再试。',
+        );
+      }
+      if (result != 0) {
+        if (auth == 2 && minor == 889) {
+          throw const FormatException(
+            'Use the VNC password set in Mac Sharing. / Mac 拒绝了 VNC 认证。请核对「系统设置 → 通用 → 共享」中屏幕共享或远程管理的 VNC 专用密码。',
+          );
+        }
+        throw const FormatException(
+          'VNC authentication failed / VNC 认证失败，请核对 VNC 密码和认证方式。',
+        );
+      }
     }
     socket.add([1]); // Shared desktop
     final header = ByteData.sublistView(await _read(20));

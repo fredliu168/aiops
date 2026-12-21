@@ -54,6 +54,38 @@ void main() {
     }
   });
 
+  test('Mac VNC 区分专用密码被拒绝与尝试次数过多', () async {
+    for (final result in [1, 2]) {
+      final server = await listen();
+      final peer = server.first;
+      final client = VncClient(await Socket.connect('127.0.0.1', server.port));
+      addTearDown(client.close);
+      final remote = await peer;
+      addTearDown(remote.destroy);
+      remote.add([
+        ...ascii.encode('RFB 003.889\n'),
+        2,
+        30,
+        2,
+        ...List.filled(16, 0),
+        0,
+        0,
+        0,
+        result,
+      ]);
+      await expectLater(
+        client.initialize('test'),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains(result == 1 ? 'VNC 专用密码' : '尝试次数过多'),
+          ),
+        ),
+      );
+    }
+  });
+
   test('VNC 3.8 密码认证、原始像素、局部刷新与键鼠事件', () async {
     final server = await listen();
     final peer = server.first;

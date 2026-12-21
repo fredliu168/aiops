@@ -202,11 +202,14 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                 enabled: !busy,
                 onSubmitted: (_) => connect(en),
                 decoration: InputDecoration(
-                  labelText: en ? 'Password' : '密码',
+                  labelText: type == DesktopProtocol.vnc
+                      ? (en ? 'VNC password' : 'VNC 专用密码')
+                      : (en ? 'RDP password' : 'RDP 登录密码'),
+                  helperMaxLines: 3,
                   helperText: type == DesktopProtocol.vnc
                       ? (en
-                            ? 'Leave blank only for a server without authentication.'
-                            : '仅在 VNC 服务无需认证时留空。')
+                            ? 'On Mac, use the VNC password set in Sharing. Leave blank only if authentication is disabled.'
+                            : '连接 Mac 时请填写「共享」中设置的 VNC 专用密码。Mac 登录密码和星巡密钥不能代替它。仅无认证时留空。')
                       : null,
                 ),
               ),
