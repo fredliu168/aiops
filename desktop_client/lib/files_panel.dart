@@ -420,7 +420,8 @@ class _FilesPanel extends StatefulWidget {
   State<_FilesPanel> createState() => _FilesPanelState();
 }
 
-class _FilesPanelState extends State<_FilesPanel> {
+class _FilesPanelState extends State<_FilesPanel>
+    with _FinderPresentation<_FilesPanel> {
   static const chunk = _FileTransfer.chunk;
 
   /// 客户端在线编辑的文本上限，与服务端写入上限保持一致。
@@ -433,7 +434,9 @@ class _FilesPanelState extends State<_FilesPanel> {
       widget.insertPath == null &&
       !name.startsWith('.') &&
       !dir.split('/').any((part) => part.startsWith('.'));
-  bool hidden = false, busy = false, cancelled = false;
+  bool hidden = false, cancelled = false;
+  @override
+  bool busy = false;
   double? progress;
 
   /// 正在跑和刚跑完的后台传输任务。
@@ -443,6 +446,7 @@ class _FilesPanelState extends State<_FilesPanel> {
   FileTransferTask? get task => _zoneTask;
   final tree = <String, List<Map<String, dynamic>>>{};
   final expanded = <String>{''};
+  @override
   final selected = <String>{};
   String? selectionAnchor;
   bool iconView = false;
@@ -507,18 +511,17 @@ class _FilesPanelState extends State<_FilesPanel> {
 
   String? pendingDirectory;
   ({String path, _ImageRequest request})? _navigation;
+  @override
   bool get canNavigate => !busy || _navigation != null;
   String get navigationPath => _navigation?.path ?? path;
 
   /// 当前目录是否可写：位于工作目录内时可编辑、拖放与右键操作。
+  @override
   bool get writable => relative != null;
   final _pasteFocus = FocusNode(debugLabel: 'files-paste');
 
   final _history = [''];
   int _historyIndex = 0;
-
-  _FileColumn sortColumn = _FileColumn.name;
-  bool sortAscending = true;
 
   void openDirectory(String directory) {
     if (busy) {
@@ -876,13 +879,6 @@ class _FilesPanelState extends State<_FilesPanel> {
       initialText: text,
       append: append,
     );
-  }
-
-  /// 文件后缀（不含点），没有后缀时返回空串。
-  String extensionOf(String name) {
-    final base = name.toLowerCase().split('/').last;
-    final dot = base.lastIndexOf('.');
-    return dot > 0 ? base.substring(dot + 1) : '';
   }
 
   /// 后缀属于已知二进制类型时不做文本编辑。
@@ -2493,25 +2489,7 @@ class _FilesPanelState extends State<_FilesPanel> {
   /// 按当前排序列排序后的目录项。
   List<Map<String, dynamic>> get sortedRows {
     final list = [...rows];
-    final en = _english(context);
-    String name(Map<String, dynamic> row) => '${row['name']}'.toLowerCase();
-    list.sort((a, b) {
-      final result = switch (sortColumn) {
-        _FileColumn.kind => fileKind(a, en).compareTo(fileKind(b, en)),
-        _FileColumn.size => ((a['bytes'] as num?) ?? -1).compareTo(
-          (b['bytes'] as num?) ?? -1,
-        ),
-        _FileColumn.permissions => '${a['permissions'] ?? ''}'.compareTo(
-          '${b['permissions'] ?? ''}',
-        ),
-        _FileColumn.modified => ((a['modified'] as num?) ?? 0).compareTo(
-          (b['modified'] as num?) ?? 0,
-        ),
-        _FileColumn.name => name(a).compareTo(name(b)),
-      };
-      if (result != 0) return sortAscending ? result : -result;
-      return name(a).compareTo(name(b));
-    });
+    sortFiles(list);
     return list;
   }
 
@@ -2524,6 +2502,7 @@ class _FilesPanelState extends State<_FilesPanel> {
   Iterable<Map<String, dynamic>> get selectableRows =>
       rows.where((row) => row['kind'] == 'file' || row['kind'] == 'dir');
 
+  @override
   void selectAllFiles(bool all) {
     if (busy || !writable) return;
     setState(() {
@@ -3029,103 +3008,6 @@ class _FilesPanelState extends State<_FilesPanel> {
     } finally {
       await dir.delete(recursive: true);
     }
-  }
-
-  (IconData, String) _fileCategory(String ext) => switch (ext) {
-    _ when imageFileExtensions.contains(ext) || ext == 'svg' => (
-      Icons.image_outlined,
-      '图片',
-    ),
-    _ when audioExtensions.contains(ext) => (Icons.audiotrack, '音频'),
-    'mp4' || 'mov' || 'mkv' || 'avi' || 'webm' => (Icons.movie_outlined, '视频'),
-    'pdf' => (Icons.picture_as_pdf, 'PDF'),
-    'xls' || 'xlsx' || 'csv' || 'ods' => (Icons.table_chart_outlined, '表格'),
-    'ppt' || 'pptx' || 'odp' => (Icons.slideshow, '演示文稿'),
-    'doc' ||
-    'docx' ||
-    'txt' ||
-    'md' ||
-    'rtf' ||
-    'odt' => (Icons.description_outlined, '文档'),
-    'tar' ||
-    'zip' ||
-    '7z' ||
-    'gz' ||
-    'rar' ||
-    'xz' ||
-    'bz2' ||
-    'tgz' => (Icons.archive_outlined, '压缩包'),
-    'sh' || 'bat' || 'ps1' || 'zsh' => (Icons.terminal, '脚本'),
-    'db' || 'sqlite' || 'sqlite3' || 'sql' => (Icons.storage, '数据库'),
-    'json' ||
-    'yaml' ||
-    'yml' ||
-    'ini' ||
-    'conf' ||
-    'toml' ||
-    'env' => (Icons.tune, '配置'),
-    'dart' ||
-    'py' ||
-    'js' ||
-    'ts' ||
-    'rs' ||
-    'go' ||
-    'java' ||
-    'c' ||
-    'cpp' ||
-    'h' ||
-    'html' ||
-    'css' ||
-    'swift' ||
-    'xml' => (Icons.code, '代码'),
-    _ => (Icons.insert_drive_file_outlined, '文件'),
-  };
-
-  Widget entryIcon(
-    String name,
-    String kind, {
-    bool open = false,
-    double size = 24,
-  }) {
-    if (kind == 'dir') {
-      return Image.asset(
-        'assets/macos-icons/folder.png',
-        width: size,
-        height: size,
-        semanticLabel: _ui(context, '目录'),
-      );
-    }
-    final lower = name.toLowerCase();
-    final ext = lower.contains('.') ? lower.split('.').last : '';
-    final (icon, label) = _fileCategory(ext);
-    final asset = switch (ext) {
-      // 具体到 Excel 的表格用 Excel 图标，其它表格（csv/ods）仍是 Numbers。
-      'py' => 'python',
-      'txt' => 'txt',
-      'xls' || 'xlsx' => 'excel',
-      _ => switch (label) {
-        '文档' => 'text',
-        '图片' => 'image',
-        '音频' => 'audio',
-        '视频' => 'video',
-        'PDF' => 'pdf',
-        '表格' => 'sheet',
-        '演示文稿' => 'slides',
-        '压缩包' => 'archive',
-        '脚本' => 'shell',
-        '数据库' => 'database',
-        '配置' => 'config',
-        '代码' => 'code',
-        _ => 'file',
-      },
-    };
-    return Image.asset(
-      'assets/macos-icons/$asset.png',
-      width: size,
-      height: size,
-      semanticLabel: label,
-      errorBuilder: (_, _, _) => Icon(icon, size: size, color: muted),
-    );
   }
 
   void transferStatus(
@@ -3737,7 +3619,7 @@ class _FilesPanelState extends State<_FilesPanel> {
           ),
         ],
         if (widget.insertPath == null && !iconView)
-          finderHeader(eligible, width)
+          finderHeader(eligible.length, width)
         else
           Divider(height: 1, color: rule),
         Expanded(

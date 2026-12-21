@@ -11,7 +11,240 @@ enum _FileColumn {
   final String label;
 }
 
-extension _FinderList on _FilesPanelState {
+mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
+  bool get busy;
+  bool get writable;
+  bool get canNavigate;
+  Set<String> get selected;
+  void selectAllFiles(bool all);
+  _FileColumn sortColumn = _FileColumn.name;
+  bool sortAscending = true;
+
+  void sortFiles(List<Map<String, dynamic>> list) {
+    final en = _english(context);
+    String name(Map<String, dynamic> row) => '${row['name']}'.toLowerCase();
+    list.sort((a, b) {
+      final result = switch (sortColumn) {
+        _FileColumn.kind => fileKind(a, en).compareTo(fileKind(b, en)),
+        _FileColumn.size => ((a['bytes'] as num?) ?? -1).compareTo(
+          (b['bytes'] as num?) ?? -1,
+        ),
+        _FileColumn.permissions => '${a['permissions'] ?? ''}'.compareTo(
+          '${b['permissions'] ?? ''}',
+        ),
+        _FileColumn.modified => ((a['modified'] as num?) ?? 0).compareTo(
+          (b['modified'] as num?) ?? 0,
+        ),
+        _FileColumn.name => name(a).compareTo(name(b)),
+      };
+      if (result != 0) return sortAscending ? result : -result;
+      return name(a).compareTo(name(b));
+    });
+  }
+
+  Widget finderToolbarFrame(
+    double sidebarWidth,
+    _MacWindowToolbar? chrome,
+    Widget controls,
+  ) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final left = sidebarWidth > 0
+        ? sidebarWidth
+        : (chrome == null ? 0.0 : 80.0);
+    return SizedBox(
+      height: 52,
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          if (sidebarWidth > 0)
+            SizedBox(
+              width: sidebarWidth,
+              height: 52,
+              child: ColoredBox(
+                color: dark ? const Color(0xff29292c) : const Color(0xffeeeeee),
+              ),
+            ),
+          if (chrome != null) ...[
+            Positioned.fill(child: chrome.dragArea),
+            Positioned(
+              left: 18,
+              child: Transform.scale(scale: 1.14, child: chrome.controls),
+            ),
+          ],
+          Padding(
+            padding: EdgeInsets.only(left: left + 7, right: 8),
+            child: controls,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sidebarRow(
+    String label,
+    IconData icon,
+    VoidCallback onTap, {
+    required bool active,
+    bool navigation = false,
+    Widget? disclosure,
+    int depth = 0,
+  }) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(9);
+    final iconColor = disclosure == null
+        ? (dark ? const Color(0xff5aa6ff) : const Color(0xff2674ff))
+        : (dark ? const Color(0xffb6b6bd) : const Color(0xff85858b));
+    return Ink(
+      height: 32,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        color: active
+            ? (dark ? const Color(0xff48484b) : const Color(0xffdbdbdb))
+            : null,
+      ),
+      child: InkWell(
+        onTap: busy && !(navigation && canNavigate) ? null : onTap,
+        borderRadius: radius,
+        child: Row(
+          children: [
+            SizedBox(width: 9 + min(depth, 6) * 9.0),
+            Icon(icon, size: 20, color: iconColor),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Tooltip(
+                message: label,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    letterSpacing: 0,
+                    color: dark
+                        ? const Color(0xffececf0)
+                        : const Color(0xff141414),
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ),
+            ),
+            if (disclosure != null)
+              IconTheme.merge(
+                data: IconThemeData(color: iconColor),
+                child: disclosure,
+              )
+            else
+              const SizedBox(width: 7),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 文件后缀（不含点），没有后缀时返回空串。
+  String extensionOf(String name) {
+    final base = name.toLowerCase().split('/').last;
+    final dot = base.lastIndexOf('.');
+    return dot > 0 ? base.substring(dot + 1) : '';
+  }
+
+  (IconData, String) _fileCategory(String ext) => switch (ext) {
+    _ when imageFileExtensions.contains(ext) || ext == 'svg' => (
+      Icons.image_outlined,
+      '图片',
+    ),
+    _ when audioExtensions.contains(ext) => (Icons.audiotrack, '音频'),
+    'mp4' || 'mov' || 'mkv' || 'avi' || 'webm' => (Icons.movie_outlined, '视频'),
+    'pdf' => (Icons.picture_as_pdf, 'PDF'),
+    'xls' || 'xlsx' || 'csv' || 'ods' => (Icons.table_chart_outlined, '表格'),
+    'ppt' || 'pptx' || 'odp' => (Icons.slideshow, '演示文稿'),
+    'doc' ||
+    'docx' ||
+    'txt' ||
+    'md' ||
+    'rtf' ||
+    'odt' => (Icons.description_outlined, '文档'),
+    'tar' ||
+    'zip' ||
+    '7z' ||
+    'gz' ||
+    'rar' ||
+    'xz' ||
+    'bz2' ||
+    'tgz' => (Icons.archive_outlined, '压缩包'),
+    'sh' || 'bat' || 'ps1' || 'zsh' => (Icons.terminal, '脚本'),
+    'db' || 'sqlite' || 'sqlite3' || 'sql' => (Icons.storage, '数据库'),
+    'json' ||
+    'yaml' ||
+    'yml' ||
+    'ini' ||
+    'conf' ||
+    'toml' ||
+    'env' => (Icons.tune, '配置'),
+    'dart' ||
+    'py' ||
+    'js' ||
+    'ts' ||
+    'rs' ||
+    'go' ||
+    'java' ||
+    'c' ||
+    'cpp' ||
+    'h' ||
+    'html' ||
+    'css' ||
+    'swift' ||
+    'xml' => (Icons.code, '代码'),
+    _ => (Icons.insert_drive_file_outlined, '文件'),
+  };
+
+  Widget entryIcon(
+    String name,
+    String kind, {
+    bool open = false,
+    double size = 24,
+  }) {
+    if (kind == 'dir') {
+      return Image.asset(
+        'assets/macos-icons/folder.png',
+        width: size,
+        height: size,
+        semanticLabel: _ui(context, '目录'),
+      );
+    }
+    final lower = name.toLowerCase();
+    final ext = lower.contains('.') ? lower.split('.').last : '';
+    final (icon, label) = _fileCategory(ext);
+    final asset = switch (ext) {
+      // 具体到 Excel 的表格用 Excel 图标，其它表格（csv/ods）仍是 Numbers。
+      'py' => 'python',
+      'txt' => 'txt',
+      'xls' || 'xlsx' => 'excel',
+      _ => switch (label) {
+        '文档' => 'text',
+        '图片' => 'image',
+        '音频' => 'audio',
+        '视频' => 'video',
+        'PDF' => 'pdf',
+        '表格' => 'sheet',
+        '演示文稿' => 'slides',
+        '压缩包' => 'archive',
+        '脚本' => 'shell',
+        '数据库' => 'database',
+        '配置' => 'config',
+        '代码' => 'code',
+        _ => 'file',
+      },
+    };
+    return Image.asset(
+      'assets/macos-icons/$asset.png',
+      width: size,
+      height: size,
+      semanticLabel: label,
+      errorBuilder: (_, _, _) => Icon(icon, size: size, color: muted),
+    );
+  }
+
   static const _check = 24.0;
   static const _icon = 18.0;
   static const _gap = 5.0;
@@ -52,16 +285,16 @@ extension _FinderList on _FilesPanelState {
     ),
   );
 
-  Widget finderHeader(List<Map<String, dynamic>> eligible, double width) {
+  Widget finderHeader(int eligible, double width) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final divider = dark ? Colors.white12 : const Color(0xffe4e4e4);
-    final all = eligible.isNotEmpty && selected.length == eligible.length;
+    final all = eligible > 0 && selected.length == eligible;
     Widget headerCell(_FileColumn column) {
       final current = sortColumn == column;
       final color = Theme.of(context).colorScheme.onSurface
           .withValues(alpha: current ? .8 : .56);
       return InkWell(
-        onTap: () => updateFiles(() {
+        onTap: () => setState(() {
           sortAscending = !current || !sortAscending;
           sortColumn = column;
         }),
@@ -104,7 +337,7 @@ extension _FinderList on _FilesPanelState {
       ),
       child: Row(
         children: [
-          if (!writable || eligible.isEmpty)
+          if (!writable || eligible == 0)
             const SizedBox(width: _check)
           else
             _FinderHover(
@@ -161,6 +394,158 @@ extension _FinderList on _FilesPanelState {
     return '$day ${date.toString().substring(11, 16)}';
   }
 
+  Color finderSecondary(bool picked) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return picked
+        ? Colors.white
+        : dark
+        ? const Color(0xffc0c0c6)
+        : const Color(0xff79797b);
+  }
+
+  Widget finderCells(
+    Map<String, dynamic> row,
+    double width,
+    bool picked,
+    Widget icon,
+    Widget Function(String, TextStyle) nameBuilder,
+  ) {
+    final name = row['name'] as String;
+    final dir = row['kind'] == 'dir';
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final primary = picked || dark ? Colors.white : const Color(0xff252529);
+    final secondary = finderSecondary(picked);
+    final permissions = '${row['permissions'] ?? '—'}';
+    final modified = _modifiedTime(row['modified']);
+    final size = dir ? '—' : _formatSize(row['bytes']);
+    final kind = fileKind(row, _english(context));
+    final style = TextStyle(
+      fontSize: 13,
+      height: 1.2,
+      letterSpacing: 0,
+      color: secondary,
+      fontWeight: FontWeight.w400,
+    );
+    Widget cell(_FileColumn column) {
+      if (column == _FileColumn.name) {
+        return Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: nameBuilder(
+            name,
+            style.copyWith(
+              fontFamily: defaultTargetPlatform == TargetPlatform.macOS
+                  ? '.SF UI Text'
+                  : null,
+              fontFamilyFallback: defaultTargetPlatform == TargetPlatform.macOS
+                  ? const ['sans-serif']
+                  : null,
+              color: primary,
+            ),
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.only(left: 7, right: 6),
+        child: Text(
+          switch (column) {
+            _FileColumn.size => size,
+            _FileColumn.kind => kind,
+            _FileColumn.permissions => permissions,
+            _FileColumn.modified => modified,
+            _FileColumn.name => name,
+          },
+          textAlign: column == _FileColumn.size
+              ? TextAlign.right
+              : TextAlign.left,
+          overflow: TextOverflow.ellipsis,
+          maxLines: 1,
+          style: style,
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: '$name\n$kind · $size · $permissions · $modified',
+      child: Row(
+        children: [
+          icon,
+          const SizedBox(width: _gap),
+          Expanded(child: _columns(width, cell)),
+        ],
+      ),
+    );
+  }
+
+  Widget finderTile({
+    required bool picked,
+    required bool active,
+    required bool stripe,
+    required double height,
+    required bool dir,
+    required VoidCallback? open,
+    required VoidCallback toggle,
+    required Widget content,
+    required Widget menu,
+  }) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final secondary = finderSecondary(picked);
+    return _FinderHover(
+      builder: (hover) => ListTile(
+        selected: picked,
+        tileColor: hover
+            ? (dark ? Colors.white12 : const Color(0xffe9effc))
+            : !stripe
+            ? Colors.transparent
+            : dark
+            ? const Color(0x0affffff)
+            : const Color(0xfff5f5f5),
+        selectedTileColor: dark
+            ? const Color(0xff275fb1)
+            : const Color(0xff3862ed),
+        minVerticalPadding: 0,
+        contentPadding: EdgeInsets.zero,
+        minTileHeight: height,
+        title: SizedBox(
+          height: height,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Opacity(
+                opacity: hover && active ? 1 : 0,
+                child: _checkbox(picked, active ? (_) => toggle() : null),
+              ),
+              Expanded(child: content),
+              if (active)
+                Opacity(opacity: hover ? 1 : 0, child: menu)
+              else
+                const SizedBox(width: 22),
+              SizedBox(
+                width: 22,
+                child: open == null
+                    ? null
+                    : Opacity(
+                        opacity: hover || dir ? 1 : 0,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          tooltip: _english(context) ? 'Open' : '打开',
+                          onPressed: open,
+                          icon: Icon(
+                            Icons.chevron_right_rounded,
+                            color: secondary,
+                            size: 17,
+                          ),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+extension _FinderList on _FilesPanelState {
   Widget finderList(List<Map<String, dynamic>> items, double width) =>
       ListView.builder(
         padding: const EdgeInsets.only(top: 5, bottom: 12),
@@ -210,62 +595,6 @@ extension _FinderList on _FilesPanelState {
     final dir = row['kind'] == 'dir', file = row['kind'] == 'file';
     final picked = selected.contains(name);
     final active = writable && !busy && (file || dir);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final primary = picked || dark ? Colors.white : const Color(0xff252529);
-    final secondary = picked
-        ? Colors.white
-        : dark
-        ? const Color(0xffc0c0c6)
-        : const Color(0xff79797b);
-    final permissions = '${row['permissions'] ?? '—'}';
-    final modified = _modifiedTime(row['modified']);
-    final size = dir ? '—' : _formatSize(row['bytes']);
-    final kind = fileKind(row, _english(context));
-    final style = TextStyle(
-      fontSize: 13,
-      height: 1.2,
-      letterSpacing: 0,
-      color: secondary,
-      fontWeight: FontWeight.w400,
-    );
-    Widget cell(_FileColumn column) {
-      if (column == _FileColumn.name) {
-        return Padding(
-          padding: const EdgeInsets.only(right: 6),
-          child: _listName(
-            name,
-            style.copyWith(
-              fontFamily: defaultTargetPlatform == TargetPlatform.macOS
-                  ? '.SF UI Text'
-                  : null,
-              fontFamilyFallback: defaultTargetPlatform == TargetPlatform.macOS
-                  ? const ['sans-serif']
-                  : null,
-              color: primary,
-            ),
-          ),
-        );
-      }
-      return Padding(
-        padding: const EdgeInsets.only(left: 7, right: 6),
-        child: Text(
-          switch (column) {
-            _FileColumn.size => size,
-            _FileColumn.kind => kind,
-            _FileColumn.permissions => permissions,
-            _FileColumn.modified => modified,
-            _FileColumn.name => name,
-          },
-          textAlign: column == _FileColumn.size
-              ? TextAlign.right
-              : TextAlign.left,
-          overflow: TextOverflow.ellipsis,
-          maxLines: 1,
-          style: style,
-        ),
-      );
-    }
-
     final open =
         !busy && (dir || (file && (writable || canPreviewHome(path, name))))
         ? () => run(() => openEntry(row, name))
@@ -292,18 +621,16 @@ extension _FinderList on _FilesPanelState {
                   startRename(name);
                 }
               },
-        child: Tooltip(
-          message: '$name\n$kind · $size · $permissions · $modified',
-          child: Row(
-            children: [
-              fileIcon(row, path, size: _icon),
-              const SizedBox(width: _gap),
-              Expanded(child: _columns(width, cell)),
-            ],
-          ),
+        child: finderCells(
+          row,
+          width,
+          picked,
+          fileIcon(row, path, size: 18),
+          _listName,
         ),
       ),
     );
+    final secondary = finderSecondary(picked);
     final menu = MacMenuButton<String>(
       enabled: active,
       tooltip: _ui(context, '更多操作'),
@@ -325,61 +652,16 @@ extension _FinderList on _FilesPanelState {
       key: _rowKey(name),
       child: dropRow(
         dir ? join(path, name) : path,
-        _FinderHover(
-          builder: (hover) => ListTile(
-            selected: picked,
-            tileColor: hover
-                ? (dark ? Colors.white12 : const Color(0xffe9effc))
-                : !stripe
-                ? Colors.transparent
-                : dark
-                ? const Color(0x0affffff)
-                : const Color(0xfff5f5f5),
-            selectedTileColor: dark
-                ? const Color(0xff275fb1)
-                : const Color(0xff3862ed),
-            minVerticalPadding: 0,
-            contentPadding: EdgeInsets.zero,
-            minTileHeight: height,
-            title: SizedBox(
-              height: height,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Opacity(
-                    opacity: hover && active ? 1 : 0,
-                    child: _checkbox(
-                      picked,
-                      active ? (_) => selectEntry(name, toggle: true) : null,
-                    ),
-                  ),
-                  Expanded(child: content),
-                  if (active)
-                    Opacity(opacity: hover ? 1 : 0, child: menu)
-                  else
-                    const SizedBox(width: 22),
-                  SizedBox(
-                    width: 22,
-                    child: open == null
-                        ? null
-                        : Opacity(
-                            opacity: hover || dir ? 1 : 0,
-                            child: IconButton(
-                              padding: EdgeInsets.zero,
-                              tooltip: _english(context) ? 'Open' : '打开',
-                              onPressed: open,
-                              icon: Icon(
-                                Icons.chevron_right_rounded,
-                                color: secondary,
-                                size: 17,
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+        finderTile(
+          picked: picked,
+          active: active,
+          stripe: stripe,
+          height: height,
+          dir: dir,
+          open: open,
+          toggle: () => selectEntry(name, toggle: true),
+          content: content,
+          menu: menu,
         ),
         folder: dir,
         entry: row,

@@ -41,6 +41,7 @@ class _LocalEntry {
     required this.isFile,
     this.size = 0,
     this.modified,
+    required this.permissions,
   });
 
   final String name;
@@ -48,12 +49,29 @@ class _LocalEntry {
   final bool isDirectory, isFile;
   final int size;
   final DateTime? modified;
+  final String permissions;
+  late final row = <String, dynamic>{
+    'name': name,
+    'kind': isDirectory
+        ? 'dir'
+        : isFile
+        ? 'file'
+        : 'other',
+    'bytes': isDirectory ? null : size,
+    'modified': modified == null
+        ? null
+        : modified!.millisecondsSinceEpoch / 1000,
+    'permissions': permissions,
+    'entry': this,
+  };
 }
 
-class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
+class _LocalBrowserPanelState extends State<LocalBrowserPanel>
+    with _FinderPresentation<LocalBrowserPanel> {
   late String path = widget.initialDirectory;
   final thumbnails = _FileThumbnails();
   List<_LocalEntry> entries = [];
+  @override
   final selected = <String>{};
   String? error;
   bool loading = false;
@@ -84,16 +102,14 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
             isFile: item is File && stat.type == FileSystemEntityType.file,
             size: stat.size,
             modified: stat.modified,
+            permissions: stat.modeString(),
           ),
         );
       }
-      rows.sort((a, b) {
-        if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
-        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      });
       if (!mounted) return;
       setState(() {
         entries = rows;
+        selected.retainAll(rows.map((e) => e.path));
         loading = false;
       });
     } catch (e) {
@@ -102,6 +118,7 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
         loading = false;
         error = '无法读取 $path：${_friendlyFsError(e)}';
         entries = [];
+        selected.clear();
       });
     }
   }
@@ -173,113 +190,172 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return MacDialog(
-      title: Row(
-        children: [
-          const Icon(Icons.folder_open_outlined, size: 17),
-          const SizedBox(width: 8),
-          const Expanded(child: _UiLabel('本地文件')),
-          Text(
-            '远程选中 ${widget.remoteCount} 项',
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: muted,
-            ),
+  bool get busy => loading || uploading;
+  @override
+  bool get canNavigate => !busy;
+  @override
+  bool get writable => true;
+  @override
+  void selectAllFiles(bool all) => setState(() {
+    selected.clear();
+    if (all) {
+      selected.addAll(entries.where((e) => !e.isDirectory).map((e) => e.path));
+    }
+  });
+
+  bool? showTree;
+  @override
+  Widget build(BuildContext context) => Theme(
+    data: _macPanelTheme(Theme.of(context)),
+    child: _MacPanelWindow(
+      title: _ui(context, '本地文件'),
+      size: const Size(1060, 680),
+      unifiedToolbar: true,
+      child: LayoutBuilder(builder: _window),
+    ),
+  );
+
+  Widget _window(BuildContext context, BoxConstraints bounds) {
+    final chrome = context
+        .dependOnInheritedWidgetOfExactType<_MacWindowToolbar>();
+    final width = bounds.maxWidth;
+    final tree = width >= 510 && (showTree ?? width >= 620);
+    final side = tree ? (width * .225).clamp(166.0, 206.0) : 0.0;
+    final controls = Row(
+      children: [
+        if (width >= 510)
+          IconButton(
+            tooltip: _ui(context, '侧边栏'),
+            onPressed: () => setState(() => showTree = !tree),
+            icon: _FinderIcon.sidebar,
           ),
-        ],
-      ),
-      width: 760,
-      content: SizedBox(
-        // 窗口小的时候收缩，别把底部按钮挤出可视区。
-        height: min(460, max(220, MediaQuery.sizeOf(context).height - 240)),
-        width: 700,
-        child: Column(
-          children: [
-            _pathBar(dark),
-            if (error != null)
-              Container(
-                width: double.infinity,
-                color: const Color(0xFFFDECEC),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                child: Text(
-                  error!,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFFB3261E),
-                  ),
-                ),
-              ),
-            Expanded(child: _localQuickLook(_list(dark))),
-            _actions(dark),
-          ],
+        IconButton(
+          tooltip: _ui(context, '上一级'),
+          onPressed: busy || path == Directory(path).parent.path ? null : goUp,
+          icon: const Icon(Icons.keyboard_arrow_up),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const _UiLabel('关闭'),
+        Expanded(
+          child: Text(
+            _ui(context, '本地文件'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          ),
+        ),
+        IconButton(
+          tooltip: _ui(context, '刷新'),
+          onPressed: busy ? null : load,
+          icon: const Icon(Icons.refresh_rounded, size: 19),
+        ),
+        IconButton(
+          tooltip: _ui(context, '选择目录…'),
+          onPressed: busy ? null : chooseDirectory,
+          icon: const Icon(Icons.folder_open_outlined, size: 19),
+        ),
+      ],
+    );
+
+    return Column(
+      children: [
+        finderToolbarFrame(side, chrome, controls),
+        Expanded(
+          child: Row(
+            children: [
+              if (tree) SizedBox(width: side, child: _sidebar()),
+              Expanded(child: _table(width - side)),
+            ],
+          ),
         ),
       ],
     );
   }
 
-  Widget _pathBar(bool dark) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Row(
-      children: [
-        IconButton(
-          tooltip: _ui(context, '上一级'),
-          onPressed: path == Directory(path).parent.path ? null : goUp,
-          icon: const Icon(Icons.arrow_upward, size: 16),
-          visualDensity: VisualDensity.compact,
-        ),
-        IconButton(
-          tooltip: _ui(context, '刷新'),
-          onPressed: load,
-          icon: const Icon(Icons.refresh, size: 16),
-          visualDensity: VisualDensity.compact,
-        ),
-        const SizedBox(width: 4),
-        Expanded(
-          child: Container(
-            height: 30,
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: dark ? const Color(0xFF1B1D21) : const Color(0xFFF3F6FC),
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Text(
-              path,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12),
-            ),
+  Widget _sidebar() {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    String label(String directory) =>
+        Directory(directory).uri.pathSegments
+            .where((s) => s.isNotEmpty)
+            .lastOrNull ??
+        directory;
+    final initial = widget.initialDirectory;
+    return Material(
+      color: dark ? const Color(0xff29292c) : const Color(0xffeeeeee),
+      child: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        children: [
+          _sidebarRow(
+            _ui(context, '选择目录…'),
+            Icons.folder_open_outlined,
+            chooseDirectory,
+            active: false,
           ),
+          _sidebarRow(
+            label(initial),
+            Icons.folder_outlined,
+            () => enter(initial),
+            active: path == initial,
+          ),
+          if (path != initial)
+            _sidebarRow(
+              label(path),
+              Icons.folder_open_outlined,
+              load,
+              active: true,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _table(double width) => Column(
+    children: [
+      finderHeader(entries.where((e) => !e.isDirectory).length, width),
+      if (error != null)
+        Text(
+          error!,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
         ),
-        const SizedBox(width: 8),
-        TextButton.icon(
-          onPressed: chooseDirectory,
-          icon: const Icon(Icons.folder_open, size: 15),
-          label: const _UiLabel('选择目录…'),
+      Expanded(child: _localQuickLook(_list(width))),
+      const Divider(height: 1),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        child: Row(
+          children: [
+            entryIcon(path, 'dir', size: 16),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Tooltip(
+                message: path,
+                child: Text(
+                  path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
+            if (width >= 420)
+              Text(
+                '远程选中 ${widget.remoteCount} 项',
+                style: const TextStyle(fontSize: 11, color: muted),
+              ),
+          ],
         ),
-      ],
-    ),
+      ),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(width: max(530, width), child: _actions()),
+      ),
+    ],
   );
 
   Widget _localIcon(_LocalEntry entry) {
-    final fallback = Icon(
-      entry.isDirectory
-          ? Icons.folder_outlined
-          : Icons.insert_drive_file_outlined,
-      size: 17,
-      color: entry.isDirectory ? const Color(0xFF4B93F0) : muted,
+    final fallback = entryIcon(
+      entry.name,
+      entry.isDirectory ? 'dir' : 'file',
+      size: 18,
     );
     if (!entry.isFile || !_canPreviewImage(entry.name, entry.size)) {
       return fallback;
@@ -289,74 +365,67 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel> {
       identity: entry,
       name: entry.name,
       read: (_) => _readLocalThumbnail(entry),
-      size: 34,
+      size: 18,
       fallback: fallback,
     );
   }
 
-  Widget _list(bool dark) => Container(
-    decoration: BoxDecoration(
-      border: Border.all(
-        color: dark ? const Color(0xFF2F333A) : const Color(0xFFE3E9F2),
-      ),
-      borderRadius: BorderRadius.circular(8),
-    ),
-    child: loading
-        ? const Center(
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
+  Widget _list(double width) {
+    if (loading) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    if (entries.isEmpty) {
+      return Center(child: Text(error == null ? _ui(context, '这个目录是空的') : ''));
+    }
+    final rows = entries.map((entry) => entry.row).toList();
+    sortFiles(rows);
+    return ListView.builder(
+      padding: const EdgeInsets.only(top: 5, bottom: 12),
+      itemCount: rows.length,
+      itemBuilder: (_, i) {
+        final row = rows[i];
+        final entry = row['entry'] as _LocalEntry;
+        final picked = selected.contains(entry.path);
+        void toggle() => setState(() {
+          if (!selected.remove(entry.path)) selected.add(entry.path);
+        });
+        void open() => enter(entry.path);
+        return finderTile(
+          picked: picked,
+          active: !busy && !entry.isDirectory,
+          stripe: i.isOdd,
+          height: 20,
+          dir: entry.isDirectory,
+          open: !busy && entry.isDirectory ? open : null,
+          toggle: toggle,
+          content: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: busy
+                ? null
+                : entry.isDirectory
+                ? open
+                : toggle,
+            child: finderCells(
+              row,
+              width,
+              picked,
+              _localIcon(entry),
+              (name, style) => Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
             ),
-          )
-        : entries.isEmpty
-        ? Center(
-            child: Text(
-              _ui(context, '这个目录是空的'),
-              style: const TextStyle(fontSize: 12, color: muted),
-            ),
-          )
-        : ListView.builder(
-            itemCount: entries.length,
-            itemBuilder: (context, index) {
-              final entry = entries[index];
-              final picked = selected.contains(entry.path);
-              return ListTile(
-                dense: true,
-                selected: picked,
-                selectedTileColor: paleBlue,
-                leading: _localIcon(entry),
-                title: Text(
-                  entry.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13),
-                ),
-                subtitle: Text(
-                  entry.isDirectory ? '目录' : _formatSize(entry.size),
-                  style: const TextStyle(fontSize: 11, color: muted),
-                ),
-                trailing: entry.modified == null
-                    ? null
-                    : Text(
-                        entry.modified!.toLocal().toString().split('.').first,
-                        style: const TextStyle(fontSize: 11, color: muted),
-                      ),
-                // 目录：单击进入（和文件管理的远程列表一致）；文件：单击选中。
-                onTap: entry.isDirectory
-                    ? () => enter(entry.path)
-                    : () => setState(() {
-                        if (!selected.remove(entry.path)) {
-                          selected.add(entry.path);
-                        }
-                      }),
-              );
-            },
           ),
-  );
+          menu: const SizedBox(width: 22),
+        );
+      },
+    );
+  }
 
-  Widget _actions(bool dark) => Padding(
-    padding: const EdgeInsets.only(top: 10),
+  Widget _actions() => Padding(
+    padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
     child: Row(
       children: [
         Text(

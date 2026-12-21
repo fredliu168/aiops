@@ -36,6 +36,24 @@ void main() {
     expect(find.text('本地文件'), findsWidgets);
     expect(find.text(root.path), findsWidgets);
 
+    for (final label in ['名称', '大小', '类型', '修改时间']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    double position(String name) => tester.getTopLeft(find.text(name)).dy;
+    expect(position('note.txt'), lessThan(position('photos')));
+    await tester.tap(find.text('名称'));
+    await tester.pump();
+    expect(position('photos'), lessThan(position('note.txt')));
+    await tester.tap(find.byTooltip('侧边栏'));
+    await tester.pump();
+    expect(find.text('选择目录…'), findsNothing);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(440, 380));
+    await tester.pump();
+    expect(find.text('类型'), findsNothing);
+    expect(find.text('名称'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
     // 点目录进入下一层。
     await tester.tap(find.text('photos'));
     for (var i = 0; i < 8; i++) {

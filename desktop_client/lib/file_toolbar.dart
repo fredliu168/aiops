@@ -390,33 +390,7 @@ extension _FinderToolbar on _FilesPanelState {
       ],
     );
 
-    return SizedBox(
-      height: 52,
-      child: Stack(
-        alignment: Alignment.centerLeft,
-        children: [
-          if (sidebarWidth > 0)
-            SizedBox(
-              width: sidebarWidth,
-              height: 52,
-              child: ColoredBox(
-                color: dark ? const Color(0xff29292c) : const Color(0xffeeeeee),
-              ),
-            ),
-          if (chrome != null) ...[
-            Positioned.fill(child: chrome.dragArea),
-            Positioned(
-              left: 18,
-              child: Transform.scale(scale: 1.14, child: chrome.controls),
-            ),
-          ],
-          Padding(
-            padding: EdgeInsets.only(left: left + 7, right: 8),
-            child: controls,
-          ),
-        ],
-      ),
-    );
+    return finderToolbarFrame(sidebarWidth, chrome, controls);
   }
 
   Widget _sortMenu(bool compact) {

@@ -80,67 +80,6 @@ extension _FinderSidebar on _FilesPanelState {
     );
   }
 
-  Widget _sidebarRow(
-    String label,
-    IconData icon,
-    VoidCallback onTap, {
-    required bool active,
-    bool navigation = false,
-    Widget? disclosure,
-    int depth = 0,
-  }) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final radius = BorderRadius.circular(9);
-    final iconColor = disclosure == null
-        ? (dark ? const Color(0xff5aa6ff) : const Color(0xff2674ff))
-        : (dark ? const Color(0xffb6b6bd) : const Color(0xff85858b));
-    return Ink(
-      height: 32,
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        color: active
-            ? (dark ? const Color(0xff48484b) : const Color(0xffdbdbdb))
-            : null,
-      ),
-      child: InkWell(
-        onTap: busy && !(navigation && canNavigate) ? null : onTap,
-        borderRadius: radius,
-        child: Row(
-          children: [
-            SizedBox(width: 9 + min(depth, 6) * 9.0),
-            Icon(icon, size: 20, color: iconColor),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Tooltip(
-                message: label,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    letterSpacing: 0,
-                    color: dark
-                        ? const Color(0xffececf0)
-                        : const Color(0xff141414),
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
-              ),
-            ),
-            if (disclosure != null)
-              IconTheme.merge(
-                data: IconThemeData(color: iconColor),
-                child: disclosure,
-              )
-            else
-              const SizedBox(width: 7),
-          ],
-        ),
-      ),
-    );
-  }
-
   List<Widget> finderBranch(String dir, String label, int depth) {
     final open = expanded.contains(dir);
     final parent = dir.contains('/')
