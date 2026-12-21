@@ -579,7 +579,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   bool _sidebarCollapsed = false;
   bool _appsVisible = false;
   Set<String> _grouped = {'music', 'image-viewer', 'remote-desktop'};
-  List<String> _dockOrder = [..._DesktopLayout._apps.map((app) => app.section)];
+  List<String> _dockOrder = _defaultDockOrder();
   final _desktopWindows = GlobalKey<_DesktopWindowsState>();
   final _openSections = ValueNotifier<Set<String>>({});
   MusicPlayer? _music;
@@ -636,11 +636,22 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
       final savedOrder = preferences.getStringList('ui.dockOrder') ?? [];
       final defaults = [..._dockOrder];
       final grouped = preferences.getStringList('ui.dockApps');
-      if (grouped != null) _grouped = grouped.where(defaults.contains).toSet();
-      _dockOrder = {
+      if (grouped != null) {
+        _grouped = grouped
+            .where((id) => id != _dockAppsId && defaults.contains(id))
+            .toSet();
+      }
+      final order = {
         ...savedOrder.where(defaults.contains),
         ...defaults,
       }.toList();
+      if (!savedOrder.contains(_dockAppsId)) {
+        // 旧版没有把 Apps 图标记进顺序，默认放到 Dock 从右数第二格。
+        order.remove(_dockAppsId);
+        final last = order.lastIndexWhere((id) => !_grouped.contains(id));
+        order.insert(last < 0 ? order.length : last, _dockAppsId);
+      }
+      _dockOrder = order;
       final encoded = preferences.getString(_profilesKey);
       if (encoded != null) {
         final rows = jsonDecode(encoded) as List<dynamic>;

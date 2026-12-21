@@ -70,6 +70,26 @@ Finder resizeHandle({required double x, required double y}) =>
           (widget.key! as ValueKey<String>).value.endsWith('-$x-$y'),
     );
 
+List<String> visibleDockOrder(WidgetTester tester) {
+  final tiles = find.byWidgetPredicate(
+    (widget) =>
+        widget is Draggable &&
+        widget.key is ValueKey<String> &&
+        (widget.key! as ValueKey<String>).value.startsWith('dock-'),
+  );
+  final ids = [
+    for (final element in tiles.evaluate())
+      (element.widget.key! as ValueKey<String>).value.substring(5),
+  ];
+  ids.sort(
+    (a, b) => tester
+        .getCenter(find.byKey(ValueKey('dock-$a')))
+        .dx
+        .compareTo(tester.getCenter(find.byKey(ValueKey('dock-$b'))).dx),
+  );
+  return ids;
+}
+
 Future<void> openDesktopWindow(WidgetTester tester, {bool mac = false}) async {
   tester.view.physicalSize = const Size(1440, 900);
   tester.view.devicePixelRatio = 1;
@@ -177,6 +197,83 @@ void main() {
       prefs.getStringList('ui.dockApps'),
       isNot(contains('remote-desktop')),
     );
+  });
+  testWidgets('Apps 图标与 Dock 图标等大，默认右边第二个并可拖动保存', (tester) async {
+    await openDesktopWindow(tester);
+    final apps = find.byKey(const ValueKey('dock-apps'));
+    final files = find.byKey(const ValueKey('dock-files'));
+    final system = find.byKey(const ValueKey('dock-system'));
+    expect(apps, findsOneWidget);
+
+    final ids = visibleDockOrder(tester);
+    expect(ids[ids.length - 2], 'apps');
+    expect(ids.last, 'system');
+    expect(tester.getSize(find.byTooltip('Apps')), const Size(58, 58));
+    expect(
+      tester.getSize(find.byTooltip('Apps')),
+      tester.getSize(find.byTooltip('文件管理')),
+    );
+    expect(tester.getSize(apps), tester.getSize(system));
+
+    final start = tester.getCenter(apps);
+    final end = tester.getCenter(files);
+    final gesture = await tester.startGesture(start);
+    await gesture.moveTo(Offset.lerp(start, end, .5)!);
+    await tester.pump();
+    await gesture.moveTo(end);
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('拖动图标可在 Apps 和 Dock 之间移动'), findsNothing);
+
+    final prefs = await SharedPreferences.getInstance();
+    final order = prefs.getStringList('ui.dockOrder')!;
+    expect(order.indexOf('apps'), order.indexOf('files') - 1);
+    expect(tester.getCenter(apps).dx, lessThan(tester.getCenter(files).dx));
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(const XingxunDesktopApp());
+    await tester.pumpAndSettle();
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('dock-apps'))).dx,
+      lessThan(tester.getCenter(find.byKey(const ValueKey('dock-files'))).dx),
+    );
+    await tester.tap(find.byKey(const ValueKey('dock-apps')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('apps-music')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+  testWidgets('旧版 Dock 顺序升级后 Apps 位于右边第二个', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      'ui.desktop': true,
+      'ui.dockOrder': <String>[
+        'files',
+        'servers',
+        'overview',
+        'playground',
+        'nginx',
+        'shell',
+        'docker',
+        'browser',
+        'system',
+        'music',
+        'image-viewer',
+        'remote-desktop',
+      ],
+    });
+    await tester.pumpWidget(const XingxunDesktopApp());
+    await tester.pumpAndSettle();
+    final ids = visibleDockOrder(tester);
+    expect(ids.first, 'files');
+    expect(ids[ids.length - 2], 'apps');
+    expect(ids.last, 'system');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
   testWidgets('Mac server adds remote desktop to Dock', (tester) async {
     await openDesktopWindow(tester, mac: true);

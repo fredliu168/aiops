@@ -21,6 +21,8 @@ extension _DockApps on _DesktopHomeState {
       .toList();
 
   Future<void> _moveApp(String id, bool intoApps, [String? target]) async {
+    // The Apps button itself is always on the Dock; it never joins its panel.
+    if (id == _dockAppsId && intoApps) return;
     _updateDesktop(() {
       if (intoApps) {
         _grouped.add(id);
@@ -54,69 +56,90 @@ extension _DockApps on _DesktopHomeState {
         ),
       );
 
-  Widget _appsButton() => TapRegion(
-    groupId: _dockOrder,
-    child: _dropZone(
-      SizedBox(
-        width: 66,
-        child: IconButton(
-          key: const ValueKey('dock-apps'),
-          tooltip: 'Apps',
-          onPressed: () => _updateDesktop(() => _appsVisible = !_appsVisible),
-          padding: EdgeInsets.zero,
-          icon: Container(
-            width: 48,
-            height: 48,
-            padding: const EdgeInsets.all(7),
+  Widget _appsButton() {
+    final icon = Container(
+      width: 58,
+      height: 58,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        color: const Color(0xfffafafa),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          Container(
+            height: 7,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              color: const Color(0xfffafafa),
-              boxShadow: const [
-                BoxShadow(
-                  color: Colors.black26,
-                  blurRadius: 4,
-                  offset: Offset(0, 2),
-                ),
+              color: const Color(0xffc3c5c9),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            alignment: Alignment.centerLeft,
+            child: const Icon(Icons.search, size: 7, color: Colors.white),
+          ),
+          for (final row in const [
+            [0xff00adf5, 0xff19cd62, 0xfffd416a],
+            [0xffffbf00, 0xff9459ee, 0xff999999],
+          ])
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                for (final color in row)
+                  Container(
+                    width: 10,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: Color(color),
+                      borderRadius: BorderRadius.circular(2.5),
+                    ),
+                  ),
               ],
             ),
+        ],
+      ),
+    );
+    return Draggable<_DockDrag>(
+      key: const ValueKey('dock-apps'),
+      data: const _DockDrag(_dockAppsId),
+      maxSimultaneousDrags: 1,
+      feedback: Material(type: MaterialType.transparency, child: icon),
+      child: TapRegion(
+        groupId: _dockOrder,
+        child: _dropZone(
+          SizedBox(
+            width: 66,
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: const Color(0xffc3c5c9),
-                    borderRadius: BorderRadius.circular(5),
+                Tooltip(
+                  message: 'Apps',
+                  child: SizedBox.square(
+                    dimension: 58,
+                    child: IconButton(
+                      style: IconButton.styleFrom(
+                        side: BorderSide.none,
+                        padding: EdgeInsets.zero,
+                        backgroundColor: Colors.transparent,
+                        disabledBackgroundColor: Colors.transparent,
+                      ),
+                      onPressed: () =>
+                          _updateDesktop(() => _appsVisible = !_appsVisible),
+                      icon: icon,
+                    ),
                   ),
-                  alignment: Alignment.centerLeft,
-                  child: const Icon(Icons.search, size: 7, color: Colors.white),
                 ),
-                for (final row in const [
-                  [0xff00adf5, 0xff19cd62, 0xfffd416a],
-                  [0xffffbf00, 0xff9459ee, 0xff999999],
-                ])
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      for (final color in row)
-                        Container(
-                          width: 10,
-                          height: 9,
-                          decoration: BoxDecoration(
-                            color: Color(color),
-                            borderRadius: BorderRadius.circular(2.5),
-                          ),
-                        ),
-                    ],
-                  ),
+                const SizedBox(height: 6),
               ],
             ),
           ),
+          true,
         ),
       ),
-      true,
-    ),
-  );
+    );
+  }
 
   Widget _appsPanel() {
     final ids = _dockOrder

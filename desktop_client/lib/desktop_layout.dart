@@ -53,6 +53,15 @@ void _closeMediaPlayers() {
   }
 }
 
+const _dockAppsId = 'apps';
+
+/// Apps 图标默认位于 Dock 从右数第二格。
+List<String> _defaultDockOrder() {
+  final order = [for (final app in _DesktopLayout._apps) app.section];
+  order.insert(order.length - 2, _dockAppsId);
+  return order;
+}
+
 extension _DesktopLayout on _DesktopHomeState {
   static const _apps = [
     (
@@ -376,10 +385,14 @@ extension _DesktopLayout on _DesktopHomeState {
   Widget _dockItems({required Widget apps, required List<String> pinned}) {
     final players = _mediaPlayers.value;
     final calendarOpen = _openSections.value.contains('calendar');
-    final windows = 1 + players.length + (calendarOpen ? 1 : 0);
+    final empty =
+        pinned.every((id) => id == _dockAppsId) && _editorTitles.isEmpty;
+    final slots =
+        max(1, pinned.length + _editorTitles.length + (empty ? 1 : 0)) +
+        players.length +
+        (calendarOpen ? 1 : 0);
     final width = min(
-      (max(1, pinned.length + _editorTitles.length) + windows) * 66.0 +
-          (players.isEmpty ? 0 : 9),
+      slots * 66.0 + (players.isEmpty ? 0 : 9),
       MediaQuery.sizeOf(context).width - 32,
     );
     return SizedBox(
@@ -387,18 +400,7 @@ extension _DesktopLayout on _DesktopHomeState {
       width: width,
       child: Row(
         children: [
-          Expanded(
-            child: _dropZone(
-              pinned.isEmpty && _editorTitles.isEmpty
-                  ? const Center(
-                      key: ValueKey('dock-empty'),
-                      child: Icon(Icons.add_rounded),
-                    )
-                  : apps,
-              false,
-            ),
-          ),
-          _appsButton(),
+          Expanded(child: _dropZone(apps, false)),
           if (calendarOpen)
             _dockWindow(
               key: const ValueKey('dock-calendar'),
@@ -455,6 +457,8 @@ extension _DesktopLayout on _DesktopHomeState {
 
   Widget _desktopDock() {
     final pinned = _pinned;
+    final empty =
+        pinned.every((id) => id == _dockAppsId) && _editorTitles.isEmpty;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: ClipRRect(
@@ -478,8 +482,18 @@ extension _DesktopLayout on _DesktopHomeState {
               pinned: pinned,
               apps: ListView.builder(
                 scrollDirection: Axis.horizontal,
-                itemCount: pinned.length + _editorTitles.length,
+                itemCount:
+                    pinned.length + _editorTitles.length + (empty ? 1 : 0),
                 itemBuilder: (_, index) {
+                  if (index >= pinned.length + _editorTitles.length) {
+                    return const SizedBox(
+                      width: 66,
+                      child: Center(
+                        key: ValueKey('dock-empty'),
+                        child: Icon(Icons.add_rounded),
+                      ),
+                    );
+                  }
                   if (index >= pinned.length) {
                     final entry = _editorTitles.keys.elementAt(
                       index - pinned.length,
@@ -499,6 +513,7 @@ extension _DesktopLayout on _DesktopHomeState {
                       minimizeTarget: GlobalObjectKey(entry),
                     );
                   }
+                  if (pinned[index] == _dockAppsId) return _appsButton();
                   return _appTile(pinned[index], grouped: false);
                 },
               ),
