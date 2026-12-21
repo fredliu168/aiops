@@ -9,6 +9,9 @@ Widget _desktopControls(
 }) => DesktopControls(
   settings: session.protocol.native ? session._settings : null,
   onApply: session.changeMacSettings,
+  onFiles: session.native?.fileClipboard == true
+      ? (upload) => session.native?.transferFiles(upload: upload)
+      : null,
   fullscreen: full,
   onToggle: toggle,
   onExit: exit,
@@ -23,8 +26,10 @@ class DesktopControls extends StatelessWidget {
     required this.fullscreen,
     required this.onToggle,
     required this.onExit,
+    this.onFiles,
     this.onDark = false,
   });
+  final ValueChanged<bool>? onFiles;
   final MacDesktopSettings? settings;
   final Future<void> Function(MacDesktopSettings) onApply;
   final bool fullscreen, onDark;
@@ -48,7 +53,10 @@ class DesktopControls extends StatelessWidget {
         builder: (ctx, update) {
           final size = MediaQuery.sizeOf(ctx);
           final width = min(294.0, size.width - 16);
-          final top = min(anchor.dy + 4, max(8.0, size.height - 310));
+          final top = min(
+            anchor.dy + 4,
+            max(8.0, size.height - (onFiles == null ? 310 : 400)),
+          );
           final left = (anchor.dx - width)
               .clamp(8.0, size.width - width - 8)
               .toDouble();
@@ -209,6 +217,21 @@ class DesktopControls extends StatelessWidget {
                                     ? (en ? 'Switching…' : '切换中…')
                                     : (en ? 'Apply' : '应用'),
                               ),
+                            ),
+                            const Divider(height: 16),
+                          ],
+                          if (onFiles != null) ...[
+                            command(
+                              Icons.file_download_outlined,
+                              en
+                                  ? 'Copy remote files to this computer'
+                                  : '复制远端文件到本机',
+                              () => onFiles!(false),
+                            ),
+                            command(
+                              Icons.file_upload_outlined,
+                              en ? 'Paste local files on Mac' : '粘贴本机文件到远端',
+                              () => onFiles!(true),
                             ),
                             const Divider(height: 16),
                           ],

@@ -24,6 +24,7 @@ class RemoteDesktopSession extends ChangeNotifier {
   Future<void> changeMacSettings(MacDesktopSettings value) async {
     final previous = _native;
     if (previous == null || _closed || _busy || value == _settings) return;
+    if (previous._transferring) throw StateError('请等待文件传输完成');
     _busy = true;
     try {
       final next = await MacDesktopClient.connect(api, settings: value);

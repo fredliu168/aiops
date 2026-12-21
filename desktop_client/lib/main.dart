@@ -108,6 +108,7 @@ part 'mac_desktop_client.dart';
 part 'remote_desktop.dart';
 part 'desktop_viewer.dart';
 part 'desktop_controls.dart';
+part 'desktop_clipboard.dart';
 part 'settings.dart';
 part 'about_content.dart';
 part 'account.dart';

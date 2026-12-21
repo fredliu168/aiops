@@ -75,6 +75,11 @@ class MacDesktopClient implements DesktopTransport {
   int width = 0;
   int height = 0;
   bool accessibility = true;
+  bool fileClipboard = false;
+  int _clipId = 0;
+  bool _transferring = false;
+  Completer<Map<String, dynamic>>? _clipReply;
+  ValueChanged<String>? _clipStatus;
 
   /// Whether frames are decoded by the native H.264 texture decoder.
   bool get usesH264 => _decoder != null;
@@ -229,6 +234,7 @@ class MacDesktopClient implements DesktopTransport {
     width = w.toInt();
     height = h.toInt();
     accessibility = message['accessibility'] != false;
+    fileClipboard = message['fileClipboard'] == true && accessibility;
     if (_decoder != null && message['codec'] != 'h264') {
       // The server could not create its H.264 encoder (or is an older
       // helper) and is about to send JPEG. Release the texture decoder.
@@ -277,6 +283,12 @@ class MacDesktopClient implements DesktopTransport {
         if (payload.isEmpty) continue;
         if (payload[0] == 1) {
           final message = _control(payload);
+          if (message['t'] == 'fileClipboard' && message['id'] == _clipId) {
+            final pending = _clipReply;
+            if (pending != null && !pending.isCompleted) {
+              pending.complete(message);
+            }
+          }
           if (message['t'] == 'error') {
             throw StateError('${message['message'] ?? 'Mac 桌面错误'}');
           }
@@ -377,6 +389,11 @@ class MacDesktopClient implements DesktopTransport {
   void close() {
     if (_closed) return;
     _closed = true;
+    _clipStatus = null;
+    final pending = _clipReply;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(StateError('远程桌面已断开'));
+    }
     _latestFrame = null;
     final decoder = _decoder;
     _decoder = null;

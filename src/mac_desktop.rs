@@ -464,6 +464,15 @@ impl InputState {
             }
             // Heartbeats are accepted and ignored; the transport is ordered.
             "ping" => None,
+            "fileClipboard" => {
+                value.get("id")?.as_u64()?;
+                match value.get("op")?.as_str()? {
+                    "copy" | "read" | "begin" | "file" | "chunk" | "commit" | "reset" | "paste" => {
+                        Some(value.to_string())
+                    }
+                    _ => None,
+                }
+            }
             // The H.264 decoder asks for an IDR frame after a gap. No
             // coordinates or user text cross this message.
             "keyframe" => Some(json!({"t": "keyframe"}).to_string()),
@@ -830,6 +839,24 @@ mod tests {
                 "{width:?} {height:?} {fps:?} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn clipboard_requires_known_operation_and_request_id() {
+        let mut state = InputState::default();
+        let valid = br#"{"t":"fileClipboard","op":"read","id":1,"index":0}"#;
+        let line = state.translate(valid).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["index"], 0);
+        assert!(
+            state
+                .translate(br#"{"t":"fileClipboard","op":"copy"}"#)
+                .is_none()
+        );
+        assert!(
+            state
+                .translate(br#"{"t":"fileClipboard","op":"open","id":1}"#)
+                .is_none()
+        );
     }
 
     #[test]

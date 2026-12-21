@@ -26,6 +26,17 @@ class _DesktopViewerState extends State<_DesktopViewer>
   bool get mac => widget.session.protocol == DesktopProtocol.mac;
   String get protocol => widget.session.protocol.name.toUpperCase();
   String? notice;
+  String transferStatus = '';
+  Timer? statusTimer;
+  void showTransferStatus(String message) {
+    if (!mounted) return;
+    statusTimer?.cancel();
+    setState(() => transferStatus = message);
+    statusTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => transferStatus = '');
+    });
+  }
+
   static final scanCodes = {
     for (final entry in kWindowsToPhysicalKey.entries) entry.value: entry.key,
   };
@@ -59,6 +70,8 @@ class _DesktopViewerState extends State<_DesktopViewer>
       image = null;
       failure = null;
       client = native;
+      transferStatus = '';
+      native._clipStatus = showTransferStatus;
       textureId = native.textureId;
       textureWidth = native.width;
       textureHeight = native.height;
@@ -204,6 +217,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
 
   @override
   void dispose() {
+    statusTimer?.cancel();
     widget.session.removeListener(_syncMac);
     WidgetsBinding.instance.removeObserver(this);
     client?.close();
@@ -243,6 +257,27 @@ class _DesktopViewerState extends State<_DesktopViewer>
 
   KeyEventResult key(FocusNode _, KeyEvent e) {
     final id = e.physicalKey.usbHidUsage;
+    final native = widget.session.native;
+    final keys = HardwareKeyboard.instance;
+    if (native != null &&
+        native.fileClipboard &&
+        !keys.isShiftPressed &&
+        !keys.isAltPressed &&
+        (Platform.isMacOS
+            ? keys.isMetaPressed && !keys.isControlPressed
+            : keys.isControlPressed && !keys.isMetaPressed) &&
+        (e.logicalKey == LogicalKeyboardKey.keyC ||
+            e.logicalKey == LogicalKeyboardKey.keyV)) {
+      if (e is KeyDownEvent) {
+        unawaited(
+          native.transferFiles(
+            upload: e.logicalKey == LogicalKeyboardKey.keyV,
+            shortcut: true,
+          ),
+        );
+      }
+      return KeyEventResult.handled;
+    }
     if (e is KeyUpEvent) {
       final sym = pressed.remove(id);
       if (sym != null) client?.key(sym, false);
@@ -421,18 +456,45 @@ class _DesktopViewerState extends State<_DesktopViewer>
             ),
         ],
       ),
-      child: SizedBox.expand(
-        child: failure != null || viewWidth == null
-            ? Center(
-                child: Text(
-                  failure ??
-                      (en ? 'Connecting to $protocol…' : '正在连接 $protocol…'),
-                  style: const TextStyle(color: Colors.white),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          failure != null || viewWidth == null
+              ? Center(
+                  child: Text(
+                    failure ??
+                        (en ? 'Connecting to $protocol…' : '正在连接 $protocol…'),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                )
+              : textureId != null
+              ? screenTexture(textureId!, viewWidth, viewHeight!)
+              : screen(frame!),
+          if (transferStatus.isNotEmpty)
+            Positioned(
+              bottom: 16,
+              left: 16,
+              right: 16,
+              child: IgnorePointer(
+                child: Center(
+                  child: Material(
+                    color: Colors.black87,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 9,
+                      ),
+                      child: Text(
+                        transferStatus,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
                 ),
-              )
-            : textureId != null
-            ? screenTexture(textureId!, viewWidth, viewHeight!)
-            : screen(frame!),
+              ),
+            ),
+        ],
       ),
     );
   }

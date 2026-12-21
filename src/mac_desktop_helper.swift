@@ -14,6 +14,7 @@
 //               {"t":"key","k":0,"f":1048576,"d":true}
 //               {"t":"keyframe"}  (ask the H.264 encoder for an IDR frame)
 
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import CoreImage
@@ -122,6 +123,148 @@ func parseOptions() -> Options {
 
 // MARK: - CGEvent input injection
 
+// The server never accepts a source path from the peer. Only file URLs from a
+// fresh Copy are readable, in order. Uploads stay private until all bytes arrive.
+final class DesktopFileClipboard {
+    struct Failure: LocalizedError {
+        let message: String
+        init(_ message: String) { self.message = message }
+        var errorDescription: String? { message }
+    }
+    private let board: NSPasteboard
+    private let shortcut: (Int) -> Void
+    private var sources: [FileHandle] = []
+    private var sizes: [Int] = []
+    private var destination: pid_t?
+    private var staging: URL?
+    private var outputs: [URL] = []
+    private var writer: FileHandle?
+    private var remaining = 0
+    private var total = 0
+    private let limit = 1024 * 1024 * 1024
+    private let chunk = 384 * 1024
+    private let fm = FileManager.default
+
+    init(board: NSPasteboard = .general, shortcut: @escaping (Int) -> Void) {
+        self.board = board
+        self.shortcut = shortcut
+    }
+
+    func reset() {
+        for source in sources { try? source.close() }
+        sources.removeAll()
+        sizes.removeAll()
+        try? writer?.close()
+        writer = nil
+        if let staging { try? fm.removeItem(at: staging) }
+        staging = nil
+        outputs.removeAll()
+        total = 0
+        remaining = 0
+    }
+
+    deinit { reset() }
+
+    func execute(_ request: [String: Any]) throws -> [String: Any] {
+        switch request["op"] as? String {
+        case "copy":
+            reset()
+            let before = board.changeCount
+            shortcut(8)
+            for _ in 0..<50 {
+                if board.changeCount != before { break }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            guard board.changeCount != before,
+                  let urls = board.readObjects(forClasses: [NSURL.self],
+                    options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty
+            else { return ["files": []] }
+            guard urls.count <= 128 else { throw Failure("一次最多复制 128 个文件") }
+            var files = [[String: Any]]()
+            for url in urls {
+                guard url.isFileURL else { throw Failure("仅支持本地文件") }
+                let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                guard fd >= 0 else { throw Failure("无法读取文件或链接") }
+                let source = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                sources.append(source)
+                var info = stat()
+                guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+                    throw Failure("仅支持普通文件，不支持文件夹和链接")
+                }
+                guard info.st_size >= 0, info.st_size <= limit - total else { throw Failure("单次复制上限为 1 GiB") }
+                let size = Int(info.st_size)
+                total += size
+                sizes.append(size)
+                files.append(["name": url.lastPathComponent, "size": size])
+            }
+            return ["files": files]
+        case "read":
+            guard let i = request["index"] as? Int, sources.indices.contains(i), sizes[i] > 0,
+                  let bytes = try sources[i].read(upToCount: min(chunk, sizes[i])), !bytes.isEmpty
+            else { throw Failure("源文件已变化，请重新复制") }
+            sizes[i] -= bytes.count
+            return ["data": bytes.base64EncodedString()]
+        case "begin":
+            reset()
+            destination = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let dir = fm.temporaryDirectory.appendingPathComponent("xingxun-clipboard-" + UUID().uuidString, isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            staging = dir
+        case "file":
+            guard let staging, outputs.count < 128, remaining == 0,
+                  let name = request["name"] as? String, !name.isEmpty, name != ".", name != "..",
+                  !name.contains("/"), !name.contains("\\"), !name.contains("\0"),
+                  let size = request["size"] as? Int, size >= 0, size <= limit - total
+            else { throw Failure("文件名或大小无效") }
+            try writer?.close()
+            let url = staging.appendingPathComponent(name, isDirectory: false)
+            let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw Failure("文件名重复或无法创建文件") }
+            writer = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            outputs.append(url)
+            remaining = size
+            total += size
+        case "chunk":
+            guard let writer, let encoded = request["data"] as? String,
+                  let data = Data(base64Encoded: encoded), !data.isEmpty,
+                  data.count <= min(chunk, remaining) else { throw Failure("文件分块无效") }
+            try writer.write(contentsOf: data)
+            remaining -= data.count
+        case "commit":
+            guard remaining == 0, !outputs.isEmpty, request["count"] as? Int == outputs.count
+            else { throw Failure("文件传输不完整") }
+            try writer?.close()
+            writer = nil
+            guard destination == NSWorkspace.shared.frontmostApplication?.processIdentifier
+            else { throw Failure("远端前台应用已切换，请重新粘贴") }
+            board.clearContents()
+            guard board.writeObjects(outputs.map { $0 as NSURL }) else { throw Failure("写入远端剪贴板失败") }
+            staging = nil // Finder may still be reading after the session closes.
+            reset()
+            shortcut(9)
+        case "paste":
+            shortcut(9)
+        case "reset":
+            reset()
+        default: throw Failure("无效的剪贴板操作")
+        }
+        return [:]
+    }
+
+    func handle(_ request: [String: Any]) {
+        guard let id = request["id"] as? Int else { return }
+        var result: [String: Any]
+        do { result = try execute(request) }
+        catch {
+            reset()
+            result = ["error": error.localizedDescription]
+        }
+        result["t"] = "fileClipboard"
+        result["id"] = id
+        emitControl(result)
+    }
+}
+
 final class InputHandler {
     private let source = CGEventSource(stateID: .hidSystemState)
     private let bounds: CGRect
@@ -130,6 +273,13 @@ final class InputHandler {
     private var hasPoint = false
     private var flags: UInt64 = 0
     private var pressedKeys = Set<CGKeyCode>()
+    private lazy var files = DesktopFileClipboard { [weak self] code in
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: self?.source, virtualKey: CGKeyCode(code), keyDown: down)
+            event?.flags = .maskCommand
+            self?.post(event)
+        }
+    }
     var onKeyFrame: (() -> Void)?
 
     init(bounds: CGRect) {
@@ -284,6 +434,7 @@ final class InputHandler {
             else { return }
             let flags = (object["f"] as? NSNumber)?.uint64Value ?? 0
             key(code: code, down: down, newFlags: flags)
+        case "fileClipboard" where AXIsProcessTrusted(): files.handle(object)
         case "keyframe":
             onKeyFrame?()
         default:
@@ -592,6 +743,7 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             "fps": options.fps,
             "codec": encoder == nil ? "jpeg" : "h264",
             "screenCapture": true,
+            "fileClipboard": true,
             "accessibility": AXIsProcessTrusted(),
         ]
     }
