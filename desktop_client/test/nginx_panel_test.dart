@@ -11,13 +11,15 @@ import 'desktop_window_test.dart' show WindowApi, windowsByKey;
 import 'support/desktop.dart';
 
 class NginxApi extends WindowApi {
-  @override
-  ServerProfile get profile => const ServerProfile(
-    id: 'test',
-    name: '测试服务器',
-    origin: 'http://localhost',
-    rememberSecret: true,
-  );
+  NginxApi()
+    : super(
+        const ServerProfile(
+          id: 'test',
+          name: '测试服务器',
+          origin: 'http://localhost',
+          rememberSecret: true,
+        ),
+      );
   String? failure;
   final checks = <bool>[];
   final deletes = <Map<String, Object?>>[];

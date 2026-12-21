@@ -898,22 +898,14 @@ class _FilesPanelState extends State<_FilesPanel>
   Future<Uint8List?> readText(String target) =>
       readWhole(target, textEditLimit);
 
-  /// 在模态文件窗口里查看内容，同时收起列表上的忙碌进度。
-  Future<void> showFileWindow(
-    String label,
-    Widget Function(BuildContext) build,
-  ) async {
+  /// Capture the path and contents now, before the file list navigates away.
+  void showFileWindow(String label, Widget preview) {
     if (!mounted) return;
     setState(() {
       busy = false;
       activity = label;
     });
-    await showMacDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: const Color(0x47172039),
-      builder: build,
-    );
+    _openFloatingEditor(context, (_, _) => preview, title: label);
   }
 
   /// 打开代码编辑窗口；保存时带上原始摘要，服务端会拒绝覆盖已变更的文件。
@@ -2077,6 +2069,9 @@ class _FilesPanelState extends State<_FilesPanel>
   Future<void> openLocalBrowser() async {
     if (!mounted) return;
     final remote = rows.where((r) => selected.contains(r['name'])).toList();
+    final directory = path;
+    final base = relative;
+    final remoteDirectory = join(home, directory);
     var start = _localDir;
     if (start == null || start.isEmpty || !Directory(start).existsSync()) {
       try {
@@ -2087,41 +2082,35 @@ class _FilesPanelState extends State<_FilesPanel>
       start ??= (await getApplicationDocumentsDirectory()).path;
     }
     if (!mounted) return;
-    await showMacDialog<void>(
-      context: context,
-      builder: (_) => LocalBrowserPanel(
+    _openFloatingEditor(
+      context,
+      (_, _) => LocalBrowserPanel(
         initialDirectory: start!,
+        remoteDirectory: remoteDirectory,
         remoteCount: remote.length,
         onDirectoryChanged: (dir) {
           _localDir = dir;
           unawaited(_saveLocalDir(dir));
         },
         onUpload: (paths) async {
-          await uploadPaths(paths, destination: path);
+          if (!mounted) throw StateError('原文件管理窗口已关闭，请重新打开本地文件窗口');
+          await uploadPaths(paths, destination: directory);
         },
         onDownloadHere: (dir) async {
-          final items = remote.isEmpty
-              ? <Map<String, dynamic>>[
-                  for (final name in selected)
-                    rows.firstWhere(
-                      (r) => r['name'] == name,
-                      orElse: () => <String, dynamic>{
-                        'name': name,
-                        'kind': 'file',
-                      },
-                    ),
-                ]
-              : remote;
-          if (items.isEmpty) return;
+          if (!mounted) throw StateError('原文件管理窗口已关闭，请重新打开本地文件窗口');
+          if (base == null) throw StateError('当前目录不在可写工作区内，无法下载');
+          if (remote.isEmpty) return;
           await startTransfer(
             '下载',
-            items.length == 1
-                ? items.first['name'] as String
-                : '${items.length} 个条目',
-            () => downloadInto(dir, items),
+            remote.length == 1
+                ? remote.first['name'] as String
+                : '${remote.length} 个条目',
+            () => downloadInto(dir, remote, source: base),
           );
         },
       ),
+      title: _ui(context, '本地文件'),
+      iconAsset: 'assets/macos-icons/folder.png',
     );
   }
 
@@ -2415,9 +2404,10 @@ class _FilesPanelState extends State<_FilesPanel>
   /// 下载条目到指定目录；目标目录不存在时自动创建，同名文件自动改名。
   Future<void> downloadInto(
     String folder,
-    List<Map<String, dynamic>> items,
-  ) async {
-    final base = relative;
+    List<Map<String, dynamic>> items, {
+    String? source,
+  }) async {
+    final base = source ?? relative;
     if (base == null) throw StateError('当前目录不在可写工作区内，无法下载');
     if (items.isEmpty) return;
     final dest = Directory(folder);
@@ -2664,9 +2654,18 @@ class _FilesPanelState extends State<_FilesPanel>
     );
   }
 
+  Future<void> _openSelectedFiles(List<Map<String, dynamic>> files) async {
+    final directory = path;
+    for (final file in files) {
+      if (!mounted || path != directory || busy) break;
+      await run(() => openEntry(file, file['name'] as String));
+      if (cancelled) break;
+    }
+  }
+
   /// 文件列表区域的快捷键：
   ///
-  ///  * 回车：打开选中的唯一一项（目录进入、表格进表格编辑器、压缩包解压、其它预览）
+  ///  * 回车：打开选中的多个文件，或打开唯一一项（目录进入、表格进表格编辑器、压缩包解压、其它预览）
   ///  * ⌘C / Ctrl+C：把选中项下载后写入本地文件剪贴板
   ///  * ⌘V / Ctrl+V：粘贴上传
   ///
@@ -2728,6 +2727,20 @@ class _FilesPanelState extends State<_FilesPanel>
     if (plain &&
         (event.logicalKey == LogicalKeyboardKey.enter ||
             event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      if (selected.length > 1) {
+        final files = sortedRows
+            .where((row) => selected.contains(row['name']))
+            .toList();
+        // Opening a directory or extracting an archive would change the list mid-batch.
+        if (files.any(
+          (row) =>
+              row['kind'] != 'file' || isArchiveName(row['name'] as String),
+        )) {
+          return KeyEventResult.ignored;
+        }
+        unawaited(_openSelectedFiles(files));
+        return KeyEventResult.handled;
+      }
       if (selected.length != 1) return KeyEventResult.ignored;
       final name = selected.single;
       final row = rows.where((e) => e['name'] == name).firstOrNull;
@@ -2863,9 +2876,9 @@ class _FilesPanelState extends State<_FilesPanel>
         ? _decodeFileText(data)
         : null;
     if (content != null) {
-      await showFileWindow(
+      showFileWindow(
         name,
-        (_) => FileCodeEditorWindow(
+        FileCodeEditorWindow(
           name: name,
           path: join(join(home, path), name),
           initialText: content,
@@ -2875,12 +2888,9 @@ class _FilesPanelState extends State<_FilesPanel>
     } else if (Platform.isMacOS) {
       await _nativePreview(name, data);
     } else {
-      await showFileWindow(
+      showFileWindow(
         name,
-        (_) => FileUnsupportedWindow(
-          name: name,
-          path: join(join(home, path), name),
-        ),
+        FileUnsupportedWindow(name: name, path: join(join(home, path), name)),
       );
     }
   }
@@ -2985,9 +2995,9 @@ class _FilesPanelState extends State<_FilesPanel>
       await _nativePreview(name, data);
       return;
     }
-    await showFileWindow(
+    showFileWindow(
       '查看 $name',
-      (_) => FileUnsupportedWindow(name: name, path: join(home, target)),
+      FileUnsupportedWindow(name: name, path: join(home, target)),
     );
   }
 

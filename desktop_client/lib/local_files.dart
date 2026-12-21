@@ -9,6 +9,7 @@ class LocalBrowserPanel extends StatefulWidget {
     super.key,
     required this.initialDirectory,
     required this.remoteCount,
+    this.remoteDirectory,
     required this.onDirectoryChanged,
     required this.onUpload,
     required this.onDownloadHere,
@@ -19,6 +20,7 @@ class LocalBrowserPanel extends StatefulWidget {
 
   /// 远程当前选中的条目数，用来决定「粘贴远程文件」是否可用。
   final int remoteCount;
+  final String? remoteDirectory;
 
   /// 目录变化时回传给文件面板，下次打开直接停在这里。
   final ValueChanged<String> onDirectoryChanged;
@@ -157,7 +159,11 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
       if (!mounted) return;
       setState(() => uploading = false);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('已上传 ${selected.length} 项到远程当前目录')),
+        SnackBar(
+          content: Text(
+            '已上传 ${selected.length} 项到 ${widget.remoteDirectory ?? '远程当前目录'}',
+          ),
+        ),
       );
     } catch (error) {
       if (!mounted) return;
@@ -169,9 +175,12 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
   }
 
   Future<void> downloadHere() async {
-    await widget.onDownloadHere(path);
-    if (!mounted) return;
-    await load();
+    try {
+      await widget.onDownloadHere(path);
+      if (mounted) await load();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
   }
 
   Future<void> copyToClipboard() async {
@@ -205,6 +214,20 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
 
   bool? showTree;
   bool large = false, opening = false;
+  bool _canOpenText(_LocalEntry entry) =>
+      entry.isFile &&
+      !binaryFileExtensions.contains(entry.name.toLowerCase().split('.').last);
+
+  Future<void> _openSelectedText() async {
+    final files = entries
+        .where((e) => selected.contains(e.path) && _canOpenText(e))
+        .toList();
+    for (final file in files) {
+      if (!mounted || busy) break;
+      await _previewCode(file);
+    }
+  }
+
   Future<void> _previewCode(_LocalEntry entry) async {
     if (busy) return;
     setState(() {
@@ -225,9 +248,10 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
       final text = _decodeFileText(bytes);
       if (text == null) throw StateError('无法按 UTF-8 文本预览此文件');
       if (!mounted) return;
-      await showMacDialog<void>(
-        context: context,
-        builder: (_) => FileCodeEditorWindow(
+      _openFloatingEditor(
+        context,
+        title: entry.name,
+        (_, _) => FileCodeEditorWindow(
           name: entry.name,
           path: entry.path,
           initialText: text,
@@ -246,25 +270,43 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
   }
 
   @override
-  Widget build(BuildContext context) => Theme(
-    data: _macPanelTheme(Theme.of(context)),
-    child: _MovableFileFrame(
-      large: large,
-      maxWidth: 1060,
-      maxHeight: 680,
-      inset: 24,
-      builder: (move, _) => _MacWindowFrame(
-        title: Text(_ui(context, '本地文件')),
-        unifiedToolbar: true,
-        zoomed: large,
-        onMove: move,
-        onZoom: () => setState(() => large = !large),
-        onClose: () => Navigator.maybePop(context),
-        onMinimize: () => Navigator.maybePop(context),
-        child: LayoutBuilder(builder: _window),
+  Widget build(BuildContext context) {
+    final floating = context
+        .dependOnInheritedWidgetOfExactType<_FloatingEditorScope>();
+    void close() {
+      if (floating != null) {
+        floating.close(false);
+      } else {
+        Navigator.maybePop(context);
+      }
+    }
+
+    if (floating != null) floating.dock.requestClose = close;
+    return _WindowKeys(
+      onClose: close,
+      child: Theme(
+        data: _macPanelTheme(Theme.of(context)),
+        child: _MovableFileFrame(
+          large: large,
+          onRestore: () => setState(() => large = false),
+          maxWidth: 1060,
+          maxHeight: 680,
+          inset: floating == null ? 24 : 80,
+          builder: (move, _) => _MacWindowFrame(
+            title: Text(_ui(context, '本地文件')),
+            unifiedToolbar: true,
+            zoomed: large,
+            onMove: move,
+            onZoom: () => setState(() => large = !large),
+            active: floating?.active ?? true,
+            onClose: close,
+            onMinimize: floating == null ? close : floating.minimize,
+            child: LayoutBuilder(builder: _window),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _window(BuildContext context, BoxConstraints bounds) {
     final chrome = context
@@ -287,7 +329,9 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
         ),
         Expanded(
           child: Text(
-            _ui(context, '本地文件'),
+            widget.remoteDirectory == null
+                ? _ui(context, '本地文件')
+                : '${_ui(context, '本地文件')}  ↔  ${widget.remoteDirectory}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
@@ -440,11 +484,7 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
         void toggle() => setState(() {
           if (!selected.remove(entry.path)) selected.add(entry.path);
         });
-        final preview =
-            entry.isFile &&
-            !binaryFileExtensions.contains(
-              entry.name.toLowerCase().split('.').last,
-            );
+        final preview = _canOpenText(entry);
         void open() =>
             entry.isDirectory ? enter(entry.path) : _previewCode(entry);
         return finderTile(

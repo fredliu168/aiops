@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor;
@@ -10,6 +11,7 @@ void main() {
     final root = Directory.systemTemp.createTempSync('local-code-');
     addTearDown(() => root.deleteSync(recursive: true));
     File('${root.path}/hello.py').writeAsStringSync('print(42)');
+    File('${root.path}/second.py').writeAsStringSync('print(7)');
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -35,6 +37,7 @@ void main() {
 
     final name = find.text('hello.py');
     await waitFor(name);
+    final barriers = find.byType(ModalBarrier).evaluate().length;
     await tester.tap(name);
     await tester.pump(const Duration(milliseconds: 70));
     await tester.tap(name);
@@ -70,6 +73,78 @@ void main() {
     await tester.pump();
     expect(editor().style!.fontSize, lessThan(13.5));
     expect(editor().controller!.text, 'print(42)');
+    // Dragging a maximized corner starts at the current bounds.
+    await tester.tap(find.byTooltip('最大化').last);
+    await tester.pump();
+    final full = tester.getRect(frame);
+    await tester.dragFrom(
+      full.bottomRight - const Offset(3, 3),
+      const Offset(-150, -200),
+    );
+    await tester.pump();
+    final smaller = tester.getRect(frame);
+    expect(smaller.topLeft, full.topLeft);
+    expect(smaller.width, lessThan(full.width));
+    expect(smaller.height, lessThan(full.height));
+    expect(find.byTooltip('还原'), findsNothing);
+    await tester.tap(find.byTooltip('最大化').last);
+    await tester.pump();
+    final title = find.byKey(const ValueKey('file-window-title'));
+    await tester.drag(title, const Offset(60, 180));
+    await tester.pump();
+    expect(tester.getSize(frame), smaller.size);
+    expect(tester.getRect(frame).top, greaterThan(full.top));
+    expect(find.byType(ModalBarrier).evaluate().length, barriers);
+    final second = find.widgetWithText(ListTile, 'second.py');
+    await tester.tap(second);
+    await tester.pump(const Duration(milliseconds: 70));
+    await tester.tap(second);
+    await waitFor(
+      find.byWidgetPredicate(
+        (w) => w is FileCodeEditorWindow && w.name == 'second.py',
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(CodeEditor), findsNWidgets(2));
+    final firstRect = tester.getRect(frame.first);
+    final secondRect = tester.getRect(frame.last);
+    expect(firstRect.overlaps(secondRect), isTrue);
+    expect(firstRect, isNot(secondRect));
+    // Move the upper window aside and bring the lower one to the front.
+    await tester.drag(title.last, const Offset(-100, -100));
+    await tester.pump();
+    await tester.tapAt(firstRect.bottomRight - const Offset(32, 12));
+    await tester.pump();
+    expect(
+      tester
+          .widget<FileCodeEditorWindow>(find.byType(FileCodeEditorWindow).last)
+          .name,
+      'hello.py',
+    );
+    await tester.tap(find.byTooltip('关闭').last);
+    await tester.pump();
+    expect(editor().controller!.text, 'print(7)');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byTooltip('关闭').last);
+    await tester.pump();
+    expect(find.byType(CodeEditor), findsNothing);
+    await tester.tap(name);
+    await tester.pump();
+    await tester.tap(second);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('已选 2 项'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await waitFor(
+      find.byWidgetPredicate(
+        (w) => w is FileCodeEditorWindow && w.name == 'second.py',
+      ),
+    );
+    expect(find.byType(CodeEditor), findsNWidgets(2));
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('关闭').last);
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 200));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

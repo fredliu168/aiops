@@ -41,6 +41,18 @@ extension _LocalQuickLook on _LocalBrowserPanelState {
   Widget _localQuickLook(Widget child) => Focus(
     autofocus: true,
     onKeyEvent: (_, event) {
+      if (event is KeyDownEvent &&
+          !busy &&
+          selected.isNotEmpty &&
+          (event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+          !HardwareKeyboard.instance.isMetaPressed &&
+          !HardwareKeyboard.instance.isControlPressed &&
+          !HardwareKeyboard.instance.isAltPressed &&
+          !HardwareKeyboard.instance.isShiftPressed) {
+        unawaited(_openSelectedText());
+        return KeyEventResult.handled;
+      }
       if (!_quickLookSpace(event) ||
           loading ||
           uploading ||

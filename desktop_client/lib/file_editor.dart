@@ -309,6 +309,7 @@ class MacFileWindow extends StatelessWidget {
       onSave: onSave,
       child: _MovableFileFrame(
         large: large,
+        onRestore: onToggleLarge,
         maxWidth: maxWidth,
         maxHeight: maxHeight,
         builder: (move, width) {
@@ -720,6 +721,7 @@ class _FileCodeEditorWindowState extends State<FileCodeEditorWindow> {
   ) => CodeEditor(
     controller: controller,
     readOnly: readOnly || (saving && append),
+    showCursorWhenReadOnly: false,
     wordWrap: false,
     onChanged: (_) => _changed(),
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -1031,7 +1033,15 @@ class _FileUnsupportedWindowState extends State<FileUnsupportedWindow> {
       hint: 'Esc 关闭',
       onToggleLarge: () => setState(() => large = !large),
       onToggleDark: () => setState(() => dark = !dark),
-      onClose: () => Navigator.pop(context),
+      onClose: () {
+        final floating = context
+            .getInheritedWidgetOfExactType<_FloatingEditorScope>();
+        if (floating != null) {
+          floating.close(false);
+        } else {
+          Navigator.pop(context);
+        }
+      },
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(28),
@@ -1068,10 +1078,12 @@ class _MovableFileFrame extends StatefulWidget {
     required this.maxWidth,
     required this.maxHeight,
     this.inset = 80,
+    this.onRestore,
     required this.builder,
   });
   final bool large;
   final double maxWidth, maxHeight, inset;
+  final VoidCallback? onRestore;
   final Widget Function(ValueChanged<Offset>, double width) builder;
   @override
   State<_MovableFileFrame> createState() => _MovableFileFrameState();
@@ -1079,6 +1091,23 @@ class _MovableFileFrame extends StatefulWidget {
 
 class _MovableFileFrameState extends State<_MovableFileFrame> {
   final geometry = ValueNotifier<Rect?>(null);
+  Offset pointer = Offset.zero;
+  bool restoring = false;
+
+  @override
+  void didUpdateWidget(_MovableFileFrame oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.large) restoring = false;
+  }
+
+  // One pointer event can deliver several deltas before the next frame.
+  bool beginRestore() {
+    if (!widget.large || restoring || widget.onRestore == null) return false;
+    restoring = true;
+    widget.onRestore!();
+    return true;
+  }
+
   Rect? get normal => geometry.value;
   set normal(Rect? value) => geometry.value = value;
 
@@ -1143,12 +1172,27 @@ class _MovableFileFrameState extends State<_MovableFileFrame> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  widget.builder((delta) {
-                    if (!widget.large) {
-                      normal = fit((normal ?? preferred).shift(delta));
-                    }
-                  }, rect.width),
-                  if (!widget.large)
+                  Listener(
+                    onPointerDown: (event) => pointer = event.localPosition,
+                    child: widget.builder((delta) {
+                      if (beginRestore()) {
+                        // Keep the same point of the title bar under the cursor.
+                        final saved = fit(preferred);
+                        normal = Rect.fromLTWH(
+                          rect.left +
+                              pointer.dx *
+                                  (1 - saved.width / max(1, rect.width)),
+                          rect.top,
+                          saved.width,
+                          saved.height,
+                        );
+                      }
+                      if (!widget.large || restoring) {
+                        normal = fit((normal ?? preferred).shift(delta));
+                      }
+                    }, rect.width),
+                  ),
+                  if (!widget.large || widget.onRestore != null)
                     for (final edge in const [
                       Alignment.topLeft,
                       Alignment.topCenter,
@@ -1170,31 +1214,33 @@ class _MovableFileFrameState extends State<_MovableFileFrame> {
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onPanUpdate: (e) => setState(() {
-                              final rect = fit(normal ?? preferred);
+                              final current = beginRestore()
+                                  ? fit(rect)
+                                  : fit(normal ?? preferred);
                               final l = edge.x < 0
-                                  ? (rect.left + e.delta.dx).clamp(
+                                  ? (current.left + e.delta.dx).clamp(
                                       0.0,
-                                      rect.right - min(360.0, area.width),
+                                      current.right - min(360.0, area.width),
                                     )
-                                  : rect.left;
+                                  : current.left;
                               final t = edge.y < 0
-                                  ? (rect.top + e.delta.dy).clamp(
+                                  ? (current.top + e.delta.dy).clamp(
                                       0.0,
-                                      rect.bottom - min(260.0, area.height),
+                                      current.bottom - min(260.0, area.height),
                                     )
-                                  : rect.top;
+                                  : current.top;
                               final r = edge.x > 0
-                                  ? (rect.right + e.delta.dx).clamp(
-                                      rect.left + min(360.0, area.width),
+                                  ? (current.right + e.delta.dx).clamp(
+                                      current.left + min(360.0, area.width),
                                       area.width,
                                     )
-                                  : rect.right;
+                                  : current.right;
                               final b = edge.y > 0
-                                  ? (rect.bottom + e.delta.dy).clamp(
-                                      rect.top + min(260.0, area.height),
+                                  ? (current.bottom + e.delta.dy).clamp(
+                                      current.top + min(260.0, area.height),
                                       area.height,
                                     )
-                                  : rect.bottom;
+                                  : current.bottom;
                               normal = Rect.fromLTRB(l, t, r, b);
                             }),
                             child: SizedBox(
@@ -1326,14 +1372,20 @@ void _openFloatingEditor(
     onClosed?.call(saved);
   }
 
+  void raise() {
+    _floatingEditors.remove(entry);
+    _floatingEditors[entry] = close;
+    overlay.rearrange([entry], below: entry);
+    _activeEditor.value = entry;
+  }
+
   final dock = _EditorDockActions(
     hide: minimize,
     restore: () {
       if (closed) return;
       _showFloatingEditors();
       if (_minimizedEditors.remove(entry)) entry.markNeedsBuild();
-      overlay.rearrange([entry], below: entry);
-      _activeEditor.value = entry;
+      raise();
     },
   );
 
@@ -1369,10 +1421,7 @@ void _openFloatingEditor(
                 behavior: HitTestBehavior.deferToChild,
                 onPointerDown: (_) {
                   if (_activeEditor.value == entry) return;
-                  _activeEditor.value = entry;
-                  _floatingEditors.remove(entry);
-                  _floatingEditors[entry] = close;
-                  overlay.rearrange([entry], below: entry);
+                  raise();
                 },
                 child: child,
               ),
