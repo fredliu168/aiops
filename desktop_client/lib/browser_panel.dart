@@ -118,6 +118,19 @@ class BrowserProxyServer {
     });
   }
 
+  Future<void> _listenForMapping(int local, int remote) async {
+    final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, local);
+    if (_closed) {
+      await listener.close();
+      return;
+    }
+    _listener = listener;
+    listener.listen((client) {
+      _clients.add(client);
+      unawaited(_handle(client, directHost: '127.0.0.1', directPort: remote));
+    });
+  }
+
   Future<void> ensureLoopback(String host, int port) async {
     if (![
       '127.0.0.1',

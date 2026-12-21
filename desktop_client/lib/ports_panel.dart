@@ -560,6 +560,14 @@ fi''';
         Row(
           children: [
             const Expanded(child: _UiLabel('SSH 与端口', style: _settingsHeading)),
+            TextButton.icon(
+              icon: const Icon(Icons.swap_horiz),
+              label: Text(_english(context) ? 'Port mapping' : '端口映射'),
+              onPressed: () => showMacDialog<void>(
+                context: context,
+                builder: (_) => _MappingDialog(widget.api.portMappings),
+              ),
+            ),
             IconButton(
               tooltip: _ui(context, '刷新端口与规则'),
               onPressed: busy ? null : () => run(refresh),

@@ -96,6 +96,7 @@ part 'file_sidebar.dart';
 part 'file_toolbar.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
+part 'port_mappings.dart';
 part 'settings.dart';
 part 'about_content.dart';
 part 'account.dart';
@@ -477,7 +478,12 @@ class ServerApi {
         info: utf8.encode('api-ssh/v1/$direction'),
       );
 
-  void close() => _http.close(force: true);
+  late final portMappings = PortMappings(this);
+
+  void close() {
+    portMappings.close();
+    _http.close(force: true);
+  }
 }
 
 /// 当前处在最前面的桌面窗口（section 名）；原生网页视图据此决定是否显示。
@@ -598,6 +604,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     _closeMusic();
     _closeMediaPlayers();
     final previous = _api;
+    previous?.portMappings.close();
     final admin = _administrator;
     _adminExpiry?.cancel();
     _administrator = null;

@@ -1,0 +1,97 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xingxun_desktop/main.dart';
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+  final origin = Platform.environment['BROWSER_PROXY_TEST_ORIGIN'];
+  final key = Platform.environment['BROWSER_PROXY_TEST_KEY'];
+  Future<PortMappings> open(String url) async {
+    final api = ServerApi(
+      ServerProfile(
+        id: 'test',
+        name: 'test',
+        origin: url,
+        allowInvalidCertificate: true,
+      ),
+      key ?? '00' * 32,
+    );
+    addTearDown(api.close);
+    await api.portMappings.load();
+    return api.portMappings;
+  }
+
+  test('多条映射按服务器保存，拒绝非法、重复和非 HTTPS 启动', () async {
+    final m = await open('http://localhost');
+    await m.add(51235, 22);
+    await m.add(51236, 8080);
+    await expectLater(m.add(51235, 23), throwsStateError);
+    await expectLater(m.add(0, 22), throwsStateError);
+    await expectLater(m.add(1, 65536), throwsStateError);
+    await expectLater(m.start(51235), throwsStateError);
+    expect((await open('http://localhost')).rules, {51235: 22, 51236: 8080});
+    expect((await open('https://localhost')).rules, isEmpty);
+    await m.remove(51235);
+    expect((await open('http://localhost')).rules, {51236: 8080});
+  });
+  Future<ServerSocket> bind() async {
+    final s = await ServerSocket.bind('127.0.0.1', 0);
+    addTearDown(s.close);
+    return s;
+  }
+
+  test('端口冲突后可重试，关闭连接会释放监听', () async {
+    final m = await open('https://localhost');
+    final s = await bind();
+    final port = s.port;
+    await m.add(port, 22);
+    await expectLater(m.start(port), throwsA(isA<SocketException>()));
+    await s.close();
+    await m.start(port);
+    expect(m.active(port), isTrue);
+    m.api.close();
+    expect(m.active(port), isFalse);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await (await ServerSocket.bind('127.0.0.1', port)).close();
+  });
+  test('通过 HTTPS 同时转发两个独立 TCP 服务', () async {
+    final m = await open(origin!);
+    Future<int> forward(int marker) async {
+      final target = await bind();
+      target.listen((s) {
+        s.add([marker]);
+        s.listen(s.add, onDone: s.destroy);
+      });
+      final local = await bind();
+      final port = local.port;
+      await local.close();
+      await m.add(port, target.port);
+      await m.start(port);
+      return port;
+    }
+
+    final a = await forward(22), b = await forward(80);
+    Future<void> check(int port, int marker) async {
+      final s = await Socket.connect('127.0.0.1', port);
+      try {
+        s.add([0, 255, 42]);
+        expect(
+          await s
+              .expand((b) => b)
+              .take(4)
+              .toList()
+              .timeout(const Duration(seconds: 8)),
+          [marker, 0, 255, 42],
+        );
+      } finally {
+        s.destroy();
+      }
+    }
+
+    await Future.wait([check(a, 22), check(b, 80)]);
+    await m.stop(a);
+    await check(b, 80);
+  }, skip: origin == null || !origin.startsWith('https://') || key == null);
+}
