@@ -419,11 +419,11 @@ let options = parseOptions()
 let mainDisplay = CGMainDisplayID()
 let mainBounds = CGDisplayBounds(mainDisplay)
 
-let screenAllowed = CGPreflightScreenCaptureAccess()
+let screenAllowed = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
 if !screenAllowed {
     emitError(
         "screen-recording",
-        "无法采集屏幕：请在 Mac 上打开「系统设置 → 隐私与安全性 → 屏幕录制」，允许运行星巡服务的终端或程序，然后重新连接。服务端需要 macOS 14 或更高版本。"
+        "已向远端 Mac 请求屏幕录制权限。请在该 Mac 上确认授权。若未弹窗，请在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中允许星巡服务（xingxun-aiops）或启动它的终端，然后重新连接。"
     )
     outputQueue.sync {}
     exit(2)
