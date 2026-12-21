@@ -17,12 +17,40 @@ bool _isGalleryRow(Map<String, dynamic> row) {
       isGalleryImage(name);
 }
 
-/// 两个入口共用同一套传输和校验。下载路径始终相对于服务器工作目录。
+/// Read-only previews use home-relative paths and never mint write or transfer tokens.
+Future<Uint8List> _readHomePreview(ServerApi api, String path) async {
+  final data = BytesBuilder(copy: false);
+  int? size;
+  String? version;
+  do {
+    final page = await api.call({
+      'op': 'homepreview',
+      'path': path,
+      'offset': data.length,
+    });
+    size ??= page['total'] as int;
+    version ??= page['version'] as String;
+    if (size < 0 || size > galleryImageLimit) {
+      throw StateError('预览文件超过 128 MiB');
+    }
+    if (page['total'] != size || page['version'] != version) {
+      throw StateError('文件已更改，请重新打开');
+    }
+    final chunk = base64Decode(page['data'] as String);
+    if (chunk.length != min(_FileTransfer.chunk, size - data.length)) {
+      throw StateError('文件分块不完整');
+    }
+    data.add(chunk);
+  } while (data.length < size);
+  return data.takeBytes();
+}
+
 List<GalleryImage> _serverImages(
   ServerApi api,
   String directory,
   Iterable<Map<String, dynamic>> rows, {
   String? displayDirectory,
+  bool homePreview = false,
 }) {
   final prefix = displayDirectory ?? '/$directory';
   return rows.where(_isGalleryRow).map((row) {
@@ -31,11 +59,15 @@ List<GalleryImage> _serverImages(
     // 大目录里绝大多数照片只会显示缩略图，首次查看原图时再创建传输对象。
     late final transfer = _FileTransfer.forDownload(api, target);
     return GalleryImage(
-      name: name,
-      path: prefix.endsWith('/') ? '$prefix$name' : '$prefix/$name',
-      size: row['bytes'] as num?,
-      read: () => transfer.readGalleryImage(),
-    ).._thumbnail = () => _RemoteThumbnails.of(api).source(target, row);
+        name: name,
+        path: prefix.endsWith('/') ? '$prefix$name' : '$prefix/$name',
+        size: row['bytes'] as num?,
+        read: () => homePreview
+            ? _readHomePreview(api, target)
+            : transfer.readGalleryImage(),
+      )
+      .._thumbnail = () =>
+          _RemoteThumbnails.of(api, home: homePreview).source(target, row);
   }).toList();
 }
 

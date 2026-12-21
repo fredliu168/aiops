@@ -18,7 +18,7 @@ extension _FinderThumbnails on _FilesPanelState {
     final name = row['name'] as String;
     final fallback = entryIcon(name, row['kind'], size: size);
     final base = relativeToWorkspace(parent);
-    if (base == null ||
+    if ((base == null && !canPreviewHome(parent, name)) ||
         row['kind'] != 'file' ||
         !_canPreviewImage(
           name,
@@ -35,7 +35,10 @@ extension _FinderThumbnails on _FilesPanelState {
       return fallback;
     }
     return _FileThumbnail(
-      _RemoteThumbnails.of(widget.api).source(join(base, name), row),
+      _RemoteThumbnails.of(
+        widget.api,
+        home: base == null,
+      ).source(join(base ?? parent, name), row),
       name,
       grid ? 72 : size,
       grid,
@@ -47,10 +50,12 @@ extension _FinderThumbnails on _FilesPanelState {
 /// 文件列表、图库和胶片带在同一连接上共享并发限制和 Flutter 的首帧缓存。
 /// 旧服务器的时间戳精度只有秒，仅复用同一次列目录得到的条目。
 class _RemoteThumbnails {
-  _RemoteThumbnails(this.api);
+  _RemoteThumbnails(this.api, this.home);
+  final bool home;
+  static final _homeSessions = Expando<_RemoteThumbnails>();
   static final _sessions = Expando<_RemoteThumbnails>();
-  static _RemoteThumbnails of(ServerApi api) =>
-      _sessions[api] ??= _RemoteThumbnails(api);
+  static _RemoteThumbnails of(ServerApi api, {bool home = false}) =>
+      (home ? _homeSessions : _sessions)[api] ??= _RemoteThumbnails(api, home);
 
   final ServerApi api;
   final _pool = _FileThumbnails();
@@ -90,7 +95,11 @@ class _RemoteThumbnails {
     }
     if (!_legacy) {
       try {
-        final reply = await api.call({'op': 'thumbnail', 'path': path});
+        final reply = await api.call({
+          'op': home ? 'homepreview' : 'thumbnail',
+          'path': path,
+          if (home) 'thumbnail': true,
+        });
         final data = reply['data'];
         // 384 × 384 RGBA 编码为 PNG 后再转 Base64，正常响应小于 1 MiB。
         if (data is! String || data.isEmpty || data.length > 1024 * 1024) {
@@ -98,6 +107,7 @@ class _RemoteThumbnails {
         }
         return base64Decode(data);
       } on StateError catch (error) {
+        if (home) rethrow;
         if (error.message == '请求格式无效') {
           _legacy = true;
         } else if (error.message != '不支持的图片格式' ||

@@ -59,6 +59,7 @@ pub(crate) struct App {
     home_path: PathBuf,
     workspace: Option<String>,
     home_label: String,
+    home_preview: bool,
     challenges: Mutex<HashMap<String, Instant>>,
     /// One-time terminal tickets: id -> (key salt, created).
     tickets: Mutex<HashMap<String, ([u8; 32], Instant)>>,
@@ -139,7 +140,19 @@ async fn call(
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
             Ok(Operation::MacDesktop) => mac_desktop::ticket(),
             Ok(Operation::Terminal) => open_terminal(&app),
-            Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path).await,
+            Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path, false).await,
+            Ok(Operation::HomePreview { path, offset, thumbnail }) => {
+                if !app.home_preview {
+                    Err(io::Error::other("未开启主目录预览"))
+                } else if thumbnail {
+                    thumbnail::get(app.clone(), path, true).await
+                } else {
+                    let worker = app.clone();
+                    tokio::task::spawn_blocking(move || {
+                        thumbnail::preview(&worker.home, Path::new(&path), offset)
+                    }).await.unwrap_or_else(|_| Err(io::Error::other("读取预览失败")))
+                }
+            }
             Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
             Ok(op) if op.is_mcp_key() => mcp::operate(&app, op).await,
             Ok(op) if op.is_playground() => playground::operate(&app, op).await,
@@ -175,6 +188,7 @@ async fn call(
                         )?;
                         page["home_label"] = json!(worker.home_label);
                         page["workspace"] = json!(worker.workspace);
+                        page["home_preview"] = json!(worker.home_preview);
                         Ok(page)
                     } else {
                         execute(&worker, &worker.root, op)
@@ -346,6 +360,7 @@ enum Operation {
     Read {
         path: String,
     },
+    HomePreview { path: String, #[serde(default)] offset: u64, #[serde(default)] thumbnail: bool },
     Thumbnail {
         path: String,
     },
@@ -693,6 +708,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         Operation::Admin { .. }
         | Operation::Cinema { .. }
         | Operation::External { .. }
+        | Operation::HomePreview { .. }
         | Operation::Thumbnail { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
@@ -731,6 +747,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         | Operation::Admin { .. }
         | Operation::Cinema { .. }
         | Operation::External { .. }
+        | Operation::HomePreview { .. }
         | Operation::Thumbnail { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
@@ -1720,6 +1737,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db,
         transfers: Mutex::default(),
         home_label: home_path.display().to_string(),
+        home_preview: env::var("HOME_PREVIEW").as_deref() == Ok("1"),
         home_path: home_path.clone(),
         workspace: root_path
             .strip_prefix(&home_path)
@@ -1782,6 +1800,7 @@ fn directory_test_app() -> App {
         home_path,
         workspace: None,
         home_label: String::new(),
+        home_preview: false,
         challenges: Mutex::default(),
         tickets: Mutex::default(),
         live_terminals: Mutex::default(),

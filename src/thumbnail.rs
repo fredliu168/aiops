@@ -25,7 +25,7 @@ const MAX_PIXELS: u64 = 32 * 1024 * 1024;
 const MAX_DECODE: u64 = 160 * 1024 * 1024;
 const TOO_LARGE: &str = "图片尺寸过大，无法生成缩略图";
 
-pub(super) async fn get(app: Shared, path: String) -> io::Result<Value> {
+pub(super) async fn get(app: Shared, path: String, home: bool) -> io::Result<Value> {
     static SLOTS: Semaphore = Semaphore::const_new(2);
     let slot = tokio::time::timeout(Duration::from_secs(4), SLOTS.acquire())
         .await
@@ -34,13 +34,49 @@ pub(super) async fn get(app: Shared, path: String) -> io::Result<Value> {
     tokio::task::spawn_blocking(move || {
         // Keep the permit until decoding finishes, even if the client disconnects.
         let _slot = slot;
-        render(&app.root, Path::new(&path))
+        let path = Path::new(&path);
+        if home {
+            check_preview_path(path)?;
+            render(&app.home, path)
+        } else {
+            render(&app.root, path)
+        }
     })
     .await
     .map_err(|_| io::Error::other("缩略图生成失败"))?
 }
 
+fn check_preview_path(path: &Path) -> io::Result<()> {
+    if path
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return Err(io::Error::other("主目录预览不支持隐藏文件"));
+    }
+    Ok(())
+}
+
+/// Read a bounded chunk from the same no-follow file descriptor we inspected.
+pub(super) fn preview(root: &Dir, path: &Path, offset: u64) -> io::Result<Value> {
+    use std::io::{Seek, SeekFrom};
+    check_preview_path(path)?;
+    let (mut file, total) = open_regular(root, path)?;
+    if offset > total {
+        return Err(io::Error::other("文件偏移超限"));
+    }
+    let version = format!("{:?}", file.metadata()?.modified()?);
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![0; (total - offset).min(crate::FILE_LIMIT as u64) as usize];
+    file.read_exact(&mut bytes)?;
+    Ok(json!({"data":STANDARD.encode(bytes), "total":total, "version":version}))
+}
+
 fn open_source(root: &Dir, path: &Path) -> io::Result<BufReader<Take<File>>> {
+    let (file, size) = open_regular(root, path)?;
+    Ok(BufReader::new(file.take(size)))
+}
+
+fn open_regular(root: &Dir, path: &Path) -> io::Result<(File, u64)> {
     validate_path(path)?;
     // Resolve each component relative to the last opened directory. Never follow
     // a link, including one substituted between listing and opening a file.
@@ -60,11 +96,9 @@ fn open_source(root: &Dir, path: &Path) -> io::Result<BufReader<Take<File>>> {
         return Err(io::Error::other("需要普通文件"));
     }
     if meta.len() > MAX_SOURCE {
-        return Err(io::Error::other("缩略图源文件不能超过 128 MiB"));
+        return Err(io::Error::other("预览文件不能超过 128 MiB"));
     }
-    // Bound reads even when a file grows during decoding. Avoid buffering an
-    // extra copy of the entire source for codecs that already do this.
-    Ok(BufReader::new(file.take(meta.len())))
+    Ok((file, meta.len()))
 }
 
 fn image_error(err: ImageError) -> io::Error {
@@ -130,6 +164,22 @@ mod tests {
         let bytes = STANDARD.decode(reply["data"].as_str().unwrap()).unwrap();
         assert_eq!(image::guess_format(&bytes).unwrap(), format);
         image::load_from_memory(&bytes).unwrap()
+    }
+
+    #[test]
+    fn home_preview_is_bounded_and_excludes_hidden_files_and_links() {
+        with_dir(|root| {
+            root.write("test.txt", b"abc").unwrap();
+            root.write(".secret", b"private").unwrap();
+            root.symlink("test.txt", "link").unwrap();
+            let page = preview(root, Path::new("test.txt"), 1).unwrap();
+            assert_eq!(page["data"], STANDARD.encode(b"bc"));
+            assert_eq!(page["total"], 3);
+            for path in ["link", ".secret", "../test.txt", "/etc/passwd"] {
+                assert!(preview(root, Path::new(path), 0).is_err());
+            }
+            assert!(preview(root, Path::new("test.txt"), 4).is_err());
+        });
     }
 
     #[test]

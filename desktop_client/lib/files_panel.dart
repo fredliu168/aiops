@@ -427,6 +427,12 @@ class _FilesPanelState extends State<_FilesPanel> {
   static const textEditLimit = 4 * 1024 * 1024;
   String path = '', home = '主目录', activity = '';
   String? workspace;
+  bool homePreview = false;
+  bool canPreviewHome(String dir, String name) =>
+      homePreview &&
+      widget.insertPath == null &&
+      !name.startsWith('.') &&
+      !dir.split('/').any((part) => part.startsWith('.'));
   bool hidden = false, busy = false, cancelled = false;
   double? progress;
 
@@ -667,6 +673,7 @@ class _FilesPanelState extends State<_FilesPanel> {
 
     // 列表和工作区标记一起提交，避免过期分页改变当前目录的写入范围。
     String? root;
+    var previewEnabled = false;
     late String label;
     Future<List<Map<String, dynamic>>> read(String directory) =>
         _directoryEntries(
@@ -676,6 +683,7 @@ class _FilesPanelState extends State<_FilesPanel> {
           hideHidden: !hidden,
           onHome: (page) {
             root = page['workspace'];
+            previewEnabled = page['home_preview'] == true;
             label = page['home_label'] ?? '主目录';
           },
         );
@@ -692,6 +700,7 @@ class _FilesPanelState extends State<_FilesPanel> {
     checkCurrent();
     setState(() {
       workspace = root;
+      homePreview = previewEnabled;
       home = label;
       tree.addAll(ancestors);
       tree[dir] = list;
@@ -1222,6 +1231,10 @@ class _FilesPanelState extends State<_FilesPanel> {
   Future<void> openEntry(Map<String, dynamic> row, String name) async {
     if (row['kind'] == 'dir') {
       await _browse(join(path, name));
+      return;
+    }
+    if (!writable) {
+      if (row['kind'] == 'file') await previewHome(name);
       return;
     }
     if (excelExtension.contains(extensionOf(name))) {
@@ -2592,7 +2605,12 @@ class _FilesPanelState extends State<_FilesPanel> {
                       }
                     },
               // 双击打开；单击已选中的再进入重命名。
-              onDoubleTap: (writable || dir) && !busy
+              onDoubleTap:
+                  (writable ||
+                          dir ||
+                          (row["kind"] == "file" &&
+                              canPreviewHome(path, name))) &&
+                      !busy
                   ? () => run(() => openEntry(row, name))
                   : null,
               borderRadius: BorderRadius.circular(8),
@@ -2850,7 +2868,55 @@ class _FilesPanelState extends State<_FilesPanel> {
     );
   }
 
+  Future<void> previewHome(String name) async {
+    valid(name);
+    if (!canPreviewHome(path, name)) return;
+    if (isGalleryImage(name)) {
+      final images = _serverImages(
+        widget.api,
+        path,
+        sortedRows.where(
+          (row) => row['name'] is String && canPreviewHome(path, row['name']),
+        ),
+        homePreview: true,
+        displayDirectory: join(home, path),
+      );
+      _showFileQuickLook(
+        context,
+        images,
+        images.indexWhere((image) => image.name == name),
+      );
+      return;
+    }
+    final data = await _readHomePreview(widget.api, join(path, name));
+    check();
+    final content = !binaryName(name) && data.length <= textEditLimit
+        ? decodeText(data)
+        : null;
+    if (content != null) {
+      await showFileWindow(
+        name,
+        (_) => MacDialog(
+          width: 820,
+          title: Text(name),
+          content: SelectableText(content),
+        ),
+      );
+    } else if (Platform.isMacOS) {
+      await _nativePreview(name, data);
+    } else {
+      await showFileWindow(
+        name,
+        (_) => FileUnsupportedWindow(
+          name: name,
+          path: join(join(home, path), name),
+        ),
+      );
+    }
+  }
+
   Future<void> preview(String name) async {
+    if (!writable) return previewHome(name);
     valid(name);
     if (isGalleryImage(name)) {
       browseImages(start: name);
@@ -2946,20 +3012,23 @@ class _FilesPanelState extends State<_FilesPanel> {
       final data = await readWhole(target, 128 * 1024 * 1024);
       if (data == null) throw StateError('文件超过 128 MiB');
       check();
-      final dir = await Directory.systemTemp.createTemp('xingxun-preview-');
-      try {
-        final f = await File('${dir.path}/$name').writeAsBytes(data);
-        await const MethodChannel('xingxun/preview')
-            .invokeMethod('open', f.path);
-      } finally {
-        await dir.delete(recursive: true);
-      }
+      await _nativePreview(name, data);
       return;
     }
     await showFileWindow(
       '查看 $name',
       (_) => FileUnsupportedWindow(name: name, path: join(home, target)),
     );
+  }
+
+  Future<void> _nativePreview(String name, Uint8List data) async {
+    final dir = await Directory.systemTemp.createTemp('xingxun-preview-');
+    try {
+      final f = await File('${dir.path}/$name').writeAsBytes(data);
+      await const MethodChannel('xingxun/preview').invokeMethod('open', f.path);
+    } finally {
+      await dir.delete(recursive: true);
+    }
   }
 
   (IconData, String) _fileCategory(String ext) => switch (ext) {
@@ -3466,7 +3535,12 @@ class _FilesPanelState extends State<_FilesPanel> {
                     message: join(home, full),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(6),
-                      onTap: busy || (!dir && !writable)
+                      onTap:
+                          busy ||
+                              (!dir &&
+                                  !writable &&
+                                  !(row["kind"] == "file" &&
+                                      canPreviewHome(parent, name)))
                           ? null
                           : () => run(() => act(dir ? 'enter' : 'preview')),
                       child: Row(

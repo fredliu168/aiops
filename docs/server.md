@@ -105,6 +105,7 @@ instance="$HOME/.local/share/xingxun"
 | --- | --- | --- |
 | `KEY_FILE` | 必填 | 连接密钥文件路径，内容为 32 字节随机密钥编码成的 64 个十六进制字符 |
 | `FILE_ROOT` | 必填 | 已存在的工作区目录，容器内为 `/data` |
+| `HOME_PREVIEW` | 默认关闭 | 设为 `1` 后，持有连接密钥的客户端可读取 `BROWSE_HOME` 下不超过 128 MiB 的非隐藏普通文件并生成缩略图。不跟随符号链接，文件管理的写入范围仍为 `FILE_ROOT`。 |
 | `BROWSE_HOME` | 优先用 `HOME`，再回退到 `FILE_ROOT` | 桌面主目录浏览和 Shell 的初始目录，建议显式配置 |
 | `LISTEN` | `127.0.0.1:8010` | API 和 MCP 共用的监听地址 |
 | `PLAYGROUND_DB` | `FILE_ROOT/.api-ssh/playground.sqlite3` | SQLite 数据库，父目录需要可写 |

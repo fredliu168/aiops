@@ -13,12 +13,13 @@ class _ThumbnailApi extends CrossWindowApi {
   _ThumbnailApi(
     this.png, {
     this.mixed = false,
+    this.homePreview = false,
     this.modern = false,
     this.large = false,
   });
 
   final List<int> png;
-  final bool mixed;
+  final bool mixed, homePreview;
   final bool modern, large;
   final previews = <String>[];
   int nanoseconds = 1720000000000000001;
@@ -29,6 +30,20 @@ class _ThumbnailApi extends CrossWindowApi {
 
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
+    if (op['op'] == 'homepreview') {
+      final path = op['path'] as String;
+      if (op['thumbnail'] == true) {
+        previews.add(path);
+        return {'data': base64Encode(png)};
+      }
+      reads.add(path);
+      final data = path == 'notes.txt' ? utf8.encode('read-only content') : png;
+      return {
+        'data': base64Encode(data),
+        'total': data.length,
+        'version': 'v1',
+      };
+    }
     if (op['op'] == 'thumbnail') {
       previews.add(op['path'] as String);
       if (!modern) throw StateError('请求格式无效');
@@ -49,11 +64,13 @@ class _ThumbnailApi extends CrossWindowApi {
     if (op['op'] != 'home') return super.call(op, prefix: prefix);
     return {
       'workspace': 'work',
+      'home_preview': homePreview,
       'home_label': '/data',
       'entries': <Map<String, dynamic>>[
         if (op['path'] == '.') ...[
           {'kind': 'dir', 'name': 'work'},
           {'kind': 'file', 'name': 'outside.png', 'bytes': png.length},
+          if (homePreview) {'kind': 'file', 'name': 'notes.txt', 'bytes': 17},
         ] else if (op['path'] == 'work')
           {'kind': 'dir', 'name': 'album'}
         else ...[
@@ -167,6 +184,27 @@ void main() {
     TargetPlatform.macOS,
     TargetPlatform.windows,
   });
+
+  for (final name in ['outside.png', 'notes.txt']) {
+    testWidgets('工作区外双击只读预览 $name', (tester) async {
+      final api = _ThumbnailApi(_png(), homePreview: true);
+      await boot(tester, api);
+      await _expectDecoded(tester, 'outside.png');
+      expect(api.previews, ['outside.png']);
+      await tester.tap(find.text(name));
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tap(find.text(name));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(api.reads, [name]);
+      expect(
+        name == 'notes.txt'
+            ? find.text('read-only content')
+            : find.byKey(const Key('file-quick-look')),
+        findsOneWidget,
+      );
+    });
+  }
 
   testWidgets('远程缩略图在选择和切换视图时复用，刷新后读取变更的图片', (tester) async {
     final api = _ThumbnailApi(_png());

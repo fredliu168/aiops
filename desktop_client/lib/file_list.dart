@@ -266,7 +266,8 @@ extension _FinderList on _FilesPanelState {
       );
     }
 
-    final open = !busy && (dir || (file && writable))
+    final open =
+        !busy && (dir || (file && (writable || canPreviewHome(path, name))))
         ? () => run(() => openEntry(row, name))
         : null;
     final content = Listener(
