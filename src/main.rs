@@ -138,8 +138,13 @@ async fn call(
             }
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
-            Ok(Operation::MacDesktop { width, height, fps }) => {
-                mac_desktop::ticket(width, height, fps)
+            Ok(Operation::MacDesktop {
+                width,
+                height,
+                fps,
+                codec,
+            }) => {
+                mac_desktop::ticket(width, height, fps, codec)
             }
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path, false).await,
@@ -292,6 +297,9 @@ enum Operation {
         /// 刷新率（帧/秒）。
         #[serde(default)]
         fps: Option<u32>,
+        /// 画面编码；缺省为 JPEG，客户端可用 `h264` 请求硬件编码。
+        #[serde(default)]
+        codec: Option<String>,
     },
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },

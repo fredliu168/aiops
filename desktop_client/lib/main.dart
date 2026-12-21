@@ -36,6 +36,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_svg/flutter_svg.dart' show SvgPicture;
 import 'package:lunar/lunar.dart' show Solar;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:simutil_h264/simutil_h264.dart';
 
 import 'package:path_provider/path_provider.dart'
     show

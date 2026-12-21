@@ -14,6 +14,8 @@ Flutter 桌面端直接连接星巡服务。可以在同一桌面上并排打开
 | Windows x64 | 完整解压 ZIP，保留 DLL 和 data 目录，运行 `xingxun_desktop.exe` | 双击 [start-pc-client.bat](../start-pc-client.bat) |
 | Linux | 使用 Flutter Linux 桌面工具链 | 在仓库根目录运行 [./start-pc-client.sh](../start-pc-client.sh) |
 
+Linux 源码构建还需要安装 FFmpeg 开发包（`libavcodec-dev`、`libavutil-dev`、`libswscale-dev`），用于原生 H.264 画面解码；缺少解码器时仍会自动回退到 JPEG。
+
 从源码启动需要 Flutter SDK、稳定版 Rust 工具链（含 Cargo）、CMake 和对应平台的构建工具。Flutter 构建时自动编译并打包 IronRDP。构建 macOS Universal 版本前运行 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`。Windows 还需安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载并把 [NuGet CLI](https://www.nuget.org/downloads) 加入 PATH。
 
 1. 在「我的服务器」中点「添加服务器」，填写名称、服务器 URL 和连接密钥。连接时会查询 Linux 主机状态，服务端需能读取 `/proc` 并运行 `df`。

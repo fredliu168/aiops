@@ -25,6 +25,8 @@ dependencies:
   audio_metadata_reader: ^1.8.1
   audioplayers: ^6.8.1
   path_provider: ^2.1.6
+  # Native H.264 decode for the Mac desktop stream.
+  simutil_h264: ^0.2.2
   xterm: ^4.0.0
   markdown: ^7.3.1
   flutter_markdown_plus: ^1.0.12

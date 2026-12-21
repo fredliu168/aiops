@@ -48,13 +48,14 @@ class MacDesktopSettings {
 ///
 /// The server captures the Mac display and injects input itself (ScreenCaptureKit
 /// plus CGEvent), so no Screen Sharing, VNC or RDP service is needed. Frames
-/// arrive as JPEG over the authenticated `/v1/mac-desktop` WebSocket.
+/// arrive as JPEG or H.264 over the authenticated `/v1/mac-desktop` WebSocket.
 class MacDesktopClient implements DesktopTransport {
   MacDesktopClient._(
     this._socket,
     this._frames,
     this._sendKey,
     this._receiveKey,
+    this._decoder,
   );
 
   static const protocol = 'macdesktop.aesgcm.v1';
@@ -62,6 +63,7 @@ class MacDesktopClient implements DesktopTransport {
   final StreamIterator<dynamic> _frames;
   final SecretKey _sendKey;
   final SecretKey _receiveKey;
+  H264Decoder? _decoder;
   final _cipher = AesGcm.with256bits();
   int _sent = 0;
   int _received = 0;
@@ -74,6 +76,19 @@ class MacDesktopClient implements DesktopTransport {
   int height = 0;
   bool accessibility = true;
 
+  /// Whether frames are decoded by the native H.264 texture decoder.
+  bool get usesH264 => _decoder != null;
+  int? get textureId => _decoder?.textureId;
+
+  static Future<void> _disposeDecoder(H264Decoder? decoder) async {
+    if (decoder == null) return;
+    try {
+      await decoder.dispose();
+    } catch (_) {
+      // The session is already gone; there is nothing else to release.
+    }
+  }
+
   /// Connect through the server and wait for the capture helper's hello.
   ///
   /// Throws [StateError] carrying the server's permission guidance when the
@@ -81,59 +96,84 @@ class MacDesktopClient implements DesktopTransport {
   static Future<MacDesktopClient> connect(
     ServerApi api, {
     MacDesktopSettings settings = const MacDesktopSettings(),
+    bool allowH264 = true,
   }) async {
     if (!settings.valid) throw StateError('分辨率或刷新率超出范围');
-    final request = {
-      'op': 'macdesktop',
-      'width': settings.width,
-      'height': settings.height,
-      'fps': settings.fps,
-    };
-    dynamic result;
-    try {
-      result = await api.call(request);
-    } on StateError catch (error) {
-      // A server from before these settings existed rejects the extra fields
-      // with the generic operation error. Fall back to its default capture size.
-      if (error.message != '请求格式无效') rethrow;
-      result = await api.call({'op': 'macdesktop'});
+    H264Decoder? decoder;
+    if (allowH264) {
+      try {
+        decoder = await H264Decoder.create();
+      } catch (_) {
+        // This platform build has no native H.264 decoder. Keep the JPEG
+        // path instead of failing the connection.
+        decoder = null;
+      }
     }
-    if (result is! Map || result['session'] is! String) {
-      throw StateError('服务器返回了无效的 Mac 桌面票据');
-    }
-    final session = result['session'] as String;
-    final salt = ServerApi._decodeHex(session);
-    Future<SecretKey> derive(String direction) =>
-        Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
-          secretKey: SecretKey(api._secret),
-          nonce: salt,
-          info: utf8.encode('api-ssh/v1/mac-desktop/$direction'),
-        );
-    final keys = await Future.wait([derive('c2s'), derive('s2c')]);
-    final endpoint = api._endpoint('/v1/mac-desktop');
-    final ws = await WebSocket.connect(
-      endpoint
-          .replace(
-            scheme: endpoint.scheme == 'https' ? 'wss' : 'ws',
-            queryParameters: {'s': session},
-          )
-          .toString(),
-      protocols: [protocol],
-      headers: {'Origin': endpoint.origin},
-      customClient: api._http,
-    ).timeout(const Duration(seconds: 20));
-    final client = MacDesktopClient._(
-      ws,
-      StreamIterator<dynamic>(ws),
-      keys[0],
-      keys[1],
-    );
     try {
-      await client._readHello().timeout(const Duration(seconds: 25));
-      return client;
-    } catch (_) {
-      client.close();
-      rethrow;
+      final request = {
+        'op': 'macdesktop',
+        'width': settings.width,
+        'height': settings.height,
+        'fps': settings.fps,
+        if (decoder != null) 'codec': 'h264',
+      };
+      dynamic result;
+      try {
+        result = await api.call(request);
+      } on StateError catch (error) {
+        // A server from before these settings existed rejects the extra
+        // fields with the generic operation error. Fall back to its default
+        // capture size (and its JPEG-only transport).
+        if (error.message != '请求格式无效') rethrow;
+        result = await api.call({'op': 'macdesktop'});
+      }
+      if (result is! Map || result['session'] is! String) {
+        throw StateError('服务器返回了无效的 Mac 桌面票据');
+      }
+      // A server that does not know the codec field silently ignores it and
+      // keeps sending JPEG; only claim H.264 when the ticket confirms it.
+      if (decoder != null && result['codec'] != 'h264') {
+        await _disposeDecoder(decoder);
+        decoder = null;
+      }
+      final session = result['session'] as String;
+      final salt = ServerApi._decodeHex(session);
+      Future<SecretKey> derive(String direction) =>
+          Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
+            secretKey: SecretKey(api._secret),
+            nonce: salt,
+            info: utf8.encode('api-ssh/v1/mac-desktop/$direction'),
+          );
+      final keys = await Future.wait([derive('c2s'), derive('s2c')]);
+      final endpoint = api._endpoint('/v1/mac-desktop');
+      final ws = await WebSocket.connect(
+        endpoint
+            .replace(
+              scheme: endpoint.scheme == 'https' ? 'wss' : 'ws',
+              queryParameters: {'s': session},
+            )
+            .toString(),
+        protocols: [protocol],
+        headers: {'Origin': endpoint.origin},
+        customClient: api._http,
+      ).timeout(const Duration(seconds: 20));
+      final client = MacDesktopClient._(
+        ws,
+        StreamIterator<dynamic>(ws),
+        keys[0],
+        keys[1],
+        decoder,
+      );
+      decoder = null;
+      try {
+        await client._readHello().timeout(const Duration(seconds: 25));
+        return client;
+      } catch (_) {
+        client.close();
+        rethrow;
+      }
+    } finally {
+      await _disposeDecoder(decoder);
     }
   }
 
@@ -189,6 +229,13 @@ class MacDesktopClient implements DesktopTransport {
     width = w.toInt();
     height = h.toInt();
     accessibility = message['accessibility'] != false;
+    if (_decoder != null && message['codec'] != 'h264') {
+      // The server could not create its H.264 encoder (or is an older
+      // helper) and is about to send JPEG. Release the texture decoder.
+      final decoder = _decoder;
+      _decoder = null;
+      await _disposeDecoder(decoder);
+    }
   }
 
   /// Serialize sends so AES-GCM nonces are encrypted in sequence order even
@@ -217,8 +264,9 @@ class MacDesktopClient implements DesktopTransport {
         });
   }
 
-  /// Read server frames until the session ends. The callback receives JPEG
+  /// Read server frames until the session ends. [render] receives JPEG
   /// bytes; when decoding is slower than the stream, stale frames are skipped.
+  /// H.264 access units are decoded directly into the native texture instead.
   Future<void> run(Future<void> Function(Uint8List jpeg) render) async {
     if (_closed) return;
     Object? failure;
@@ -234,7 +282,7 @@ class MacDesktopClient implements DesktopTransport {
           }
           continue;
         }
-        if (payload[0] != 2) continue;
+        if (payload[0] != 2 && payload[0] != 4) continue;
         if (payload.length <= 13) {
           throw const FormatException('Mac 桌面画面数据无效');
         }
@@ -246,6 +294,17 @@ class MacDesktopClient implements DesktopTransport {
         }
         width = frameWidth;
         height = frameHeight;
+        if (payload[0] == 4) {
+          final decoder = _decoder;
+          if (decoder == null) {
+            throw const FormatException('Mac 桌面画面编码不一致');
+          }
+          decoder.decode(
+            Uint8List.sublistView(payload, 13),
+            onKeyFrameNeeded: _requestKeyFrame,
+          );
+          continue;
+        }
         _latestFrame = Uint8List.sublistView(payload, 13);
         unawaited(_pump(render));
       }
@@ -255,6 +314,12 @@ class MacDesktopClient implements DesktopTransport {
     if (_pumpFailure != null) failure ??= _pumpFailure;
     if (failure != null) throw failure;
     if (!_closed) throw StateError('Mac 桌面连接已断开');
+  }
+
+  /// Ask the server for an IDR frame after the decoder dropped delta frames.
+  void _requestKeyFrame() {
+    if (_closed || _decoder == null) return;
+    _send({'t': 'keyframe'});
   }
 
   Future<void> _pump(Future<void> Function(Uint8List jpeg) render) async {
@@ -313,6 +378,9 @@ class MacDesktopClient implements DesktopTransport {
     if (_closed) return;
     _closed = true;
     _latestFrame = null;
+    final decoder = _decoder;
+    _decoder = null;
+    if (decoder != null) unawaited(_disposeDecoder(decoder));
     unawaited(_frames.cancel());
     unawaited(_socket.close());
   }

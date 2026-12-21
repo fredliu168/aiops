@@ -6,17 +6,20 @@
 // CGEvent, so the target Mac does not need Screen Sharing, VNC or RDP enabled.
 //
 // stdout frame: [big-endian u32 payload length][payload]
-// payload:      [1 + JSON control message] or [2 + u32 seq + u32 w + u32 h + JPEG]
+// payload:      [1 + JSON control message], [2 + u32 seq + u32 w + u32 h + JPEG]
+//               or [4 + same header + Annex-B H.264 access unit]
 // stdin:        one JSON control message per line, e.g.
 //               {"t":"pointer","x":0.5,"y":0.5,"b":1}
 //               {"t":"scroll","x":0.5,"y":0.5,"dx":0,"dy":10}
 //               {"t":"key","k":0,"f":1048576,"d":true}
+//               {"t":"keyframe"}  (ask the H.264 encoder for an IDR frame)
 
 import ApplicationServices
 import CoreGraphics
 import CoreImage
 import Foundation
 import ScreenCaptureKit
+import VideoToolbox
 
 signal(SIGPIPE, SIG_IGN)
 
@@ -67,11 +70,17 @@ func clampInt(_ value: Int, _ low: Int, _ high: Int) -> Int {
     return min(max(value, low), high)
 }
 
+enum VideoCodec: String {
+    case jpeg
+    case h264
+}
+
 struct Options {
     var maxWidth = 1440
     var maxHeight = 0
     var fps = 8
     var quality = 0.62
+    var codec = VideoCodec.jpeg
 }
 
 /// A zero limit means "no cap on this axis"; positive limits are clamped to
@@ -100,6 +109,8 @@ func parseOptions() -> Options {
             if let number = Double(value) {
                 options.quality = min(max(number, 0.2), 0.95)
             }
+        case "--codec":
+            if let codec = VideoCodec(rawValue: value) { options.codec = codec }
         default:
             index += 1
             continue
@@ -119,6 +130,7 @@ final class InputHandler {
     private var hasPoint = false
     private var flags: UInt64 = 0
     private var pressedKeys = Set<CGKeyCode>()
+    var onKeyFrame: (() -> Void)?
 
     init(bounds: CGRect) {
         self.bounds = bounds
@@ -272,9 +284,245 @@ final class InputHandler {
             else { return }
             let flags = (object["f"] as? NSNumber)?.uint64Value ?? 0
             key(code: code, down: down, newFlags: flags)
+        case "keyframe":
+            onKeyFrame?()
         default:
             break
         }
+    }
+}
+
+// MARK: - H.264 encoding
+
+/// VideoToolbox H.264 encoder for the screen stream. It converts the
+/// encoder's length-prefixed NAL units to Annex-B and puts SPS/PPS in front of
+/// every IDR frame, which is what the Flutter decoder expects.
+final class H264Encoder {
+    private let width: Int
+    private let height: Int
+    private let fps: Int
+    private let onEncoded: (Data) -> Void
+    private let lock = NSLock()
+    private var session: VTCompressionSession?
+    private var nextPTS: Int64 = 0
+    private var forceKeyFrame = true
+    private var pending = 0
+    private var needsRebuild = false
+    private let maxPending = 4
+
+    init?(
+        width: Int,
+        height: Int,
+        fps: Int,
+        onEncoded: @escaping (Data) -> Void
+    ) {
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.onEncoded = onEncoded
+        guard let created = Self.makeSession(width: width, height: height, fps: fps) else {
+            return nil
+        }
+        session = created
+        VTCompressionSessionPrepareToEncodeFrames(created)
+    }
+
+    /// Bitrate target for screen content, roughly 0.1 bits per pixel per
+    /// frame. Keeps normal text crisp while ordinary desktop changes stay
+    /// far smaller than the old full-frame JPEG stream.
+    private static func bitrate(width: Int, height: Int, fps: Int) -> Int {
+        let bits = Double(width) * Double(height) * Double(fps) * 0.1
+        return Int(min(8_000_000, max(400_000, bits)).rounded())
+    }
+
+    private static func makeSession(
+        width: Int,
+        height: Int,
+        fps: Int
+    ) -> VTCompressionSession? {
+        var session: VTCompressionSession?
+        let status = VTCompressionSessionCreate(
+            allocator: nil,
+            width: Int32(width),
+            height: Int32(height),
+            codecType: kCMVideoCodecType_H264,
+            encoderSpecification: nil,
+            imageBufferAttributes: nil,
+            compressedDataAllocator: nil,
+            outputCallback: nil,
+            refcon: nil,
+            compressionSessionOut: &session
+        )
+        guard status == noErr, let session else { return nil }
+        let properties: [(CFString, CFTypeRef)] = [
+            (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue),
+            (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
+            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Main_AutoLevel),
+            (kVTCompressionPropertyKey_H264EntropyMode, kVTH264EntropyMode_CABAC),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps)),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: fps * 3)),
+            (
+                kVTCompressionPropertyKey_AverageBitRate,
+                NSNumber(value: bitrate(width: width, height: height, fps: fps))
+            ),
+            (kVTCompressionPropertyKey_Quality, NSNumber(value: 0.65)),
+        ]
+        for (key, value) in properties {
+            // Some encoders (especially software fallbacks) do not support
+            // every tuning property. The session still works when one is
+            // rejected, so keep going and only require session creation.
+            VTSessionSetProperty(session, key: key, value: value)
+        }
+        return session
+    }
+
+    /// Ask for the next frame to be an IDR key frame (used after setup and
+    /// whenever the decoder lost its reference chain).
+    func requestKeyFrame() {
+        lock.lock()
+        forceKeyFrame = true
+        lock.unlock()
+    }
+
+    /// Submit one captured frame. Called on the serial capture queue.
+    func encode(_ pixelBuffer: CVPixelBuffer) {
+        lock.lock()
+        if session == nil || (needsRebuild && pending == 0) {
+            if let old = session {
+                VTCompressionSessionInvalidate(old)
+            }
+            session = Self.makeSession(width: width, height: height, fps: fps)
+            if let session { VTCompressionSessionPrepareToEncodeFrames(session) }
+            needsRebuild = false
+            forceKeyFrame = true
+        }
+        guard let session, !needsRebuild, pending < maxPending else {
+            lock.unlock()
+            return
+        }
+        let force = forceKeyFrame
+        forceKeyFrame = false
+        let timestamp = CMTime(value: Int64(nextPTS), timescale: CMTimeScale(fps))
+        nextPTS += 1
+        pending += 1
+        lock.unlock()
+
+        let frameProperties: CFDictionary? = force
+            ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary
+            : nil
+        let status = VTCompressionSessionEncodeFrame(
+            session,
+            imageBuffer: pixelBuffer,
+            presentationTimeStamp: timestamp,
+            duration: .invalid,
+            frameProperties: frameProperties,
+            infoFlagsOut: nil,
+            outputHandler: { [weak self] status, _, sampleBuffer in
+            guard let self else { return }
+            if status == noErr, let sampleBuffer {
+                if let annexB = Self.annexBAccessUnit(sampleBuffer) {
+                    self.onEncoded(annexB)
+                }
+            } else if status != noErr {
+                self.lock.lock()
+                self.needsRebuild = true
+                self.lock.unlock()
+            }
+            self.finished()
+            }
+        )
+        if status != noErr {
+            // A synchronous failure does not call the output handler.
+            lock.lock()
+            pending -= 1
+            needsRebuild = true
+            lock.unlock()
+        }
+    }
+
+    private func finished() {
+        lock.lock()
+        pending -= 1
+        lock.unlock()
+    }
+
+    private static func parameterSet(
+        _ format: CMFormatDescription,
+        index: Int,
+        headerLength: UnsafeMutablePointer<Int32>? = nil
+    ) -> Data? {
+        var pointer: UnsafePointer<UInt8>?
+        var size = 0
+        let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+            format,
+            parameterSetIndex: index,
+            parameterSetPointerOut: &pointer,
+            parameterSetSizeOut: &size,
+            parameterSetCountOut: nil,
+            nalUnitHeaderLengthOut: headerLength
+        )
+        guard status == noErr, let pointer, size > 0 else { return nil }
+        return Data(bytes: pointer, count: size)
+    }
+
+    /// Convert one AVCC sample to Annex-B, including SPS/PPS for IDR frames.
+    private static func annexBAccessUnit(_ sampleBuffer: CMSampleBuffer) -> Data? {
+        guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let block = CMSampleBufferGetDataBuffer(sampleBuffer)
+        else { return nil }
+        var headerLength: Int32 = 4
+        guard let sps = parameterSet(format, index: 0, headerLength: &headerLength) else {
+            return nil
+        }
+        let pps = parameterSet(format, index: 1)
+
+        var totalLength = 0
+        var pointer: UnsafeMutablePointer<CChar>?
+        guard CMBlockBufferGetDataPointer(
+            block,
+            atOffset: 0,
+            lengthAtOffsetOut: nil,
+            totalLengthOut: &totalLength,
+            dataPointerOut: &pointer
+        ) == kCMBlockBufferNoErr, let pointer else { return nil }
+        let bytes = UnsafeRawPointer(pointer).assumingMemoryBound(to: UInt8.self)
+        let lengthSize = Int(headerLength)
+        guard lengthSize > 0, lengthSize <= 4 else { return nil }
+
+        var units: [Data] = []
+        var hasIDR = false
+        var offset = 0
+        while offset + lengthSize <= totalLength {
+            var length = 0
+            for index in 0..<lengthSize {
+                length = (length << 8) | Int(bytes[offset + index])
+            }
+            offset += lengthSize
+            guard length > 0, offset + length <= totalLength else { return nil }
+            let type = bytes[offset] & 0x1f
+            if type == 5 { hasIDR = true }
+            if type != 7 && type != 8 {
+                units.append(Data(bytes: bytes + offset, count: length))
+            }
+            offset += length
+        }
+        guard !units.isEmpty else { return nil }
+
+        var output = Data()
+        let startCode = Data([0, 0, 0, 1])
+        if hasIDR {
+            output.append(startCode)
+            output.append(sps)
+            if let pps {
+                output.append(startCode)
+                output.append(pps)
+            }
+        }
+        for unit in units {
+            output.append(startCode)
+            output.append(unit)
+        }
+        return output
     }
 }
 
@@ -291,7 +539,9 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private let colorSpace: CGColorSpace
     private var stream: SCStream?
     private var sequence: UInt32 = 0
+    private let sequenceLock = NSLock()
     private var lastJPEG = Data()
+    private var encoder: H264Encoder?
 
     init(options: Options, display: SCDisplay, bounds: CGRect, filter: SCContentFilter) {
         self.options = options
@@ -313,6 +563,19 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         self.ciContext = CIContext(options: [.cacheIntermediates: false])
         self.colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         super.init()
+        if options.codec == .h264 {
+            encoder = H264Encoder(
+                width: outputWidth,
+                height: outputHeight,
+                fps: options.fps
+            ) { [weak self] accessUnit in
+                self?.emitH264(accessUnit)
+            }
+            if encoder == nil {
+                logMessage("xingxun mac desktop: H.264 encoder unavailable; using JPEG")
+            }
+        }
+        input.onKeyFrame = { [weak self] in self?.encoder?.requestKeyFrame() }
     }
 
     var inputHandler: InputHandler { input }
@@ -327,6 +590,7 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             "pointHeight": bounds.height,
             "displayID": Int(displayID),
             "fps": options.fps,
+            "codec": encoder == nil ? "jpeg" : "h264",
             "screenCapture": true,
             "accessibility": AXIsProcessTrusted(),
         ]
@@ -386,6 +650,11 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         else { return }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
+        if let encoder {
+            encoder.encode(pixelBuffer)
+            return
+        }
+
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let optionKey = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
         guard let jpeg = ciContext.jpegRepresentation(
@@ -398,12 +667,28 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         if jpeg == lastJPEG { return }
         lastJPEG = jpeg
 
-        sequence &+= 1
+        let sequence = nextSequence()
         var payload = Data([2])
         appendU32BE(sequence, to: &payload)
         appendU32BE(UInt32(CVPixelBufferGetWidth(pixelBuffer)), to: &payload)
         appendU32BE(UInt32(CVPixelBufferGetHeight(pixelBuffer)), to: &payload)
         payload.append(jpeg)
+        emit(payload)
+    }
+
+    private func nextSequence() -> UInt32 {
+        sequenceLock.lock()
+        defer { sequenceLock.unlock() }
+        sequence &+= 1
+        return sequence
+    }
+
+    private func emitH264(_ accessUnit: Data) {
+        var payload = Data([4])
+        appendU32BE(nextSequence(), to: &payload)
+        appendU32BE(UInt32(outputWidth), to: &payload)
+        appendU32BE(UInt32(outputHeight), to: &payload)
+        payload.append(accessUnit)
         emit(payload)
     }
 

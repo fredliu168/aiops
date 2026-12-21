@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xingxun_desktop/main.dart';
 
@@ -56,6 +57,19 @@ Uint8List _frame(int sequence, int width, int height, List<int> jpeg) {
   return out;
 }
 
+Uint8List _h264Frame(int sequence, int width, int height, List<int> unit) {
+  final data = ByteData(13 + unit.length);
+  data.setUint8(0, 4);
+  data.setUint32(1, sequence);
+  data.setUint32(5, width);
+  data.setUint32(9, height);
+  final out = data.buffer.asUint8List();
+  out.setRange(13, out.length, unit);
+  return out;
+}
+
+const _h264Unit = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e];
+
 class _FakeMacServer {
   late HttpServer _server;
   final _secret = List<int>.generate(32, (i) => (i * 7 + 3) & 255);
@@ -67,6 +81,8 @@ class _FakeMacServer {
   _Channel? _s2c;
   String? receiveError;
   bool denyScreen = false;
+  String codec = 'jpeg';
+  String? helloCodec;
   Object? httpError;
   Map<String, dynamic>? lastOperation;
 
@@ -135,6 +151,7 @@ class _FakeMacServer {
                 'session': ticket,
                 'ttl_seconds': 30,
                 'protocol': 'macdesktop.aesgcm.v1',
+                'codec': codec,
               },
             }),
           ),
@@ -185,9 +202,14 @@ class _FakeMacServer {
             'platform': 'macos',
             'width': 200,
             'height': 100,
+            'codec': helloCodec ?? codec,
             'accessibility': false,
           });
-          await _raw(_frame(1, 200, 100, [0xff, 0xd8, 0xff, 0xd9]));
+          await _raw(
+            (helloCodec ?? codec) == 'h264'
+                ? _h264Frame(1, 200, 100, _h264Unit)
+                : _frame(1, 200, 100, [0xff, 0xd8, 0xff, 0xd9]),
+          );
         }
         final channel = _c2s!;
         unawaited(() async {
@@ -237,6 +259,11 @@ class _FakeMacServer {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // These tests use a real loopback HTTP server and WebSocket. The widget
+  // binding replaces HttpClient globally; undo that for this transport test.
+  HttpOverrides.global = null;
+
   test('原生 Mac 桌面完成握手、JPEG 帧和键鼠事件的双向加密传输', () async {
     final server = _FakeMacServer();
     await server.start();
@@ -332,6 +359,162 @@ void main() {
     });
     expect(client.width, 200);
     client.close();
+  });
+
+  test('原生 Mac 桌面优先协商 H.264，解码器丢帧后请求关键帧', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('simutil/h264');
+    final decoded = <Uint8List>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'create') return 7;
+      return null;
+    });
+    messenger.setMockMessageHandler('simutil/h264/decode', (message) async {
+      final bytes = message!.buffer.asUint8List(
+        message.offsetInBytes,
+        message.lengthInBytes,
+      );
+      expect(ByteData.sublistView(bytes).getInt64(0, Endian.little), 7);
+      decoded.add(Uint8List.fromList(bytes.sublist(8)));
+      // A non-empty reply tells H264Decoder that frames were dropped and
+      // that the server should be asked for an IDR frame.
+      return ByteData.sublistView(Uint8List.fromList([1]));
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMessageHandler('simutil/h264/decode', null);
+    });
+
+    final server = _FakeMacServer()..codec = 'h264';
+    await server.start();
+    addTearDown(server.close);
+    final api = ServerApi(
+      ServerProfile(
+        id: 'mac',
+        name: 'mac',
+        origin: 'http://127.0.0.1:${server.port}',
+      ),
+      server.keyHex,
+    );
+    addTearDown(api.close);
+
+    final client = await MacDesktopClient.connect(api);
+    expect(server.lastOperation!['codec'], 'h264');
+    expect(client.usesH264, isTrue);
+    expect(client.textureId, 7);
+
+    final running = client.run((_) async => fail('H.264 会话不应收到 JPEG 回调'));
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (decoded.isEmpty && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(decoded, [_h264Unit]);
+    await server.waitForMessages(1);
+    expect(server.received.single, {'t': 'keyframe'});
+
+    await server.sendControl({'t': 'error', 'message': 'session ended'});
+    await expectLater(
+      running.timeout(const Duration(seconds: 8)),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('session ended'),
+        ),
+      ),
+    );
+  });
+
+  test('服务器未确认 H.264 时回退 JPEG 并释放纹理解码器', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('simutil/h264');
+    var disposed = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'create') return 9;
+      if (call.method == 'dispose') disposed += 1;
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final server = _FakeMacServer();
+    await server.start();
+    addTearDown(server.close);
+    final api = ServerApi(
+      ServerProfile(
+        id: 'mac',
+        name: 'mac',
+        origin: 'http://127.0.0.1:${server.port}',
+      ),
+      server.keyHex,
+    );
+    addTearDown(api.close);
+
+    final client = await MacDesktopClient.connect(api);
+    expect(server.lastOperation!['codec'], 'h264');
+    expect(client.usesH264, isFalse);
+    expect(client.textureId, isNull);
+    expect(disposed, 1);
+
+    final frames = <Uint8List>[];
+    final gotFrame = Completer<void>();
+    final running = client.run((jpeg) async {
+      frames.add(jpeg);
+      if (!gotFrame.isCompleted) gotFrame.complete();
+    });
+    await gotFrame.future.timeout(const Duration(seconds: 8));
+    expect(frames.single, [0xff, 0xd8, 0xff, 0xd9]);
+    client.close();
+    await running.catchError((_) {});
+  });
+
+  test('辅助程序无法使用 H.264 时在握手后回退 JPEG', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('simutil/h264');
+    var disposed = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'create') return 11;
+      if (call.method == 'dispose') disposed += 1;
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final server = _FakeMacServer()
+      ..codec = 'h264'
+      ..helloCodec = 'jpeg';
+    await server.start();
+    addTearDown(server.close);
+    final api = ServerApi(
+      ServerProfile(
+        id: 'mac',
+        name: 'mac',
+        origin: 'http://127.0.0.1:${server.port}',
+      ),
+      server.keyHex,
+    );
+    addTearDown(api.close);
+
+    final client = await MacDesktopClient.connect(api);
+    expect(server.lastOperation!['codec'], 'h264');
+    expect(client.usesH264, isFalse);
+    expect(disposed, 1);
+
+    final gotFrame = Completer<void>();
+    final running = client.run((jpeg) async {
+      expect(jpeg, [0xff, 0xd8, 0xff, 0xd9]);
+      if (!gotFrame.isCompleted) gotFrame.complete();
+    });
+    await gotFrame.future.timeout(const Duration(seconds: 8));
+    client.close();
+    try {
+      await running;
+    } catch (_) {}
   });
 
   test('缺少屏幕录制权限时握手错误直接反馈给调用方', () async {

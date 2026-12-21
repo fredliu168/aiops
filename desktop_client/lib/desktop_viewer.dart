@@ -30,6 +30,9 @@ class _DesktopViewerState extends State<_DesktopViewer>
     for (final entry in kWindowsToPhysicalKey.entries) entry.value: entry.key,
   };
   ui.Image? image;
+  int? textureId;
+  int textureWidth = 0;
+  int textureHeight = 0;
   String? failure;
   final focus = FocusNode();
   final pressed = <int, int>{};
@@ -48,6 +51,11 @@ class _DesktopViewerState extends State<_DesktopViewer>
         final native = widget.session.native;
         if (native == null) throw StateError('Mac 桌面会话已关闭');
         client = native;
+        if (native.usesH264) {
+          textureId = native.textureId;
+          textureWidth = native.width;
+          textureHeight = native.height;
+        }
         if (!native.accessibility && mounted) {
           setState(
             () => notice = widget.en
@@ -236,10 +244,23 @@ class _DesktopViewerState extends State<_DesktopViewer>
     return KeyEventResult.handled;
   }
 
-  Widget screen(ui.Image frame) {
+  Widget screen(ui.Image frame) => screenWith(
+    RawImage(
+      image: frame,
+      width: frame.width.toDouble(),
+      height: frame.height.toDouble(),
+    ),
+    frame.width,
+    frame.height,
+  );
+
+  Widget screenTexture(int id, int width, int height) =>
+      screenWith(Texture(textureId: id), width, height);
+
+  Widget screenWith(Widget child, int width, int height) {
     void send(Offset position, int buttons, [int scroll = 0]) {
-      lastX = position.dx.floor().clamp(0, frame.width - 1);
-      lastY = position.dy.floor().clamp(0, frame.height - 1);
+      lastX = position.dx.floor().clamp(0, width - 1);
+      lastY = position.dy.floor().clamp(0, height - 1);
       final mask = (buttons & 1) | ((buttons & 2) << 1) | ((buttons & 4) >> 1);
       client?.pointer(mask | scroll, lastX, lastY);
       if (scroll != 0) client?.pointer(mask, lastX, lastY);
@@ -271,18 +292,18 @@ class _DesktopViewerState extends State<_DesktopViewer>
                 c.scroll(
                   e.scrollDelta.dx,
                   e.scrollDelta.dy,
-                  e.localPosition.dx.floor().clamp(0, frame.width - 1),
-                  e.localPosition.dy.floor().clamp(0, frame.height - 1),
+                  e.localPosition.dx.floor().clamp(0, width - 1),
+                  e.localPosition.dy.floor().clamp(0, height - 1),
                 );
               }
             } else if (e.scrollDelta.dy != 0) {
               send(e.localPosition, e.buttons, e.scrollDelta.dy < 0 ? 8 : 16);
             }
           },
-          child: RawImage(
-            image: frame,
-            width: frame.width.toDouble(),
-            height: frame.height.toDouble(),
+          child: SizedBox(
+            width: width.toDouble(),
+            height: height.toDouble(),
+            child: child,
           ),
         ),
       ),
@@ -293,6 +314,8 @@ class _DesktopViewerState extends State<_DesktopViewer>
   Widget build(BuildContext context) {
     final en = widget.en;
     final frame = image;
+    final viewWidth = textureId != null ? textureWidth : frame?.width;
+    final viewHeight = textureId != null ? textureHeight : frame?.height;
     return DesktopViewport(
       key: widget.viewportKey,
       toolbar: (full, toggle) => Column(
@@ -306,12 +329,12 @@ class _DesktopViewerState extends State<_DesktopViewer>
                   const SizedBox(width: 16),
                   Expanded(
                     child: Text(
-                      '$protocol   ·   ${widget.session.api.profile.name}   ${frame == null ? "" : "${frame.width} × ${frame.height}"}',
+                      '$protocol   ·   ${widget.session.api.profile.name}   ${viewWidth == null ? "" : "$viewWidth × $viewHeight"}',
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white),
                     ),
                   ),
-                  if (frame != null && failure == null && !mac)
+                  if (viewWidth != null && failure == null && !mac)
                     TextButton(
                       onPressed: () {
                         release();
@@ -382,7 +405,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
         ],
       ),
       child: SizedBox.expand(
-        child: failure != null || frame == null
+        child: failure != null || viewWidth == null
             ? Center(
                 child: Text(
                   failure ??
@@ -390,7 +413,9 @@ class _DesktopViewerState extends State<_DesktopViewer>
                   style: const TextStyle(color: Colors.white),
                 ),
               )
-            : screen(frame),
+            : textureId != null
+            ? screenTexture(textureId!, viewWidth, viewHeight!)
+            : screen(frame!),
       ),
     );
   }

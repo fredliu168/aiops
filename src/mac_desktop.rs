@@ -1,9 +1,9 @@
 //! Native macOS desktop streaming over the existing authenticated server.
 //!
 //! The server runs a small ScreenCaptureKit/CGEvent helper on the Mac. Frames
-//! are JPEG-compressed by the helper and sealed with the same ordered AES-GCM
-//! channel as terminal and proxy traffic. No Screen Sharing, VNC or RDP service
-//! is required on the target Mac.
+//! are H.264-encoded by VideoToolbox (with a JPEG fallback) and sealed with
+//! the same ordered AES-GCM channel as terminal and proxy traffic. No Screen
+//! Sharing, VNC or RDP service is required on the target Mac.
 
 use super::*;
 
@@ -31,18 +31,48 @@ const MAX_HELPER_FRAME: usize = 16 * 1024 * 1024;
 /// A zero width or height means "do not cap this axis": the helper then uses
 /// the display's native pixel dimensions while preserving its aspect ratio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VideoCodec {
+    Jpeg,
+    H264,
+}
+
+impl VideoCodec {
+    fn parse(value: Option<&str>) -> io::Result<Self> {
+        match value.unwrap_or("jpeg") {
+            "jpeg" => Ok(Self::Jpeg),
+            "h264" => Ok(Self::H264),
+            _ => Err(io::Error::other("不支持的画面编码")),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpeg",
+            Self::H264 => "h264",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SessionSettings {
     width: u32,
     height: u32,
     fps: u32,
+    codec: VideoCodec,
 }
 
 impl SessionSettings {
-    fn resolve(width: Option<u32>, height: Option<u32>, fps: Option<u32>) -> io::Result<Self> {
+    fn resolve(
+        width: Option<u32>,
+        height: Option<u32>,
+        fps: Option<u32>,
+        codec: Option<&str>,
+    ) -> io::Result<Self> {
         let settings = Self {
             width: width.unwrap_or_else(|| configured("MAC_DESKTOP_MAX_WIDTH", 1440)),
             height: height.unwrap_or_else(|| configured("MAC_DESKTOP_MAX_HEIGHT", 0)),
             fps: fps.unwrap_or_else(|| configured("MAC_DESKTOP_FPS", 8)),
+            codec: VideoCodec::parse(codec)?,
         };
         if (settings.width != 0 && !(320..=7680).contains(&settings.width))
             || (settings.height != 0 && !(240..=4320).contains(&settings.height))
@@ -78,11 +108,13 @@ pub(super) fn ticket(
     width: Option<u32>,
     height: Option<u32>,
     fps: Option<u32>,
+    codec: Option<String>,
 ) -> io::Result<Value> {
-    let _ = (width, height, fps);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (width, height, fps, codec);
     #[cfg(target_os = "macos")]
     {
-        let settings = SessionSettings::resolve(width, height, fps)?;
+        let settings = SessionSettings::resolve(width, height, fps, codec.as_deref())?;
         let mut tickets = TICKETS.lock().unwrap();
         tickets.retain(|_, ticket| ticket.created.elapsed() < TICKET_TTL);
         if tickets.len() >= 64 {
@@ -103,6 +135,7 @@ pub(super) fn ticket(
             "width": settings.width,
             "height": settings.height,
             "fps": settings.fps,
+            "codec": settings.codec.as_str(),
         }))
     }
     #[cfg(not(target_os = "macos"))]
@@ -431,6 +464,9 @@ impl InputState {
             }
             // Heartbeats are accepted and ignored; the transport is ordered.
             "ping" => None,
+            // The H.264 decoder asks for an IDR frame after a gap. No
+            // coordinates or user text cross this message.
+            "keyframe" => Some(json!({"t": "keyframe"}).to_string()),
             _ => None,
         }
     }
@@ -565,6 +601,9 @@ async fn spawn_helper(settings: SessionSettings) -> io::Result<Helper> {
         ("--fps", settings.fps),
     ] {
         command.arg(flag).arg(value.to_string());
+    }
+    if settings.codec == VideoCodec::H264 {
+        command.args(["--codec", "h264"]);
     }
     if let Ok(value) = env::var("MAC_DESKTOP_QUALITY") {
         if value.parse::<f64>().is_ok() {
@@ -737,21 +776,24 @@ mod tests {
     #[test]
     fn resolves_client_resolution_and_refresh_rate_limits() {
         assert_eq!(
-            SessionSettings::resolve(Some(1280), Some(720), Some(15)).unwrap(),
+            SessionSettings::resolve(Some(1280), Some(720), Some(15), Some("h264")).unwrap(),
             SessionSettings {
                 width: 1280,
                 height: 720,
-                fps: 15
+                fps: 15,
+                codec: VideoCodec::H264,
             }
         );
         assert_eq!(
-            SessionSettings::resolve(Some(0), Some(0), Some(30)).unwrap(),
+            SessionSettings::resolve(Some(0), Some(0), Some(30), None).unwrap(),
             SessionSettings {
                 width: 0,
                 height: 0,
-                fps: 30
+                fps: 30,
+                codec: VideoCodec::Jpeg,
             }
         );
+        assert!(SessionSettings::resolve(None, None, None, Some("av1")).is_err());
         for (width, height, fps) in [
             (Some(100), None, None),
             (None, Some(100), None),
@@ -761,7 +803,7 @@ mod tests {
             (None, Some(5000), None),
         ] {
             assert!(
-                SessionSettings::resolve(width, height, fps).is_err(),
+                SessionSettings::resolve(width, height, fps, None).is_err(),
                 "{width:?} {height:?} {fps:?} should be rejected"
             );
         }
@@ -780,6 +822,11 @@ mod tests {
             .unwrap();
         let value: Value = serde_json::from_str(&scroll).unwrap();
         assert_eq!(value["dy"], -120.0);
+        let keyframe = state.translate(br#"{"t":"keyframe"}"#).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&keyframe).unwrap(),
+            json!({"t":"keyframe"})
+        );
         for invalid in [
             &b"not json"[..],
             br#"{"t":"pointer","x":1}"#,
@@ -793,5 +840,20 @@ mod tests {
                 .translate(br#"{"t":"pointer","x":0.5,"y":0.5,"b":2}"#)
                 .is_some()
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ticket_reports_the_negotiated_codec() {
+        let issued = ticket(
+            Some(1280),
+            Some(720),
+            Some(8),
+            Some("h264".to_string()),
+        )
+        .unwrap();
+        assert_eq!(issued["codec"], "h264");
+        assert_eq!(issued["width"], 1280);
+        assert!(ticket(None, None, None, Some("av1".to_string())).is_err());
     }
 }
