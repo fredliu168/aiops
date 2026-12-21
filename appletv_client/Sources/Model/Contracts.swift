@@ -24,10 +24,17 @@ protocol MovieStream: Sendable {
     func read(offset: Int64) async throws -> Data
     /// Optional server transcoding for manual quality selection and decoder fallback.
     var videoSegments: (any VideoSegmentSource)? { get }
+    /// Video/audio probe headers from the server, when the stream provides them.
+    var mediaInfo: PlaybackMediaInfo? { get }
+    /// Throughput of the bytes read for this stream; shared by the system and
+    /// local pipelines so the HUD shows the same network meter for both.
+    var networkMeter: NetworkMeter? { get }
 }
 
 extension MovieStream {
     var videoSegments: (any VideoSegmentSource)? { nil }
+    var mediaInfo: PlaybackMediaInfo? { nil }
+    var networkMeter: NetworkMeter? { nil }
 }
 
 struct VideoStreamInfo: Sendable, Equatable {

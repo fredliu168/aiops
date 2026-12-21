@@ -44,6 +44,16 @@ enum PlaybackQuality: Hashable, Identifiable {
     }
 }
 
+extension PlaybackMode {
+    init(_ quality: PlaybackQuality) {
+        switch quality {
+        case .system: self = .system
+        case .original: self = .local
+        case .transcode(let height): self = .transcode(height: height)
+        }
+    }
+}
+
 struct PlayerScreen: View {
     let choice: PlaybackChoice
     let server: TVServer
@@ -51,9 +61,20 @@ struct PlayerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session = CinemaSession()
     @AppStorage("cinema.autoSkip") private var autoSkip = true
+    @AppStorage("cinema.subtitleSize") private var subtitleSize: Double = SubtitleSizeOption.standard.fontSize
+    @AppStorage("cinema.subtitleColor") private var subtitleColor = SubtitleColorOption.white.rawValue
+    @AppStorage("cinema.subtitlePosition") private var subtitlePosition = SubtitlePositionOption.low.rawValue
+    @AppStorage("cinema.subtitleDelay") private var subtitleDelay = 0.0
+    @AppStorage("cinema.audioPassthrough") private var audioPassthrough = true
+    @AppStorage("cinema.showStats") private var showStats = false
     @State private var attempt = 0
     @State private var cues: [SubtitleCue] = []
     @State private var subtitlesEnabled = true
+    @State private var stats: PlaybackStats?
+
+    private var resolvedSize: SubtitleSizeOption { .resolve(subtitleSize) }
+    private var resolvedColor: SubtitleColorOption { .resolve(subtitleColor) }
+    private var resolvedPosition: SubtitlePositionOption { .resolve(subtitlePosition) }
 
     var body: some View {
         ZStack {
@@ -71,7 +92,10 @@ struct PlayerScreen: View {
             } else if let local = session.local {
                 LocalPlayerView(decoder: local, title: choice.movie.title, cues: cues,
                                 captionsEnabled: $subtitlesEnabled, qualities: session.qualities,
-                                select: session.selectQuality, close: { dismiss() })
+                                select: session.selectQuality, close: { dismiss() },
+                                subtitleSize: $subtitleSize, subtitleColor: $subtitleColor,
+                                subtitlePosition: $subtitlePosition, subtitleDelay: $subtitleDelay,
+                                audioPassthrough: $audioPassthrough, showStats: $showStats)
                     .id(ObjectIdentifier(local))
                     .onAppear { session.begin(local) }
             } else if let player = session.player {
@@ -83,10 +107,22 @@ struct PlayerScreen: View {
                         onSelect: { session.selectQuality($0) },
                         hasSubtitles: !cues.isEmpty,
                         subtitlesEnabled: subtitlesEnabled,
-                        onToggleSubtitles: { subtitlesEnabled.toggle() }
+                        onToggleSubtitles: { subtitlesEnabled.toggle() },
+                        subtitleSize: resolvedSize,
+                        onSetSubtitleSize: { subtitleSize = $0.fontSize },
+                        subtitleColor: resolvedColor,
+                        onSetSubtitleColor: { subtitleColor = $0.rawValue },
+                        subtitlePosition: resolvedPosition,
+                        onSetSubtitlePosition: { subtitlePosition = $0.rawValue },
+                        subtitleDelay: subtitleDelay,
+                        onSetSubtitleDelay: { subtitleDelay = $0 },
+                        showStats: showStats,
+                        onToggleStats: { showStats.toggle() }
                     )
                     if subtitlesEnabled && !cues.isEmpty {
-                        SubtitleOverlay(clock: { player.currentTime().seconds }, cues: cues)
+                        SubtitleOverlay(clock: { player.currentTime().seconds }, cues: cues,
+                                        size: resolvedSize, color: resolvedColor,
+                                        position: resolvedPosition, delay: subtitleDelay)
                     }
                 }
             } else {
@@ -94,12 +130,30 @@ struct PlayerScreen: View {
             }
         }
         .ignoresSafeArea()
+        .overlay(alignment: .topLeading) {
+            if showStats {
+                PlayerStatsHUD(stats: stats)
+                    .padding(.leading, 64)
+                    .padding(.top, 56)
+            }
+        }
         .task(id: attempt) {
-            await session.start(choice: choice, autoSkip: autoSkip, open: {
+            await session.start(choice: choice, autoSkip: autoSkip, audioPassthrough: audioPassthrough, open: {
                 try await server.stream(path: choice.movie.path)
             }) { time, duration in
                 library.record(choice.movie, time: time, duration: duration)
             }
+        }
+        .task(id: showStats) {
+            stats = nil
+            guard showStats else { return }
+            while !Task.isCancelled {
+                stats = await session.diagnostics()
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
+        .onChange(of: audioPassthrough) { _, enabled in
+            session.setAudioPassthrough(enabled)
         }
         .task(id: "subtitle-\(attempt)") {
             cues = []
@@ -151,6 +205,16 @@ private struct SystemPlayer: UIViewControllerRepresentable {
     let hasSubtitles: Bool
     let subtitlesEnabled: Bool
     let onToggleSubtitles: () -> Void
+    let subtitleSize: SubtitleSizeOption
+    let onSetSubtitleSize: (SubtitleSizeOption) -> Void
+    let subtitleColor: SubtitleColorOption
+    let onSetSubtitleColor: (SubtitleColorOption) -> Void
+    let subtitlePosition: SubtitlePositionOption
+    let onSetSubtitlePosition: (SubtitlePositionOption) -> Void
+    let subtitleDelay: Double
+    let onSetSubtitleDelay: (Double) -> Void
+    let showStats: Bool
+    let onToggleStats: () -> Void
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -185,6 +249,42 @@ private struct SystemPlayer: UIViewControllerRepresentable {
                 }
             ]))
         }
+        // Flat single-level menus: tvOS transport-bar menus do not reliably
+        // surface nested submenus, so prefix each option with its group.
+        let sizeActions = SubtitleSizeOption.allCases.map { option in
+            UIAction(title: "大小：\(option.title)", state: option == subtitleSize ? .on : .off) { _ in
+                onSetSubtitleSize(option)
+            }
+        }
+        let colorActions = SubtitleColorOption.allCases.map { option in
+            UIAction(title: "颜色：\(option.title)", state: option == subtitleColor ? .on : .off) { _ in
+                onSetSubtitleColor(option)
+            }
+        }
+        let positionActions = SubtitlePositionOption.allCases.map { option in
+            UIAction(title: "位置：\(option.title)", state: option == subtitlePosition ? .on : .off) { _ in
+                onSetSubtitlePosition(option)
+            }
+        }
+        menus.append(UIMenu(title: "字幕样式", children: sizeActions + colorActions + positionActions))
+
+        var timing: [UIMenuElement] = [
+            UIAction(title: "当前偏移 \(SubtitleTiming.label(subtitleDelay))", attributes: .disabled) { _ in }
+        ]
+        for step in SubtitleTiming.menuSteps {
+            timing.append(UIAction(title: SubtitleTiming.stepTitle(step)) { _ in
+                onSetSubtitleDelay(SubtitleTiming.adjusted(subtitleDelay, by: step))
+            })
+        }
+        timing.append(UIAction(title: "重置偏移", state: abs(subtitleDelay) < 0.0001 ? .on : .off) { _ in
+            onSetSubtitleDelay(0)
+        })
+        menus.append(UIMenu(title: "字幕时间", children: timing))
+
+        menus.append(UIAction(title: showStats ? "隐藏信息" : "播放信息",
+                              state: showStats ? .on : .off) { _ in
+            onToggleStats()
+        })
         return menus
     }
 }
@@ -217,13 +317,16 @@ final class CinemaSession: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var loadingAutoplay = true
     private var fallingBack = false
+    private var passthroughEnabled = true
 
-    func start(choice: PlaybackChoice, autoSkip: Bool, open: () async throws -> any MovieStream,
+    func start(choice: PlaybackChoice, autoSkip: Bool, audioPassthrough: Bool = true,
+               open: () async throws -> any MovieStream,
                save: @escaping (Double, Double) -> Void) async {
         stop()
         error = nil
         self.save = save
         finished = false
+        passthroughEnabled = audioPassthrough
         if autoSkip {
             skipping = SkipSession(choice.movie.skips ?? SkipMarkers())
             skipTask = Task { [weak self] in
@@ -245,7 +348,12 @@ final class CinemaSession: ObservableObject {
             let heights = segments.map {
                 MovieHLSServer.availableHeights(shortSide: $0.videoInfo.shortSide)
             } ?? []
-            var useLocal = container == "mkv" || DirectPlaybackPolicy.prefersLocalDecoder(path: choice.movie.path)
+            // HDR10/HDR10+/HLG/Dolby Vision in a native container with audio the
+            // system can decode goes to AVPlayer even when the file name hints
+            // (HEVC/H265/DTS) would otherwise pick the local decoder. The
+            // container probe below can still send the file back to local.
+            var useLocal = DirectPlaybackPolicy.useLocalDecoder(
+                container: container, media: stream.mediaInfo, path: choice.movie.path)
             var directResource: MovieAsset?
             if !useLocal {
                 let probe = MovieAsset(stream: stream, fileExtension: container)
@@ -277,6 +385,86 @@ final class CinemaSession: ObservableObject {
             guard let self, let decoder, self.local === decoder else { return }
             self.fail(TVMessage("本地解码失败，请检查网络、文件编码或服务器转码能力。"))
         })
+    }
+
+    /// Keeps the session's audio preference in sync with the local player and
+    /// with any later local reload (quality fallback / retry).
+    func setAudioPassthrough(_ enabled: Bool) {
+        passthroughEnabled = enabled
+        local?.setAudioPassthrough(enabled)
+    }
+
+    /// One diagnostics snapshot for the HUD. Called about once a second while
+    /// `cinema.showStats` is on. Uses the same stream meter as the player and
+    /// never fabricates a buffer length for the local decoder.
+    func diagnostics() async -> PlaybackStats {
+        let info = stream?.mediaInfo
+        var stats = PlaybackStats(mode: PlaybackMode(selectedQuality))
+        stats.videoCodec = info?.videoCodec
+        stats.bitDepth = info?.videoBitDepth
+        stats.pixelFormat = info?.videoPixelFormat
+        stats.hdr = info?.hdr
+        stats.audioCodec = info?.audioCodec
+        stats.audioChannels = info?.audioChannels
+        stats.audioLayout = info?.audioLayout
+        stats.audioBitrate = info?.audioBitrate
+        stats.toneMapped = info?.toneMapped ?? false
+        stats.networkBytesPerSecond = await stream?.networkMeter?.bytesPerSecond()
+
+        switch selectedQuality {
+        case .transcode(let height):
+            // The HLS encoder caps video at a fixed target per height; show the
+            // same table value the server uses instead of a guessed live rate.
+            if let kbps = MovieHLSServer.targetBitrateKbps(height: height) {
+                stats.videoBitrate = kbps * 1000
+                stats.videoBitrateIsTarget = true
+            }
+            if let info, let width = info.width, let sourceHeight = info.height,
+               width > 0, sourceHeight > 0 {
+                let targetWidth = Int((Double(width) * Double(height) / Double(sourceHeight)).rounded())
+                stats.resolution = targetWidth > 0 ? "\(targetWidth)×\(height)" : "\(height)p"
+            } else {
+                stats.resolution = "\(height)p"
+            }
+        default:
+            stats.videoBitrate = info?.videoBitrate
+        }
+
+        if let local {
+            stats.buffer = .local(paused: local.paused, buffering: local.buffering)
+            if stats.resolution == nil {
+                let size = local.videoSize
+                if size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite {
+                    stats.resolution = "\(Int(size.width.rounded()))×\(Int(size.height.rounded()))"
+                }
+            }
+        } else if let player, let item = player.currentItem {
+            let ahead = PlaybackBufferAhead.seconds(
+                ranges: item.loadedTimeRanges.map(\.timeRangeValue),
+                at: item.currentTime().seconds
+            )
+            stats.buffer = .system(Self.systemStatus(player.timeControlStatus), bufferedAhead: ahead)
+            if stats.resolution == nil {
+                let size = item.presentationSize
+                if size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite {
+                    stats.resolution = "\(Int(size.width.rounded()))×\(Int(size.height.rounded()))"
+                }
+            }
+        }
+        if stats.resolution == nil, let width = info?.width, let height = info?.height,
+           width > 0, height > 0 {
+            stats.resolution = "\(width)×\(height)"
+        }
+        return stats
+    }
+
+    private static func systemStatus(_ status: AVPlayer.TimeControlStatus) -> SystemPlaybackStatus {
+        switch status {
+        case .playing: return .playing
+        case .waitingToPlayAtSpecifiedRate: return .waiting
+        case .paused: return .paused
+        @unknown default: return .paused
+        }
     }
 
     private var position: Double {
@@ -382,7 +570,8 @@ final class CinemaSession: ObservableObject {
         switch quality {
         case .original:
             guard let stream else { throw TVMessage("视频尚未准备好。") }
-            let decoder = try await LocalDecoder(stream: stream, container: container, start: start, autoplay: autoplay)
+            let decoder = try await LocalDecoder(stream: stream, container: container, start: start,
+                                                 autoplay: autoplay, audioPassthrough: passthroughEnabled)
             if Task.isCancelled {
                 decoder.stop()
                 throw CancellationError()

@@ -30,7 +30,21 @@ private struct Command: Encodable {
     var hide_hidden: Bool? = nil
     var file: Download? = nil
     var data: String? = nil
-    var request: CinemaRequest? = nil
+    var request: OperationRequest? = nil
+}
+
+/// The encrypted `request` object differs per operation. Both variants encode
+/// as one JSON object so the wire format stays `{"op": …, "request": {…}}`.
+private enum OperationRequest: Encodable {
+    case cinema(CinemaRequest)
+    case external(ExternalRequest)
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .cinema(let request): try request.encode(to: encoder)
+        case .external(let request): try request.encode(to: encoder)
+        }
+    }
 }
 
 private struct Envelope: Codable {
@@ -106,10 +120,15 @@ actor TVServer: LibrarySource {
     private let secret: SymmetricKey
     private let session: URLSession
     private let pinned: Bool
+    /// Set for a client scoped to one SMB/WebDAV source on the hub server.
+    /// Directory/file operations then go through the encrypted `external`
+    /// gateway instead of the server workspace API.
+    nonisolated let externalSourceID: String?
     private var preparedCacheDirectories = Set<String>()
 
     init(endpoint: URL, key: String, certificateSHA256: Data? = nil,
-         configuration: URLSessionConfiguration = .ephemeral) throws {
+         configuration: URLSessionConfiguration = .ephemeral,
+         externalSourceID: String? = nil) throws {
         guard let url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               let host = url.host?.lowercased(), !host.isEmpty,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
@@ -128,6 +147,7 @@ actor TVServer: LibrarySource {
         secret = SymmetricKey(data: bytes)
         baseURL = endpoint.appendingPathComponent("v1")
         pinned = certificateSHA256 != nil
+        self.externalSourceID = externalSourceID
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
@@ -140,15 +160,51 @@ actor TVServer: LibrarySource {
     deinit { session.invalidateAndCancel() }
 
     func page(path: String, after: String?) async throws -> FilePage {
-        try await call(Command(op: "page", path: path.isEmpty ? "." : path, after: after, hide_hidden: true))
+        if let sourceID = externalSourceID {
+            var request = ExternalRequest(action: "page")
+            request.id = sourceID
+            request.path = path.isEmpty ? "." : path
+            request.after = after
+            let reply: FilePage = try await external(request)
+            return reply
+        }
+        return try await call(Command(op: "page", path: path.isEmpty ? "." : path, after: after, hide_hidden: true))
     }
 
     func thumbnail(path: String) async throws -> Data {
+        if let sourceID = externalSourceID {
+            var request = ExternalRequest(action: "read")
+            request.id = sourceID
+            request.path = path
+            request.offset = 0
+            request.limit = ExternalSupport.maxReadBytes
+            let reply: ExternalReadReply = try await external(request)
+            guard reply.offset == 0, reply.bytes == reply.data.count else {
+                throw ServerError("外部片库返回的图片数据不完整，请重试。")
+            }
+            return reply.data
+        }
         let reply: Attachment = try await call(Command(op: "thumbnail", path: path))
         return reply.data
     }
 
     func smallFile(path: String, limit: Int) async throws -> Data {
+        if let sourceID = externalSourceID {
+            let tooLarge = ServerError("文件过大，已跳过下载。")
+            guard limit > 0 else { throw tooLarge }
+            var request = ExternalRequest(action: "read")
+            request.id = sourceID
+            request.path = path
+            request.offset = 0
+            request.limit = min(limit, ExternalSupport.maxReadBytes)
+            let reply: ExternalReadReply = try await external(request)
+            guard reply.offset == 0, reply.bytes == reply.data.count,
+                  reply.data.count == Int(reply.total) else {
+                throw ServerError("外部片库返回的文件数据不完整，请重试。")
+            }
+            guard reply.total <= Int64(limit) else { throw tooLarge }
+            return reply.data
+        }
         // A library scan can read thousands of NFO files. Use the bounded
         // encrypted read operation so these don't exhaust transfer tickets.
         let tooLarge = ServerError("文件过大，已跳过下载。")
@@ -169,6 +225,7 @@ actor TVServer: LibrarySource {
     /// Saves a small file into the hidden client cache on the server. Existing
     /// files are left untouched, so concurrent devices can race safely.
     func cacheFile(_ data: Data, at path: String, limit: Int) async -> Bool {
+        guard externalSourceID == nil else { return false }
         let directory = (path as NSString).deletingLastPathComponent
         guard data.count <= limit,
               directory == PosterCache.directory || directory == SubtitleCache.directory else { return false }
@@ -188,19 +245,37 @@ actor TVServer: LibrarySource {
 
     /// Saves a TMDB image into the hidden cache folder in the server workspace.
     func cacheArtwork(_ data: Data, for remote: URL) async -> Bool {
+        guard externalSourceID == nil else { return false }
         guard let path = PosterCache.path(for: remote) else { return false }
         return await cacheFile(data, at: path, limit: PosterCache.maxBytes)
     }
 
     func list(path: String) async throws -> [FileEntry] {
-        try await call(Command(op: "list", path: path))
+        // External sources have no server-side cache directory to list.
+        guard externalSourceID == nil else { return [] }
+        return try await call(Command(op: "list", path: path))
     }
 
     func cinema<Value: Decodable>(_ request: CinemaRequest) async throws -> Value {
-        try await call(Command(op: "cinema", request: request))
+        try await call(Command(op: "cinema", request: .cinema(request)))
+    }
+
+    /// Runs one encrypted external-gateway operation. Cinema helpers live in
+    /// CinemaClient.swift; external management helpers live in ExternalClient.swift.
+    func external<Value: Decodable>(_ request: ExternalRequest) async throws -> Value {
+        try await call(Command(op: "external", request: .external(request)))
     }
 
     func stream(path: String) async throws -> any MovieStream {
+        if let sourceID = externalSourceID {
+            var request = ExternalRequest(action: "stat")
+            request.id = sourceID
+            request.path = path
+            let stat: ExternalStatReply = try await external(request)
+            guard stat.total > 0 else { throw ServerError("视频文件为空，无法播放。") }
+            return ExternalMovieStream(server: self, sourceID: sourceID, path: path,
+                                       total: stat.total, version: stat.version, meter: NetworkMeter())
+        }
         let file = try await open(path: path, stream: true)
         guard file.total > 0 else { throw ServerError("视频文件为空，无法播放。") }
         return file
@@ -209,7 +284,8 @@ actor TVServer: LibrarySource {
     private func open(path: String, stream: Bool) async throws -> RemoteFile {
         let transfer = Transfer(server: self, file: .init(path: path, stream: stream))
         let probe = try await transfer.fetch(offset: 0, probe: true)
-        return RemoteFile(transfer: transfer, total: probe.total, version: probe.version, video: probe.video)
+        return RemoteFile(transfer: transfer, total: probe.total, version: probe.version, video: probe.video,
+                          mediaInfo: probe.mediaInfo, meter: NetworkMeter())
     }
 
     private func derive(_ challenge: String, _ direction: String) -> SymmetricKey {
@@ -279,7 +355,8 @@ actor TVServer: LibrarySource {
            width > 0, height > 0, Int64(width) * Int64(height) <= 33_554_432 {
             video = VideoStreamInfo(durationMs: duration, width: width, height: height)
         }
-        return Block(total: total, version: version, data: data, video: video)
+        return Block(total: total, version: version, data: data, video: video,
+                     mediaInfo: PlaybackMediaInfo(response: response))
     }
 
     fileprivate func segment(token: String, height: Int, index: Int) async throws -> Block? {
@@ -351,12 +428,15 @@ private struct Block: Sendable {
     let version: String
     let data: Data
     let video: VideoStreamInfo?
+    let mediaInfo: PlaybackMediaInfo?
 
-    init(total: Int64, version: String, data: Data, video: VideoStreamInfo? = nil) {
+    init(total: Int64, version: String, data: Data, video: VideoStreamInfo? = nil,
+         mediaInfo: PlaybackMediaInfo? = nil) {
         self.total = total
         self.version = version
         self.data = data
         self.video = video
+        self.mediaInfo = mediaInfo
     }
 }
 
@@ -413,12 +493,14 @@ private struct RemoteVideoSegments: VideoSegmentSource {
     let total: Int64
     let version: String
     let videoInfo: VideoStreamInfo
+    let meter: NetworkMeter
 
     func segment(height: Int, index: Int) async throws -> Data {
         let block = try await transfer.fetchSegment(height: height, index: index)
         guard block.total == total, block.version == version else {
             throw ServerError("文件已更改，请重新打开。")
         }
+        await meter.record(bytes: block.data.count)
         return block.data
     }
 }
@@ -428,10 +510,14 @@ private struct RemoteFile: MovieStream {
     let total: Int64
     let version: String
     let video: VideoStreamInfo?
+    let mediaInfo: PlaybackMediaInfo?
+    let meter: NetworkMeter
+
+    var networkMeter: NetworkMeter? { meter }
 
     var videoSegments: (any VideoSegmentSource)? {
         video.map {
-            RemoteVideoSegments(transfer: transfer, total: total, version: version, videoInfo: $0)
+            RemoteVideoSegments(transfer: transfer, total: total, version: version, videoInfo: $0, meter: meter)
         }
     }
 
@@ -442,6 +528,45 @@ private struct RemoteFile: MovieStream {
         guard block.total == total, block.version == version else {
             throw ServerError("文件已更改，请重新打开。")
         }
+        await meter.record(bytes: block.data.count)
         return block.data
+    }
+}
+
+/// Read-only stream for a file on an SMB/WebDAV source. Bytes are fetched via
+/// the encrypted external `read` operation in 4 MiB chunks; there is no
+/// server-side HLS transcoding for external sources, so `videoSegments` and
+/// `mediaInfo` stay nil and the normal system/local decoder paths are used.
+private struct ExternalMovieStream: MovieStream {
+    let server: TVServer
+    let sourceID: String
+    let path: String
+    let total: Int64
+    let version: String
+    let meter: NetworkMeter
+
+    var networkMeter: NetworkMeter? { meter }
+
+    func read(offset: Int64) async throws -> Data {
+        guard (0...total).contains(offset) else { throw ServerError("读取位置超出文件范围。") }
+        if offset == total { return Data() }
+        let expected = Int(min(Int64(ExternalSupport.readChunkBytes), total - offset))
+        var request = ExternalRequest(action: "read")
+        request.id = sourceID
+        request.path = path
+        request.offset = offset
+        request.limit = expected
+        let reply: ExternalReadReply = try await server.external(request)
+        guard reply.offset == offset else {
+            throw ServerError("外部片库返回的读取位置无效，请重新打开文件。")
+        }
+        guard reply.total == total, reply.version == version else {
+            throw ServerError("文件已更改，请重新打开。")
+        }
+        guard reply.bytes == reply.data.count, reply.data.count == expected else {
+            throw ServerError("文件分块不完整，请重新打开文件。")
+        }
+        await meter.record(bytes: reply.data.count)
+        return reply.data
     }
 }

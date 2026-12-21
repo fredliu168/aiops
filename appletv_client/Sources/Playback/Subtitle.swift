@@ -20,6 +20,47 @@ enum SubtitleCache {
     }
 }
 
+/// Subtitle time-offset presets and formatting shared by the system and local
+/// player menus. A positive delay means subtitles appear later.
+enum SubtitleTiming {
+    static let limit = 30.0
+    static let menuSteps: [Double] = [-1, -0.5, -0.1, 0.1, 0.5, 1]
+
+    /// Adds one step, clamping to ±30s and snapping to 0.1s to avoid drift.
+    static func adjusted(_ delay: Double, by delta: Double) -> Double {
+        guard delta.isFinite else { return delay.isFinite ? delay : 0 }
+        let base = delay.isFinite ? delay : 0
+        let value = base + delta
+        guard value.isFinite else { return 0 }
+        let clamped = min(max(value, -limit), limit)
+        return (clamped * 10).rounded() / 10
+    }
+
+    /// "+0.5s" / "-0.3s" / "0.0s" for menus and the HUD.
+    static func label(_ delay: Double) -> String {
+        let value = delay.isFinite ? delay : 0
+        let tenths = Int((value * 10).rounded())
+        if tenths == 0 { return "0.0s" }
+        let sign = tenths > 0 ? "+" : "-"
+        let magnitude = abs(tenths)
+        return String(format: "%@%d.%ds", sign, magnitude / 10, magnitude % 10)
+    }
+
+    /// "延后 0.5 秒" / "提前 1 秒" for menu actions.
+    static func stepTitle(_ delta: Double) -> String {
+        let amount = abs(delta)
+        let number = amount == amount.rounded()
+            ? String(format: "%.0f", amount) : String(format: "%.1f", amount)
+        return "\(delta < 0 ? "提前" : "延后") \(number) 秒"
+    }
+
+    /// Microseconds for `VLCMediaPlayer.currentVideoSubTitleDelay`.
+    static func microseconds(_ delay: Double) -> Int {
+        let value = delay.isFinite ? min(max(delay, -limit), limit) : 0
+        return Int((value * 1_000_000).rounded())
+    }
+}
+
 enum SubtitleParser {
     static func cues(from data: Data, format: String?) -> [SubtitleCue] {
         guard let raw = decode(data) else { return [] }
@@ -57,6 +98,14 @@ enum SubtitleParser {
             }
         }
         return found
+    }
+
+    /// Looks up the cue for `clock` shifted by the user's subtitle delay:
+    /// a positive delay makes subtitles appear later.
+    static func cue(at clock: Double, delay: Double, in cues: [SubtitleCue]) -> SubtitleCue? {
+        guard clock.isFinite else { return nil }
+        let shift = delay.isFinite ? delay : 0
+        return cue(at: clock - shift, in: cues)
     }
 
     private static func decode(_ data: Data) -> String? {

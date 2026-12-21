@@ -7,9 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0369C7660BD3CC5EE65EF390 /* PlaybackMediaInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3A27A74C4A1594B76E56BD1 /* PlaybackMediaInfo.swift */; };
 		053B6A54178D08B5F55A9B96 /* TVServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF427A71D4D3358AAC5BD1CD /* TVServerTests.swift */; };
 		08B214041A63ABCE12DB4D8E /* PosterCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18623A870404890038C1F86 /* PosterCache.swift */; };
 		0F49541AABCD5C32C6DB84ED /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CAC32D987BC1E13D40C5AE2 /* PlayerScreen.swift */; };
+		1352B5C1AE81A117CA2B5A12 /* PlaybackHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1069CD011A7B13785E258EEA /* PlaybackHUD.swift */; };
 		1452EF7E21C86E9C208049B8 /* MovieScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72E9CF67AB6485AD2422C97 /* MovieScanner.swift */; };
 		18013357FC6021EA569280B2 /* CinemaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D635500FBEAD06BC4933A /* CinemaClient.swift */; };
 		186A21C365D5AF7EDB8ABE64 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F22E92BBA545922F352B7DA /* SettingsScreen.swift */; };
@@ -23,17 +25,20 @@
 		3283AED8CCCD54FA2BFE591A /* LibraryBrowseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36599A557F850CE5D458CF59 /* LibraryBrowseTests.swift */; };
 		3D5FB121DD1BA8C6DC848FB3 /* Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 345404C88E20C1A0036430BE /* Connection.swift */; };
 		3DD0AC22C6718382AAABBE2E /* SubtitleOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18C66019069A405B08AC0A07 /* SubtitleOverlay.swift */; };
+		3E3D3BF37E2DBF10B4217EC1 /* ExternalClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FDF52288AAFFDA00093C2BB /* ExternalClient.swift */; };
 		43BEBF1A5A535315BCEA232D /* CinemaCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11CF13EACF89066479414BCD /* CinemaCoordinator.swift */; };
 		478B847CA86C2056B5F08D75 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A3612CEA3A72D661C36380D1 /* Assets.xcassets */; };
 		4915A183A718B95329F1786E /* TVServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947971900DF2096EF6960E15 /* TVServer.swift */; };
 		4FBDEFD2E253E5C961440670 /* ServerMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFDF2BC0FFA13B8200D95C90 /* ServerMetadata.swift */; };
 		58DCD68671B470A85994084E /* LibraryBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BD20A0601592510B2E7DA9D /* LibraryBrowser.swift */; };
+		5B8FE6FBEFAB52E087F15EB2 /* PlaybackStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = C09FCD32912DEED9D28A82C2 /* PlaybackStats.swift */; };
 		5DBBFAD898EB22468F148C0C /* LocalDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 461FB2AEEBF9454FC60F50A6 /* LocalDecoder.swift */; };
 		5EC1FE5C63F4FB9C49A39105 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF190A63919B375CCA41396 /* Library.swift */; };
 		5F80628E6A2F254CEE38090C /* MovieNFO.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7BA484BA2C5588787970DA /* MovieNFO.swift */; };
 		620A8EC16A90BE5D349E00D5 /* MovieName.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59FA7D64F2A6009B83E177E1 /* MovieName.swift */; };
 		64C3F86ECD366DFC46A48EE4 /* SkipMarkers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0B8EF45319AEDCF7EFE73B /* SkipMarkers.swift */; };
 		6878E73BCF7B443EDBA04E11 /* MovieDetailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91C3B9B81028ADF72F68BB68 /* MovieDetailTests.swift */; };
+		6899B428A8E61490CE5D37B3 /* SubtitleStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECD4F943B366029A88731CE7 /* SubtitleStyle.swift */; };
 		6B4E275A5771C98E77D708BA /* ArtworkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 995FDFE295B77174383A1640 /* ArtworkStore.swift */; };
 		71D9B12F7D0741B614307317 /* Subtitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BB525F3D6207C5A8D4F393B /* Subtitle.swift */; };
 		7282DD4978403150B6A6C8D1 /* MovieMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D2B966A1F802F623EF8C0E5 /* MovieMetadata.swift */; };
@@ -41,14 +46,17 @@
 		7D64701C6B8C2E2EECFCFE75 /* TVVLCKit-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3927DBC0782FFD7BA6326918 /* TVVLCKit-LICENSE.txt */; };
 		81AE776E762EC6A61C18F998 /* ProfilePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32CB2BF1E5149F265CC4C907 /* ProfilePickerView.swift */; };
 		851133F5F7D66BB350ACCD25 /* OriginalStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2E41BB2DDCFEC54224F7A41 /* OriginalStream.swift */; };
+		87A53480F8E66BCED1312FF0 /* NetworkMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61E827CB2377D9A89070FE92 /* NetworkMeter.swift */; };
 		9A6532E4FAED34A4B4A52946 /* TVVLCKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = DF1A6FCE98C435BDE9D256AD /* TVVLCKit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A28AE85C2F0D184286AB659F /* PlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05D205B582DF5707D5CE1D6 /* PlaybackTests.swift */; };
 		A2B7BEDF9D7BD8234E3619F6 /* LibraryCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 509808B21771E4619B41413F /* LibraryCache.swift */; };
+		A41C903A9EE3AEDB7114215D /* ExternalSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62412BF756D287F03581B117 /* ExternalSourcesView.swift */; };
 		A47EB81EF937EB3290A6D935 /* CinemaHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9BE196A62905C1ADF836DDB /* CinemaHome.swift */; };
 		B7C35D6BDC228A1E5D52ECF4 /* SubtitleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBDFB29B2001A9BB2C022751 /* SubtitleTests.swift */; };
 		BBF91D7C8706ECA0FDA3C71A /* MovieGenres.swift in Sources */ = {isa = PBXBuildFile; fileRef = 999014535291F5340D76DB64 /* MovieGenres.swift */; };
 		BC2E098B5792C37B7B6ABEF6 /* Contracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCEF93D86DDF5965F692B08 /* Contracts.swift */; };
 		BE3A16116D2E7A7087429F54 /* CatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AFC039229DA67F2F00C2F3B /* CatalogTests.swift */; };
+		C3E26DFB3B8CF13B720B71B0 /* ExperienceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB6687A6BD3D59F15A7BD10 /* ExperienceTests.swift */; };
 		D38C9FB0DCE458BB147B70EC /* SubtitleService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF32D083FEAAF7FEE44653E5 /* SubtitleService.swift */; };
 		DBFB366BB7E06749BD3317A9 /* tracks.mkv in Resources */ = {isa = PBXBuildFile; fileRef = F0B18A0F2D0B5C64E3ED2168 /* tracks.mkv */; };
 		DDD8723B520F222908268825 /* CinemaSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08B10C92C2349958BF3FCBF4 /* CinemaSyncTests.swift */; };
@@ -86,6 +94,7 @@
 		08B10C92C2349958BF3FCBF4 /* CinemaSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaSyncTests.swift; sourceTree = "<group>"; };
 		0B7BA484BA2C5588787970DA /* MovieNFO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieNFO.swift; sourceTree = "<group>"; };
 		0DF190A63919B375CCA41396 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
+		1069CD011A7B13785E258EEA /* PlaybackHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackHUD.swift; sourceTree = "<group>"; };
 		11CF13EACF89066479414BCD /* CinemaCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaCoordinator.swift; sourceTree = "<group>"; };
 		18C66019069A405B08AC0A07 /* SubtitleOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleOverlay.swift; sourceTree = "<group>"; };
 		1F0D635500FBEAD06BC4933A /* CinemaClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaClient.swift; sourceTree = "<group>"; };
@@ -108,6 +117,9 @@
 		5A0B8EF45319AEDCF7EFE73B /* SkipMarkers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkipMarkers.swift; sourceTree = "<group>"; };
 		5CAC32D987BC1E13D40C5AE2 /* PlayerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreen.swift; sourceTree = "<group>"; };
 		5E6DDEF451D724F7B0D1EDC9 /* MovieRecommendations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieRecommendations.swift; sourceTree = "<group>"; };
+		5FDF52288AAFFDA00093C2BB /* ExternalClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalClient.swift; sourceTree = "<group>"; };
+		61E827CB2377D9A89070FE92 /* NetworkMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMeter.swift; sourceTree = "<group>"; };
+		62412BF756D287F03581B117 /* ExternalSourcesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalSourcesView.swift; sourceTree = "<group>"; };
 		6D2B966A1F802F623EF8C0E5 /* MovieMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieMetadata.swift; sourceTree = "<group>"; };
 		91C3B9B81028ADF72F68BB68 /* MovieDetailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieDetailTests.swift; sourceTree = "<group>"; };
 		947971900DF2096EF6960E15 /* TVServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVServer.swift; sourceTree = "<group>"; };
@@ -116,18 +128,22 @@
 		999014535291F5340D76DB64 /* MovieGenres.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieGenres.swift; sourceTree = "<group>"; };
 		9AFC039229DA67F2F00C2F3B /* CatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogTests.swift; sourceTree = "<group>"; };
 		9C930012E364C3159FEC4802 /* XingxunTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XingxunTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9EB6687A6BD3D59F15A7BD10 /* ExperienceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperienceTests.swift; sourceTree = "<group>"; };
 		A18623A870404890038C1F86 /* PosterCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterCache.swift; sourceTree = "<group>"; };
 		A3612CEA3A72D661C36380D1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A81DC9FC9F3030A0F0158D32 /* LocalPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalPlayerView.swift; sourceTree = "<group>"; };
 		BE7CFDC574F6E165ADFFD622 /* CinemaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaApp.swift; sourceTree = "<group>"; };
 		C05D205B582DF5707D5CE1D6 /* PlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackTests.swift; sourceTree = "<group>"; };
+		C09FCD32912DEED9D28A82C2 /* PlaybackStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStats.swift; sourceTree = "<group>"; };
 		C2E41BB2DDCFEC54224F7A41 /* OriginalStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OriginalStream.swift; sourceTree = "<group>"; };
+		C3A27A74C4A1594B76E56BD1 /* PlaybackMediaInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackMediaInfo.swift; sourceTree = "<group>"; };
 		C9BE196A62905C1ADF836DDB /* CinemaHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaHome.swift; sourceTree = "<group>"; };
 		CF32D083FEAAF7FEE44653E5 /* SubtitleService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleService.swift; sourceTree = "<group>"; };
 		CFDF2BC0FFA13B8200D95C90 /* ServerMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerMetadata.swift; sourceTree = "<group>"; };
 		D6E1BD80EB81DE4BA8A342CF /* MovieAsset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieAsset.swift; sourceTree = "<group>"; };
 		DF1A6FCE98C435BDE9D256AD /* TVVLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TVVLCKit.xcframework; path = ".build/TVVLCKit-binary/TVVLCKit.xcframework"; sourceTree = "<group>"; };
 		EBDFB29B2001A9BB2C022751 /* SubtitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleTests.swift; sourceTree = "<group>"; };
+		ECD4F943B366029A88731CE7 /* SubtitleStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleStyle.swift; sourceTree = "<group>"; };
 		EF427A71D4D3358AAC5BD1CD /* TVServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVServerTests.swift; sourceTree = "<group>"; };
 		F0B18A0F2D0B5C64E3ED2168 /* tracks.mkv */ = {isa = PBXFileReference; path = tracks.mkv; sourceTree = "<group>"; };
 		F45691EFC00E7C8DD560D389 /* MovieDetailScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieDetailScreen.swift; sourceTree = "<group>"; };
@@ -180,15 +196,18 @@
 				BE7CFDC574F6E165ADFFD622 /* CinemaApp.swift */,
 				11CF13EACF89066479414BCD /* CinemaCoordinator.swift */,
 				C9BE196A62905C1ADF836DDB /* CinemaHome.swift */,
+				62412BF756D287F03581B117 /* ExternalSourcesView.swift */,
 				0DF190A63919B375CCA41396 /* Library.swift */,
 				2BD20A0601592510B2E7DA9D /* LibraryBrowser.swift */,
 				509808B21771E4619B41413F /* LibraryCache.swift */,
 				A81DC9FC9F3030A0F0158D32 /* LocalPlayerView.swift */,
 				F45691EFC00E7C8DD560D389 /* MovieDetailScreen.swift */,
+				1069CD011A7B13785E258EEA /* PlaybackHUD.swift */,
 				5CAC32D987BC1E13D40C5AE2 /* PlayerScreen.swift */,
 				32CB2BF1E5149F265CC4C907 /* ProfilePickerView.swift */,
 				2F22E92BBA545922F352B7DA /* SettingsScreen.swift */,
 				18C66019069A405B08AC0A07 /* SubtitleOverlay.swift */,
+				ECD4F943B366029A88731CE7 /* SubtitleStyle.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -219,7 +238,10 @@
 				96FC106CDE9B1561B8191B8C /* LoopbackHTTP.swift */,
 				D6E1BD80EB81DE4BA8A342CF /* MovieAsset.swift */,
 				428ECA5B0A6682EFACECFEA3 /* MovieHLS.swift */,
+				61E827CB2377D9A89070FE92 /* NetworkMeter.swift */,
 				C2E41BB2DDCFEC54224F7A41 /* OriginalStream.swift */,
+				C3A27A74C4A1594B76E56BD1 /* PlaybackMediaInfo.swift */,
+				C09FCD32912DEED9D28A82C2 /* PlaybackStats.swift */,
 				5A0B8EF45319AEDCF7EFE73B /* SkipMarkers.swift */,
 				2BB525F3D6207C5A8D4F393B /* Subtitle.swift */,
 				CF32D083FEAAF7FEE44653E5 /* SubtitleService.swift */,
@@ -241,6 +263,7 @@
 			isa = PBXGroup;
 			children = (
 				1F0D635500FBEAD06BC4933A /* CinemaClient.swift */,
+				5FDF52288AAFFDA00093C2BB /* ExternalClient.swift */,
 				A18623A870404890038C1F86 /* PosterCache.swift */,
 				947971900DF2096EF6960E15 /* TVServer.swift */,
 			);
@@ -273,6 +296,7 @@
 				9AFC039229DA67F2F00C2F3B /* CatalogTests.swift */,
 				5842216E0133F870C22D451D /* CinemaServerTests.swift */,
 				08B10C92C2349958BF3FCBF4 /* CinemaSyncTests.swift */,
+				9EB6687A6BD3D59F15A7BD10 /* ExperienceTests.swift */,
 				36599A557F850CE5D458CF59 /* LibraryBrowseTests.swift */,
 				4D05CAA6606A6D7232A80D88 /* LibraryTests.swift */,
 				91C3B9B81028ADF72F68BB68 /* MovieDetailTests.swift */,
@@ -404,6 +428,8 @@
 				A47EB81EF937EB3290A6D935 /* CinemaHome.swift in Sources */,
 				3D5FB121DD1BA8C6DC848FB3 /* Connection.swift in Sources */,
 				BC2E098B5792C37B7B6ABEF6 /* Contracts.swift in Sources */,
+				3E3D3BF37E2DBF10B4217EC1 /* ExternalClient.swift in Sources */,
+				A41C903A9EE3AEDB7114215D /* ExternalSourcesView.swift in Sources */,
 				5EC1FE5C63F4FB9C49A39105 /* Library.swift in Sources */,
 				79BC46A5C452A78B63654008 /* LibraryBrowse.swift in Sources */,
 				58DCD68671B470A85994084E /* LibraryBrowser.swift in Sources */,
@@ -420,7 +446,11 @@
 				620A8EC16A90BE5D349E00D5 /* MovieName.swift in Sources */,
 				188EF9087C7CECE162D06FAB /* MovieRecommendations.swift in Sources */,
 				1452EF7E21C86E9C208049B8 /* MovieScanner.swift in Sources */,
+				87A53480F8E66BCED1312FF0 /* NetworkMeter.swift in Sources */,
 				851133F5F7D66BB350ACCD25 /* OriginalStream.swift in Sources */,
+				1352B5C1AE81A117CA2B5A12 /* PlaybackHUD.swift in Sources */,
+				0369C7660BD3CC5EE65EF390 /* PlaybackMediaInfo.swift in Sources */,
+				5B8FE6FBEFAB52E087F15EB2 /* PlaybackStats.swift in Sources */,
 				0F49541AABCD5C32C6DB84ED /* PlayerScreen.swift in Sources */,
 				08B214041A63ABCE12DB4D8E /* PosterCache.swift in Sources */,
 				81AE776E762EC6A61C18F998 /* ProfilePickerView.swift in Sources */,
@@ -430,6 +460,7 @@
 				71D9B12F7D0741B614307317 /* Subtitle.swift in Sources */,
 				3DD0AC22C6718382AAABBE2E /* SubtitleOverlay.swift in Sources */,
 				D38C9FB0DCE458BB147B70EC /* SubtitleService.swift in Sources */,
+				6899B428A8E61490CE5D37B3 /* SubtitleStyle.swift in Sources */,
 				4915A183A718B95329F1786E /* TVServer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -441,6 +472,7 @@
 				BE3A16116D2E7A7087429F54 /* CatalogTests.swift in Sources */,
 				289A69EDF61E9EA9D6CAD1E9 /* CinemaServerTests.swift in Sources */,
 				DDD8723B520F222908268825 /* CinemaSyncTests.swift in Sources */,
+				C3E26DFB3B8CF13B720B71B0 /* ExperienceTests.swift in Sources */,
 				3283AED8CCCD54FA2BFE591A /* LibraryBrowseTests.swift in Sources */,
 				EF8D455069526500FE97F16F /* LibraryTests.swift in Sources */,
 				6878E73BCF7B443EDBA04E11 /* MovieDetailTests.swift in Sources */,

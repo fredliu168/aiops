@@ -28,9 +28,15 @@ final class LocalDecoder: ObservableObject {
     @Published private(set) var audioID: Int32 = -1
     @Published private(set) var subtitleID: Int32 = -1
     @Published private(set) var ended = false
+    /// VLCAudio.passthrough: ask the audio output to pass multichannel
+    /// bitstreams through when the device/receiver supports them.
+    @Published private(set) var audioPassthrough: Bool
+    /// Current embedded subtitle delay in seconds (positive = later).
+    private(set) var subtitleDelay: Double = 0
     private let source: OriginalStream
     private let engine: VLCMediaPlayer
     var hasVideo: Bool { engine.hasVideoOut }
+    var videoSize: CGSize { engine.videoSize }
     private var monitor: Task<Void, Never>?
     private var pendingSeek: Double?
     private(set) var chapterMarkers: SkipMarkers?
@@ -59,13 +65,15 @@ final class LocalDecoder: ObservableObject {
     private var onFailure: (() -> Void)?
     private var onCheckpoint: ((Double, Double) -> Void)?
 
-    init(stream: any MovieStream, container: String, start: Double, autoplay: Bool) async throws {
+    init(stream: any MovieStream, container: String, start: Double, autoplay: Bool,
+         audioPassthrough: Bool = true) async throws {
         source = try OriginalStream(stream: stream, container: container)
         let url = try await source.start()
         try Task.checkCancellation()
         elapsed = start
         pendingSeek = start > 0 ? start : nil
         paused = !autoplay
+        self.audioPassthrough = audioPassthrough
         engine = VLCMediaPlayer(options: ["--codec=videotoolbox,avcodec,all", "--no-video-title-show"])
         let media = VLCMedia(url: url)
         media.addOption(":network-caching=1600")
@@ -73,6 +81,9 @@ final class LocalDecoder: ObservableObject {
         surface.backgroundColor = .black
         engine.drawable = surface
         engine.media = media
+        // passthrough only takes effect once the audio output exists; re-apply
+        // in begin() in case VLC creates it lazily.
+        engine.audio?.passthrough = audioPassthrough
     }
 
     func begin(checkpoint: @escaping (Double, Double) -> Void, failure: @escaping () -> Void) {
@@ -80,6 +91,8 @@ final class LocalDecoder: ObservableObject {
         onCheckpoint = checkpoint
         onFailure = failure
         lastProgress = Date()
+        engine.audio?.passthrough = audioPassthrough
+        engine.currentVideoSubTitleDelay = SubtitleTiming.microseconds(subtitleDelay)
         engine.play()
         monitor = Task { [weak self] in
             while !Task.isCancelled {
@@ -172,6 +185,21 @@ final class LocalDecoder: ObservableObject {
         subtitleChosen = true
         subtitleID = id
         engine.currentVideoSubTitleIndex = max(-1, id)
+    }
+
+    /// Multichannel passthrough toggle. VLC keeps decoding itself when the
+    /// receiver cannot accept the bitstream.
+    func setAudioPassthrough(_ enabled: Bool) {
+        audioPassthrough = enabled
+        engine.audio?.passthrough = enabled
+    }
+
+    /// Applies the user's subtitle offset to VLC's embedded subtitle renderer
+    /// (`currentVideoSubTitleDelay`, microseconds; positive = later).
+    func setSubtitleDelay(_ delay: Double) {
+        let applied = delay.isFinite ? min(max(delay, -SubtitleTiming.limit), SubtitleTiming.limit) : 0
+        subtitleDelay = applied
+        engine.currentVideoSubTitleDelay = SubtitleTiming.microseconds(applied)
     }
 
     func stop() {

@@ -31,6 +31,7 @@ mod authorization;
 mod cinema;
 mod dashboard;
 mod browser_proxy;
+mod external;
 mod mcp;
 mod playground;
 mod terminal;
@@ -130,6 +131,9 @@ async fn call(
         match serde_json::from_slice::<Operation>(&plain) {
             Ok(Operation::Admin { request }) => authorization::handle(&app.db, request).await,
             Ok(Operation::Cinema { request }) => cinema::handle(&app.db, request).await,
+            Ok(Operation::External { request }) => {
+                external::handle(&app.db, &app.secret, request).await
+            }
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
             Ok(Operation::Terminal) => open_terminal(&app),
@@ -255,6 +259,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 enum Operation {
     Admin { request: authorization::Request },
     Cinema { request: cinema::Request },
+    External { request: external::Request },
     Browse { url: String },
     BrowserProxyTickets { count: u8 },
     BrowserProxy { host: String, port: u16 },
@@ -613,9 +618,11 @@ async fn binary(
                         .headers_mut()
                         .insert("x-video-hls", header::HeaderValue::from_static("1"));
                 }
-                let probe_file = if video_hls && probe && offset == 0 {
+                // Probe any supported video file, not just MKV HLS sources: the
+                // native player also needs codec/HDR/audio headers from ffprobe.
+                let probe_file = if probe && offset == 0 && video::is_video(path) {
                     f.rewind()?;
-                    Some((f, mkv))
+                    Some((f, video::is_mkv(path)))
                 } else {
                     None
                 };
@@ -627,7 +634,7 @@ async fn binary(
     match result {
         Ok(Ok((mut response, probe_file))) => {
             if let Some((file, mkv)) = probe_file {
-                if let Some(info) = video::video_metadata(file, mkv).await {
+                if let Some(info) = video::video_metadata(file, mkv, video_hls).await {
                     response.headers_mut().extend(info);
                 } else if mkv {
                     response.headers_mut().remove("x-video-hls");
@@ -678,6 +685,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         }
         Operation::Admin { .. }
         | Operation::Cinema { .. }
+        | Operation::External { .. }
         | Operation::Thumbnail { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
@@ -715,6 +723,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         | Operation::Home { .. }
         | Operation::Admin { .. }
         | Operation::Cinema { .. }
+        | Operation::External { .. }
         | Operation::Thumbnail { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
@@ -1696,6 +1705,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::query("CREATE TABLE IF NOT EXISTS transfer_history(rid TEXT PRIMARY KEY, record TEXT NOT NULL, updated INTEGER NOT NULL)").execute(&db).await?;
     authorization::initialize(&db).await?;
     cinema::initialize(&db).await?;
+    external::initialize(&db).await?;
     playground::initialize(&db).await?;
     mcp::init(&db).await?;
     let app = Arc::new(App {

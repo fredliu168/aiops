@@ -88,6 +88,17 @@ struct Connection: Codable, Equatable, Sendable {
         guard let url = URL(string: address) else { throw TVMessage("请填写星巡服务器的完整 HTTPS 地址。") }
         return try TVServer(endpoint: url, key: key, certificateSHA256: certificateSHA256)
     }
+
+    /// A reader scoped to one SMB/WebDAV source on this server. It reuses the
+    /// same address, connection key, certificate pin and session settings as
+    /// the hub client; the source id travels only inside encrypted requests.
+    /// `folder` is intentionally ignored: the server applies the source's own
+    /// `root` to external paths.
+    func externalServer(_ sourceID: String) throws -> TVServer {
+        guard let url = URL(string: address) else { throw TVMessage("请填写星巡服务器的完整 HTTPS 地址。") }
+        return try TVServer(endpoint: url, key: key, certificateSHA256: certificateSHA256,
+                            externalSourceID: sourceID)
+    }
 }
 
 struct TVMessage: LocalizedError {

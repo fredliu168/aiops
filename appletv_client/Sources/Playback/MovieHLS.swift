@@ -10,6 +10,10 @@ final class MovieHLSServer: @unchecked Sendable {
     static let maxDurationMs = 7 * 24 * 3600 * 1000
     static let preferredMaxHeight = 480
     private static let allowedHeights = [240, 360, 480, 720, 1080, 1440]
+    /// Target max video bitrate (kbps) the server uses for each transcode height.
+    private static let targetBitrates: [Int: Int] = [
+        240: 400, 360: 750, 480: 1200, 720: 2400, 1080: 4500, 1440: 8000,
+    ]
 
     private let http: LoopbackHTTP
     private let durationMs: Int
@@ -26,6 +30,14 @@ final class MovieHLSServer: @unchecked Sendable {
     static func preferredHeight(shortSide: Int) -> Int {
         let heights = availableHeights(shortSide: shortSide)
         return heights.first { $0 <= preferredMaxHeight } ?? heights.last ?? 240
+    }
+
+    /// Target max video bitrate (kbps) the server caps a transcode stream at.
+    /// Unknown heights fall back to the next lower known tier.
+    static func targetBitrateKbps(height: Int) -> Int? {
+        if let exact = targetBitrates[height] { return exact }
+        guard let nearest = targetBitrates.keys.filter({ $0 <= height }).max() else { return nil }
+        return targetBitrates[nearest]
     }
 
     init(segments: any VideoSegmentSource, height requestedHeight: Int? = nil) throws {

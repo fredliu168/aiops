@@ -17,6 +17,38 @@ struct LocalPlayerView: View {
     let qualities: [PlaybackQuality]
     let select: (PlaybackQuality) -> Void
     let close: () -> Void
+    @Binding var subtitleSize: Double
+    @Binding var subtitleColor: String
+    @Binding var subtitlePosition: String
+    @Binding var subtitleDelay: Double
+    @Binding var audioPassthrough: Bool
+    @Binding var showStats: Bool
+
+    /// New subtitle/audio/HUD bindings are optional so existing callers (and
+    /// tests) that only pass the original arguments keep the old appearance.
+    init(decoder: LocalDecoder, title: String, cues: [SubtitleCue],
+         captionsEnabled: Binding<Bool>, qualities: [PlaybackQuality],
+         select: @escaping (PlaybackQuality) -> Void, close: @escaping () -> Void,
+         subtitleSize: Binding<Double> = .constant(Double(SubtitleSizeOption.standard.fontSize)),
+         subtitleColor: Binding<String> = .constant(SubtitleColorOption.white.rawValue),
+         subtitlePosition: Binding<String> = .constant(SubtitlePositionOption.medium.rawValue),
+         subtitleDelay: Binding<Double> = .constant(0),
+         audioPassthrough: Binding<Bool> = .constant(true),
+         showStats: Binding<Bool> = .constant(false)) {
+        self.decoder = decoder
+        self.title = title
+        self.cues = cues
+        self.qualities = qualities
+        self.select = select
+        self.close = close
+        _captionsEnabled = captionsEnabled
+        _subtitleSize = subtitleSize
+        _subtitleColor = subtitleColor
+        _subtitlePosition = subtitlePosition
+        _subtitleDelay = subtitleDelay
+        _audioPassthrough = audioPassthrough
+        _showStats = showStats
+    }
 
     private enum Control { case timeline, playback }
     @FocusState private var focus: Control?
@@ -26,13 +58,19 @@ struct LocalPlayerView: View {
     @State private var lastMove = Date.distantPast
     @State private var repeatCount = 0
 
+    private var resolvedSize: SubtitleSizeOption { .resolve(subtitleSize) }
+    private var resolvedColor: SubtitleColorOption { .resolve(subtitleColor) }
+    private var resolvedPosition: SubtitlePositionOption { .resolve(subtitlePosition) }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             VideoSurface(view: decoder.surface)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea()
             if decoder.subtitleID == -2 && captionsEnabled {
-                SubtitleOverlay(clock: { decoder.elapsed }, cues: cues)
-                    .padding(.bottom, visible ? 155 : 0)
+                SubtitleOverlay(clock: { decoder.elapsed }, cues: cues,
+                                size: resolvedSize, color: resolvedColor,
+                                position: resolvedPosition, delay: subtitleDelay,
+                                extraBottom: visible ? 155 : 0)
             }
             if decoder.buffering {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -47,13 +85,7 @@ struct LocalPlayerView: View {
                 HStack(spacing: 35) {
                     Button(decoder.paused ? "继续" : "暂停") { toggle() }
                         .focused($focus, equals: .playback)
-                    Menu("音轨") {
-                        ForEach(decoder.audio) { track in
-                            Button { decoder.selectAudio(track.id) } label: {
-                                option(track.title, selected: track.id == decoder.audioID)
-                            }
-                        }
-                    }.disabled(decoder.audio.isEmpty)
+                    audioMenu
                     Menu("字幕") {
                         Button { setSubtitle(-1) } label: { option("关闭", selected: decoder.subtitleID == -1) }
                         if !cues.isEmpty {
@@ -65,6 +97,8 @@ struct LocalPlayerView: View {
                             }
                         }
                     }
+                    subtitleStyleMenu
+                    subtitleTimingMenu
                     if qualities.count > 1 {
                         Menu("清晰度") {
                             ForEach(qualities) { quality in
@@ -73,6 +107,10 @@ struct LocalPlayerView: View {
                                 }
                             }
                         }
+                    }
+                    Button(showStats ? "隐藏信息" : "播放信息") {
+                        showStats.toggle()
+                        reveal()
                     }
                     Button("返回") { close() }
                 }.font(.callout)
@@ -94,9 +132,98 @@ struct LocalPlayerView: View {
             if !captionsEnabled { decoder.selectSubtitle(-1, automatic: true) }
             else if !empty { decoder.selectSubtitle(-2, automatic: true) }
         }
+        .onChange(of: subtitleDelay, initial: true) { _, delay in
+            decoder.setSubtitleDelay(delay)
+        }
+        .onChange(of: audioPassthrough, initial: true) { _, enabled in
+            decoder.setAudioPassthrough(enabled)
+        }
         .task(id: interaction) {
             try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled && onTimeline && !decoder.paused { visible = false }
+        }
+    }
+
+    /// Audio tracks plus the VLC multichannel passthrough switch. The binding
+    /// persists `cinema.audioPassthrough`; VLC falls back to its own decoding
+    /// when the receiver cannot accept the bitstream.
+    private var audioMenu: some View {
+        Menu("音轨") {
+            ForEach(decoder.audio) { track in
+                Button { decoder.selectAudio(track.id) } label: {
+                    option(track.title, selected: track.id == decoder.audioID)
+                }
+            }
+            Divider()
+            Button {
+                let enabled = !audioPassthrough
+                audioPassthrough = enabled
+                decoder.setAudioPassthrough(enabled)
+                reveal()
+            } label: {
+                option("多声道直通", selected: audioPassthrough)
+            }
+        }.disabled(decoder.audio.isEmpty)
+    }
+
+    /// Styling applies to the self-drawn sidecar/online subtitle layer; VLC
+    /// renders embedded tracks with its own font, colour and margin.
+    private var subtitleStyleMenu: some View {
+        Menu("字幕样式") {
+            Section("大小") {
+                ForEach(SubtitleSizeOption.allCases) { preset in
+                    Button {
+                        subtitleSize = preset.fontSize
+                        reveal()
+                    } label: {
+                        option(preset.title, selected: resolvedSize == preset)
+                    }
+                }
+            }
+            Section("颜色") {
+                ForEach(SubtitleColorOption.allCases) { preset in
+                    Button {
+                        subtitleColor = preset.rawValue
+                        reveal()
+                    } label: {
+                        option(preset.title, selected: resolvedColor == preset)
+                    }
+                }
+            }
+            Section("位置") {
+                ForEach(SubtitlePositionOption.allCases) { preset in
+                    Button {
+                        subtitlePosition = preset.rawValue
+                        reveal()
+                    } label: {
+                        option(preset.title, selected: resolvedPosition == preset)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Time offset applies immediately to the overlay and to VLC's embedded
+    /// subtitle renderer via `decoder.setSubtitleDelay`.
+    private var subtitleTimingMenu: some View {
+        Menu("字幕时间") {
+            Section {
+                Button("当前偏移 \(SubtitleTiming.label(subtitleDelay))") {}.disabled(true)
+                ForEach(SubtitleTiming.menuSteps, id: \.self) { step in
+                    Button {
+                        subtitleDelay = SubtitleTiming.adjusted(subtitleDelay, by: step)
+                        reveal()
+                    } label: {
+                        Text(SubtitleTiming.stepTitle(step))
+                    }
+                }
+                Button {
+                    subtitleDelay = 0
+                    reveal()
+                } label: {
+                    option("重置偏移", selected: abs(subtitleDelay) < 0.0001)
+                }
+            }
         }
     }
 

@@ -1,24 +1,40 @@
 //! Authenticated TCP forwarding for the desktop's local WebKit browser.
 use super::*;
 use std::sync::LazyLock;
-use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpStream, sync::Semaphore, time::{timeout, sleep}};
-static TICKETS: LazyLock<Mutex<HashMap<String, (Instant, Option<(String, u16)>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    sync::Semaphore,
+    time::{sleep, timeout},
+};
+static TICKETS: LazyLock<Mutex<HashMap<String, (Instant, Option<(String, u16)>)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static SLOTS: Semaphore = Semaphore::const_new(128);
 const TTL: Duration = Duration::from_secs(30);
 const PROTOCOL: &str = "tcp.aesgcm.v1";
 
 fn validate_target(host: &str, port: u16) -> io::Result<()> {
-    if host.is_empty() || host.len() > 253 || port == 0 || host.chars().any(|c| !(c.is_ascii_alphanumeric() || ".:-_".contains(c))) {
+    if host.is_empty()
+        || host.len() > 253
+        || port == 0
+        || host
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || ".:-_".contains(c)))
+    {
         return Err(io::Error::other("无效的代理目标地址"));
     }
     Ok(())
 }
 
 fn issue(count: usize, target: Option<(String, u16)>) -> io::Result<Vec<String>> {
-    if !(1..=32).contains(&count) { return Err(io::Error::other("无效的代理票据数量")); }
+    if !(1..=32).contains(&count) {
+        return Err(io::Error::other("无效的代理票据数量"));
+    }
     let mut tickets = TICKETS.lock().unwrap();
     tickets.retain(|_, (created, _)| created.elapsed() < TTL);
-    if tickets.len() + count > 256 { return Err(io::Error::other("代理连接请求过多")); }
+    if tickets.len() + count > 256 {
+        return Err(io::Error::other("代理连接请求过多"));
+    }
     let mut sessions = Vec::with_capacity(count);
     for _ in 0..count {
         let id = random_id();
@@ -34,33 +50,64 @@ pub(super) fn ticket(host: String, port: u16) -> io::Result<Value> {
 }
 
 pub(super) fn batch(count: u8) -> io::Result<Value> {
-    Ok(json!({"sessions": issue(count.into(), None)?, "ttl_seconds": TTL.as_secs(), "protocol": "tcp.aesgcm.v2"}))
+    Ok(
+        json!({"sessions": issue(count.into(), None)?, "ttl_seconds": TTL.as_secs(), "protocol": "tcp.aesgcm.v2"}),
+    )
 }
 
 #[derive(Deserialize)]
-struct Target { host: String, port: u16 }
+struct Target {
+    host: String,
+    port: u16,
+}
 
-pub(super) async fn connect(State(app): State<Shared>, Query(params): Query<HashMap<String,String>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if origin != format!("https://{host}") && origin != format!("http://{host}") { return StatusCode::FORBIDDEN.into_response(); }
-    let protocol = match headers.get(header::SEC_WEBSOCKET_PROTOCOL).and_then(|v| v.to_str().ok()) {
+pub(super) async fn connect(
+    State(app): State<Shared>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if origin != format!("https://{host}") && origin != format!("http://{host}") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let protocol = match headers
+        .get(header::SEC_WEBSOCKET_PROTOCOL)
+        .and_then(|v| v.to_str().ok())
+    {
         Some(PROTOCOL) => PROTOCOL,
         Some("tcp.aesgcm.v2") => "tcp.aesgcm.v2",
         _ => return StatusCode::BAD_REQUEST.into_response(),
     };
-    let Some(ticket) = params.get("s") else { return StatusCode::GONE.into_response(); };
+    let Some(ticket) = params.get("s") else {
+        return StatusCode::GONE.into_response();
+    };
     let entry = {
         let mut tickets = TICKETS.lock().unwrap();
         if let Some((_, target)) = tickets.get(ticket) {
-            if target.is_none() != (protocol == "tcp.aesgcm.v2") { return StatusCode::BAD_REQUEST.into_response(); }
+            if target.is_none() != (protocol == "tcp.aesgcm.v2") {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
         }
         tickets.remove(ticket)
     };
-    let Some((created, target)) = entry else { return StatusCode::GONE.into_response(); };
-    if created.elapsed() >= TTL { return StatusCode::GONE.into_response(); }
-    let Ok(slot) = SLOTS.try_acquire() else { return StatusCode::TOO_MANY_REQUESTS.into_response(); };
-    let mut salt = [0;32];
+    let Some((created, target)) = entry else {
+        return StatusCode::GONE.into_response();
+    };
+    if created.elapsed() >= TTL {
+        return StatusCode::GONE.into_response();
+    }
+    let Ok(slot) = SLOTS.try_acquire() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let mut salt = [0; 32];
     hex::decode_to_slice(ticket, &mut salt).expect("issued ticket");
     let mut outgoing = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/proxy/s2c");
     let mut incoming = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/proxy/c2s");
@@ -122,9 +169,11 @@ mod tests {
     use super::*;
     #[test]
     fn validates_targets() {
-        assert!(ticket("example.com".into(),443).is_ok());
-        assert!(ticket("::1".into(),80).is_ok());
-        for host in ["", "host/path", "host@evil", "host\r\n"] { assert!(ticket(host.into(),443).is_err()); }
-        assert!(ticket("example.com".into(),0).is_err());
+        assert!(ticket("example.com".into(), 443).is_ok());
+        assert!(ticket("::1".into(), 80).is_ok());
+        for host in ["", "host/path", "host@evil", "host\r\n"] {
+            assert!(ticket(host.into(), 443).is_err());
+        }
+        assert!(ticket("example.com".into(), 0).is_err());
     }
 }

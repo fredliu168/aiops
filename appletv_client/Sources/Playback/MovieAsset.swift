@@ -7,10 +7,31 @@ import UniformTypeIdentifiers
 /// directly on Apple TV (for example HEVC tag `hev1` or DTS-HD audio).
 enum DirectPlaybackPolicy {
     private static let hints = ["HEVC", "H265", "H.265", "X265", "DTS", "TRUEHD", "HEV1"]
+    /// Containers AVPlayer can open directly from the byte-range stream.
+    static let systemContainers: Set<String> = ["mp4", "mov", "m4v"]
 
     static func prefersLocalDecoder(path: String) -> Bool {
         let name = (path as NSString).lastPathComponent.uppercased()
         return hints.contains { name.contains($0) }
+    }
+
+    /// HDR10 / HDR10+ / HLG / Dolby Vision in a native container with audio the
+    /// system player can decode: prefer AVPlayer even when the file name hints
+    /// (HEVC/H265/DTS…) would otherwise choose the local decoder. DTS, TrueHD
+    /// and other non-native audio keep the local decoder as before.
+    static func useSystemForHDR(container: String, media: PlaybackMediaInfo?, path: String) -> Bool {
+        let ext = container.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard systemContainers.contains(ext), let media, media.isHDR else { return false }
+        return media.nativeAudioCompatible
+    }
+
+    /// The container/hint decision used by CinemaSession before the container
+    /// probe runs. Non-HDR files behave exactly as before.
+    static func useLocalDecoder(container: String, media: PlaybackMediaInfo?, path: String) -> Bool {
+        let ext = container.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if ext == "mkv" { return true }
+        guard prefersLocalDecoder(path: path) else { return false }
+        return !useSystemForHDR(container: container, media: media, path: path)
     }
 }
 
@@ -78,12 +99,15 @@ final class MovieAsset {
         return false
     }
 
-    private static func fourCC(_ value: String) -> FourCharCode {
+    static func fourCC(_ value: String) -> FourCharCode {
         value.utf8.reduce(0) { ($0 << 8) | FourCharCode($1) }
     }
 
-    private static let supportedVideo: Set<FourCharCode> = [
-        fourCC("avc1"), fourCC("avc3"), fourCC("hvc1"), fourCC("mp4v")
+    /// `dvh1`/`dvhe` carry Dolby Vision in MP4/MOV; the container probe must not
+    /// reject them outright. Profiles that still cannot be rendered fall back
+    /// through the existing quality path.
+    static let supportedVideo: Set<FourCharCode> = [
+        fourCC("avc1"), fourCC("avc3"), fourCC("hvc1"), fourCC("dvh1"), fourCC("dvhe"), fourCC("mp4v")
     ]
     private static let supportedAudio: Set<FourCharCode> = [
         fourCC("mp4a"), fourCC("alac"), fourCC("ac-3"), fourCC("ec-3"),

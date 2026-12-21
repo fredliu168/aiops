@@ -29,13 +29,7 @@ pub struct Pty {
 }
 
 /// Fork a shell on a new pseudo terminal and return the master fd plus child pid.
-pub fn spawn(
-    cols: u16,
-    rows: u16,
-    cwd: &Path,
-    home: &Path,
-    shell: &str,
-) -> io::Result<Pty> {
+pub fn spawn(cols: u16, rows: u16, cwd: &Path, home: &Path, shell: &str) -> io::Result<Pty> {
     let winsize = Winsize {
         ws_row: rows.max(1),
         ws_col: cols.max(1),

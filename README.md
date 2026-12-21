@@ -28,6 +28,10 @@
 
 </details>
 
+## Flutter 手机客户端
+
+[星巡运维手机版](mobile_client/README.md)支持 iOS 和 Android，可查看 Linux 主机状态、网卡实时速率和累计流量，左滑启停或删除 Docker 容器，发送单次 Shell 命令、连接交互终端并使用 Playground 只读诊断。进入 `mobile_client` 执行 `flutter pub get` 和 `flutter run`，可先选择「体验离线演示」。
+
 ## 本机快速上手
 
 **完整体验请使用 Linux 服务端。** 桌面端连接时会请求主机状态，需要服务端能读取 `/proc` 并运行 `df`。在 macOS 上也可以启动服务验证 API，或用 iPad 模拟器体验文件和终端功能。

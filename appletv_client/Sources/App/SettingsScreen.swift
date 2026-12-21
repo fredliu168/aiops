@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @State private var forget = false
     @State private var pendingRemoval: Connection?
     @State private var originalNamespace: String?
+    @State private var externalOpen = false
     @State private var task: Task<Void, Never>?
 
     init(initial: Connection?) {
@@ -27,6 +28,7 @@ struct SettingsScreen: View {
                 Text("影片库设置").font(.system(size: 58, weight: .bold))
                 Text("填写星巡服务器的 HTTPS 地址和 64 位连接密钥。可用 iPhone 键盘粘贴。")
                 Text("影片目录相对于服务器工作目录，留空将扫描全部子目录。")
+                Text("SMB / WebDAV 片库由星巡服务端网关读取，无需在 Apple TV 上安装额外客户端。")
                 Spacer()
                 Image("TMDB").resizable().scaledToFit().frame(width: 190)
                 Text("选填 TMDB 读访问令牌后，通过片名、类型、年份和 TMDB 编号补充海报、评分与演职员。")
@@ -38,6 +40,8 @@ struct SettingsScreen: View {
             .padding(.vertical, 56)
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
+                    externalLibraryEntry
+                    Divider().overlay(.white.opacity(0.16))
                     if !library.connections.isEmpty {
                         connectedLibraries
                         Divider().overlay(.white.opacity(0.16))
@@ -77,6 +81,9 @@ struct SettingsScreen: View {
         .padding(.horizontal, 28)
         .background(Color.cinemaBase.ignoresSafeArea())
         .onDisappear { task?.cancel() }
+        .fullScreenCover(isPresented: $externalOpen) {
+            ExternalSourcesView().environmentObject(library)
+        }
         .alert("连接设置", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
@@ -104,6 +111,37 @@ struct SettingsScreen: View {
     private var primaryLabel: String {
         if library.connections.isEmpty { return "连接并扫描" }
         return originalNamespace == nil ? "添加片库并扫描" : "保存并重新扫描"
+    }
+
+    private var externalLibraryEntry: some View {
+        Button {
+            externalOpen = true
+        } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "externaldrive.connected.to.line.below")
+                    .font(.system(size: 30))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("SMB / WebDAV 片库")
+                        .font(.system(size: 27, weight: .semibold))
+                    Text(library.externalSources.isEmpty
+                        ? "接入 NAS 上的 SMB 共享或 WebDAV 目录"
+                        : "已配置 \(library.externalSources.count) 个外部片库")
+                        .font(.system(size: 18)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                Text("\(library.externalSources.count)")
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 14)
+                    .frame(height: 34)
+                    .background(Color.cinemaGold.opacity(0.22), in: Capsule())
+                Image(systemName: "chevron.right").font(.system(size: 22, weight: .semibold))
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(ExternalEntryButtonStyle())
     }
 
     private var connectedLibraries: some View {

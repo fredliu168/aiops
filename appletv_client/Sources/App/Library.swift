@@ -15,6 +15,27 @@ struct Position: Codable {
     var updated = Date()
 }
 
+/// One SMB/WebDAV source registered on the hub server, paired with the scoped
+/// reader client and the stable identifiers used by caches and sync keys.
+private struct ExternalTarget: Sendable {
+    let source: ExternalSource
+    let namespace: String
+    let originID: String
+    let server: TVServer
+}
+
+/// A scan target: either a local connection or an external source read
+/// through a scoped client. External roots are applied by the server, so
+/// `root` is always "" for them.
+private struct ScanTarget: Sendable {
+    let namespace: String
+    let originID: String
+    let root: String
+    let title: String
+    let tmdbToken: String
+    let isExternal: Bool
+}
+
 @MainActor
 final class Library: ObservableObject {
     static let cacheLifetime: TimeInterval = 30 * 60
@@ -22,6 +43,12 @@ final class Library: ObservableObject {
     /// Every connected library server, in priority order. The first one is the
     /// hub for cinema profiles and the origin used by the local state keys.
     @Published private(set) var connections: [Connection] = []
+    /// SMB/WebDAV sources reported by the hub server. May stay empty when the
+    /// server predates the external gateway or is unreachable.
+    @Published private(set) var externalSources: [ExternalSource] = []
+    /// Friendly last error from loading/managing external sources. Local
+    /// library behaviour is never blocked by it.
+    @Published private(set) var externalError = ""
     @Published private(set) var movies: [TVMovie] = []
     @Published private(set) var status = ""
     @Published private(set) var warning = ""
@@ -38,6 +65,9 @@ final class Library: ObservableObject {
 
     private var servers: [String: TVServer] = [:]
     private var sourceMovies: [String: [TVMovie]] = [:]
+    private var externalTargets: [ExternalTarget] = []
+    private var externalLoadGeneration = UUID()
+    private var externalLoadTask: Task<Void, Never>?
     private var genreCounts = [String: Int]()
     private(set) var genres = [String]()
     private var lastScan = Date.distantPast
@@ -53,6 +83,8 @@ final class Library: ObservableObject {
 
     var connection: Connection? { connections.first }
     var server: TVServer? { connections.first.flatMap { servers[$0.namespace] } }
+    var hubServer: TVServer? { server }
+    var hasExternalSources: Bool { !externalSources.isEmpty }
 
     private var stateNamespace: String { connections.first?.namespace ?? "" }
     private var profileSuffix: String { cinema.activeProfile.map { "." + $0.id } ?? "" }
@@ -137,11 +169,19 @@ final class Library: ObservableObject {
         }
         for connection in oldConnections { try? LibraryCache.remove(namespace: connection.namespace) }
         cancelTasks()
+        cancelExternalLoad()
+        for target in externalTargets {
+            try? LibraryCache.remove(namespace: target.namespace)
+            removeLocalState(namespace: target.namespace)
+        }
         cinema.stop()
         pendingLegacyPush = nil
         connections = []
         servers = [:]
         sourceMovies = [:]
+        externalTargets = []
+        externalSources = []
+        externalError = ""
         movies = []
         history = [:]
         lists = PersonalLists()
@@ -174,10 +214,21 @@ final class Library: ObservableObject {
         loading = false
     }
 
+    /// Source-list loading is independent of a scan: `refresh()` must not
+    /// cancel an in-flight management fetch (and vice versa).
+    private func cancelExternalLoad() {
+        externalLoadTask?.cancel()
+        externalLoadTask = nil
+        externalLoadGeneration = UUID()
+    }
+
     private func useAll(_ list: [Connection]) {
         cancelTasks()
+        cancelExternalLoad()
         cinema.stop()
         pendingLegacyPush = nil
+        let previousHub = connections.first?.namespace
+        let previousExternal = externalTargets
         var clients = [String: TVServer]()
         for value in list {
             do { clients[value.namespace] = try value.server() }
@@ -190,30 +241,30 @@ final class Library: ObservableObject {
         remoteOpen = nil
         connections = list
         servers = clients
+        externalTargets = []
+        externalSources = []
+        externalError = ""
         sourceMovies = [:]
         movies = []
         genres = []
         genreCounts = [:]
         lastScan = .distantPast
         art = ArtworkStore(servers: clients)
+        if let previousHub, previousHub != list.first?.namespace {
+            // The hub (and therefore every external namespace derived from it)
+            // changed: drop the old external library caches and local state.
+            for target in previousExternal {
+                try? LibraryCache.remove(namespace: target.namespace)
+                removeLocalState(namespace: target.namespace)
+            }
+        }
 
         var allFresh = true
         var oldestFresh = Date()
         for value in list {
             if let snapshot = LibraryCache.load(namespace: value.namespace) {
-                var items = snapshot.movies.map { movie -> TVMovie in
-                    var item = movie
-                    item.sourceID = value.namespace
-                    item.originID = value.originID
-                    item.addedAt = movie.addedAt ?? snapshot.savedAt
-                    if movie.seriesTitle != nil && movie.episode == nil {
-                        let name = MovieName(stem: movie.title, directory: (movie.path as NSString).deletingLastPathComponent)
-                        item.episode = name.episode
-                        item.season = name.season
-                    }
-                    return item
-                }
-                items = items.map { $0 }
+                let items = restoredMovies(from: snapshot, namespace: value.namespace,
+                                           originID: value.originID)
                 sourceMovies[value.namespace] = items
                 if snapshot.complete, Date().timeIntervalSince(snapshot.savedAt) < Self.cacheLifetime {
                     oldestFresh = min(oldestFresh, snapshot.savedAt)
@@ -234,6 +285,34 @@ final class Library: ObservableObject {
         } else if !list.isEmpty {
             refresh()
         }
+        if !list.isEmpty {
+            scheduleExternalReload()
+        }
+    }
+
+    private func removeLocalState(namespace: String) {
+        for key in UserDefaults.standard.dictionaryRepresentation().keys
+        where key.hasPrefix("lists." + namespace) || key.hasPrefix("positions." + namespace) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    /// Restores a cached scan for one namespace, filling in the identifiers a
+    /// serialized TVMovie may predate.
+    private func restoredMovies(from snapshot: LibrarySnapshot, namespace: String,
+                                originID: String) -> [TVMovie] {
+        snapshot.movies.map { movie -> TVMovie in
+            var item = movie
+            item.sourceID = namespace
+            item.originID = originID
+            item.addedAt = movie.addedAt ?? snapshot.savedAt
+            if movie.seriesTitle != nil && movie.episode == nil {
+                let name = MovieName(stem: movie.title, directory: (movie.path as NSString).deletingLastPathComponent)
+                item.episode = name.episode
+                item.season = name.season
+            }
+            return item
+        }
     }
 
     private func reloadLocalState() {
@@ -249,6 +328,153 @@ final class Library: ObservableObject {
             UserDefaults.standard.set(data, forKey: historyKey)
         }
         lists.save(listsKey)
+    }
+
+    // MARK: - SMB / WebDAV sources
+
+    private func scheduleExternalReload() {
+        externalLoadTask?.cancel()
+        let generation = externalLoadGeneration
+        externalLoadTask = Task { [weak self] in
+            guard let self else { return }
+            await self.loadExternalSources(generation: generation)
+        }
+    }
+
+    /// Re-reads the hub's external source list (for example after returning
+    /// from the management screen). Failures only set `externalError`; the
+    /// local libraries keep working, and an old server simply reports the
+    /// upgrade guidance.
+    func reloadExternalSources() async {
+        await loadExternalSources(generation: externalLoadGeneration)
+    }
+
+    /// Creates or updates an SMB/WebDAV source on the hub server, then reloads
+    /// the list so its movies join the unified library. `password == nil`
+    /// keeps a stored password, `""` clears it and any other value replaces it.
+    @discardableResult
+    func saveExternalSource(id: String? = nil, name: String, protocolName: String, url: String,
+                            username: String, root: String, password: String?) async throws -> ExternalSource {
+        guard let hub = server, let hubConnection = connection else {
+            throw TVMessage("请先连接星巡服务器。")
+        }
+        let saved = try await hub.saveExternalSource(
+            id: id, name: name, protocolName: protocolName, url: url,
+            root: root, username: username, password: password)
+        externalError = ""
+        guard connections.first?.namespace == hubConnection.namespace else { return saved }
+        await loadExternalSources(generation: externalLoadGeneration)
+        return saved
+    }
+
+    func deleteExternalSource(_ id: String) async throws {
+        guard let hub = server, let hubConnection = connection else {
+            throw TVMessage("请先连接星巡服务器。")
+        }
+        try await hub.deleteExternalSource(id: id)
+        guard connections.first?.namespace == hubConnection.namespace else { return }
+        await loadExternalSources(generation: externalLoadGeneration)
+    }
+
+    private func loadExternalSources(generation: UUID) async {
+        guard generation == externalLoadGeneration,
+              let hubConnection = connections.first,
+              let hub = servers[hubConnection.namespace] else { return }
+        let hubNamespace = hubConnection.namespace
+        do {
+            let sources = try await hub.externalSources()
+            guard !Task.isCancelled, generation == externalLoadGeneration,
+                  stateNamespace == hubNamespace else { return }
+            externalError = ""
+            applyExternalSources(sources, hub: hubConnection)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, generation == externalLoadGeneration,
+                  stateNamespace == hubNamespace else { return }
+            externalError = ExternalSupport.message(for: error)
+        }
+    }
+
+    /// Reconciles the hub's source list with the scoped clients, cached scans
+    /// and unified movie catalogue. Unchanged, fresh sources are left alone so
+    /// an onAppear reload never triggers a scan loop.
+    private func applyExternalSources(_ sources: [ExternalSource], hub: Connection) {
+        var previousByID = [String: ExternalTarget]()
+        for target in externalTargets { previousByID[target.source.id] = target }
+        var next = [ExternalTarget]()
+        var clients = servers
+        var serversChanged = false
+        var needsScan = false
+        var removed = false
+        var seen = Set<String>()
+        for source in sources {
+            seen.insert(source.id)
+            let namespace = ExternalIdentity.namespace(hubNamespace: hub.namespace, sourceID: source.id)
+            let originID = ExternalIdentity.originID(canonicalOrigin: hub.canonicalOrigin, sourceID: source.id)
+            let old = previousByID[source.id]
+            let client: TVServer
+            if old != nil, let existing = servers[namespace] {
+                client = existing
+            } else {
+                do {
+                    client = try hub.externalServer(source.id)
+                } catch {
+                    externalError = error.localizedDescription
+                    continue
+                }
+                clients[namespace] = client
+                serversChanged = true
+            }
+            next.append(ExternalTarget(source: source, namespace: namespace,
+                                       originID: originID, server: client))
+            let contentChanged = old.map { previous in
+                previous.source.updatedAt != source.updatedAt ||
+                    previous.source.url != source.url || previous.source.root != source.root ||
+                    previous.source.username != source.username ||
+                    previous.source.protocolName != source.protocolName ||
+                    previous.namespace != namespace || previous.originID != originID
+            } ?? false
+            if contentChanged {
+                // The source now points somewhere else or its credentials
+                // changed; its old scan no longer describes the content.
+                sourceMovies[namespace] = nil
+                try? LibraryCache.remove(namespace: namespace)
+                needsScan = true
+            } else if sourceMovies[namespace] == nil {
+                if let snapshot = LibraryCache.load(namespace: namespace) {
+                    sourceMovies[namespace] = restoredMovies(from: snapshot, namespace: namespace,
+                                                             originID: originID)
+                    if !Self.isFresh(snapshot) { needsScan = true }
+                } else {
+                    needsScan = true
+                }
+            } else if let snapshot = LibraryCache.load(namespace: namespace) {
+                if !Self.isFresh(snapshot) { needsScan = true }
+            } else {
+                needsScan = true
+            }
+        }
+        for target in externalTargets where !seen.contains(target.source.id) {
+            sourceMovies[target.namespace] = nil
+            clients[target.namespace] = nil
+            try? LibraryCache.remove(namespace: target.namespace)
+            removeLocalState(namespace: target.namespace)
+            serversChanged = true
+            removed = true
+        }
+        externalTargets = next
+        externalSources = sources
+        if serversChanged {
+            servers = clients
+            art = ArtworkStore(servers: clients)
+        }
+        rebuildMovies()
+        if needsScan || (removed && loading) { refresh() }
+    }
+
+    private static func isFresh(_ snapshot: LibrarySnapshot) -> Bool {
+        snapshot.complete && Date().timeIntervalSince(snapshot.savedAt) < cacheLifetime
     }
 
     private func profileChanged() {
@@ -379,7 +605,9 @@ final class Library: ObservableObject {
     // MARK: - Library scans
 
     private func rebuildMovies() {
-        let ordered = connections.map(\.namespace)
+        // Local connections first, in their priority order, then the external
+        // sources in the order the hub listed them.
+        let ordered = connections.map(\.namespace) + externalTargets.map(\.namespace)
         var flattened = [TVMovie]()
         for namespace in ordered { flattened += sourceMovies[namespace] ?? [] }
         for (namespace, items) in sourceMovies where !ordered.contains(namespace) {
@@ -434,9 +662,25 @@ final class Library: ObservableObject {
         }
     }
 
+    /// Local connections plus the external sources currently registered on the
+    /// hub, in the same order `rebuildMovies` uses.
+    private func scanTargets() -> [ScanTarget] {
+        let hubToken = connections.first?.tmdbToken ?? ""
+        var targets = connections.compactMap { value -> ScanTarget? in
+            guard servers[value.namespace] != nil else { return nil }
+            return ScanTarget(namespace: value.namespace, originID: value.originID,
+                              root: value.folder, title: value.displayName,
+                              tmdbToken: value.tmdbToken, isExternal: false)
+        }
+        targets += externalTargets.map { target in
+            ScanTarget(namespace: target.namespace, originID: target.originID, root: "",
+                       title: target.source.name, tmdbToken: hubToken, isExternal: true)
+        }
+        return targets
+    }
+
     func refresh() {
         guard let first = connections.first, let hub = servers[first.namespace] else { return }
-        _ = hub
         if cinema.phase == .unavailable {
             cinema.start(server: hub, namespace: first.namespace)
         }
@@ -450,7 +694,7 @@ final class Library: ObservableObject {
         status = "正在扫描影片"
         loading = true
         warning = ""
-        let snapshot = connections
+        let targets = scanTargets()
         let previous: [String: TVMovie] = sourceMovies.reduce(into: [:]) { result, entry in
             for movie in entry.value { result[entry.key + "\u{0}" + movie.path] = movie }
         }
@@ -467,18 +711,18 @@ final class Library: ObservableObject {
             }
             var skipped = 0
             var failed = false
-            for value in snapshot {
+            for target in targets {
                 guard !Task.isCancelled, self.scanGeneration == generation else { return }
-                guard let source = self.servers[value.namespace] else { continue }
+                guard let source = self.servers[target.namespace] else { continue }
                 do {
-                    self.status = "正在扫描 \(value.displayName)"
+                    self.status = "正在扫描 \(target.title)"
                     let result = try await MovieScanner(source: source).scan(
-                        root: value.folder,
+                        root: target.root,
                         onMovie: { [weak self] movie in
                             guard !Task.isCancelled else { return }
                             var item = movie
-                            item.sourceID = value.namespace
-                            item.originID = value.originID
+                            item.sourceID = target.namespace
+                            item.originID = target.originID
                             await self?.queueScanned(item, generation: generation)
                         },
                         progress: { [weak self] count in
@@ -488,14 +732,18 @@ final class Library: ObservableObject {
                     )
                     guard self.scanGeneration == generation, !Task.isCancelled else { return }
                     self.flushScanned(generation: generation)
-                    let metadata = await Self.serverMetadata(server: source)
+                    // External sources have no `.xingxun/metadata.json`; only
+                    // the local workspace API exposes that server-side file.
+                    let metadata = target.isExternal
+                        ? ServerMetadata(version: nil, movies: nil)
+                        : await Self.serverMetadata(server: source)
                     guard self.scanGeneration == generation, !Task.isCancelled else { return }
                     let scanned = metadata.applying(to: result.movies).map { movie -> TVMovie in
                         var copy = movie
-                        copy.sourceID = value.namespace
-                        copy.originID = value.originID
+                        copy.sourceID = target.namespace
+                        copy.originID = target.originID
                         copy.addedAt = self.scanDate
-                        if let old = previous[value.namespace + "\u{0}" + movie.path], old.revision == movie.revision {
+                        if let old = previous[target.namespace + "\u{0}" + movie.path], old.revision == movie.revision {
                             copy.addedAt = old.addedAt ?? self.scanDate
                             copy.tmdbID = old.tmdbID
                             copy.imdbID = old.imdbID
@@ -504,16 +752,16 @@ final class Library: ObservableObject {
                         }
                         return copy
                     }
-                    self.sourceMovies[value.namespace] = scanned
+                    self.sourceMovies[target.namespace] = scanned
                     self.rebuildMovies()
-                    self.persist(namespace: value.namespace, complete: true, generation: generation)
+                    self.persist(namespace: target.namespace, complete: true, generation: generation)
                     skipped += result.skippedFolders
                 } catch {
                     guard !Task.isCancelled, self.scanGeneration == generation else { return }
                     self.flushScanned(generation: generation)
                     failed = true
                     self.warning = error.localizedDescription
-                    self.persist(namespace: value.namespace, complete: false, generation: generation)
+                    self.persist(namespace: target.namespace, complete: false, generation: generation)
                 }
             }
             guard self.scanGeneration == generation, !Task.isCancelled else { return }
@@ -523,18 +771,18 @@ final class Library: ObservableObject {
                     ? "有 \(skipped) 个目录未完整读取，请检查访问权限。" : ""
             }
 
-            for value in snapshot {
+            for target in targets {
                 guard !Task.isCancelled, self.scanGeneration == generation else { return }
-                guard let provider = self.provider(for: value) else { continue }
+                guard let provider = self.provider(for: target) else { continue }
                 do {
-                    try await self.match(provider, sourceID: value.namespace, generation: generation)
-                    self.persist(namespace: value.namespace, complete: !failed, generation: generation)
+                    try await self.match(provider, sourceID: target.namespace, generation: generation)
+                    self.persist(namespace: target.namespace, complete: !failed, generation: generation)
                 } catch {
                     guard !Task.isCancelled, self.scanGeneration == generation else { return }
                     if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
                     self.warning = error is TVMessage
                         ? error.localizedDescription : "在线匹配失败，已保留本地影片信息。"
-                    self.persist(namespace: value.namespace, complete: !failed, generation: generation)
+                    self.persist(namespace: target.namespace, complete: !failed, generation: generation)
                 }
             }
             guard self.scanGeneration == generation, !Task.isCancelled else { return }
@@ -543,16 +791,21 @@ final class Library: ObservableObject {
         }
     }
 
-    private func provider(for connection: Connection) -> MovieMetadata? {
-        connection.tmdbToken.isEmpty ? nil : MovieMetadata(token: connection.tmdbToken)
+    private func provider(for target: ScanTarget) -> MovieMetadata? {
+        target.tmdbToken.isEmpty ? nil : MovieMetadata(token: target.tmdbToken)
     }
 
-    /// Matched artwork is copied to each movie's own library server in the
-    /// background so scanning and browsing stay responsive.
+    /// Matched artwork is copied to each local library server in the
+    /// background so scanning and browsing stay responsive. External sources
+    /// must not receive server-side cache writes; their online posters still
+    /// load on demand through ArtworkStore.
     private func startPosterCache(generation: UUID) {
         posterTask?.cancel()
         guard let art else { return }
-        let snapshot = movies
+        let snapshot = movies.filter { movie in
+            guard let namespace = movie.sourceID, let server = servers[namespace] else { return false }
+            return server.externalSourceID == nil
+        }
         guard snapshot.contains(where: { $0.remotePoster != nil || $0.remoteBackdrop != nil }) else { return }
         caching = true
         posterTask = Task { [weak self] in
