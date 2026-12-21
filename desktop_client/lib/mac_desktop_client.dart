@@ -17,7 +17,7 @@ class MacDesktopSettings {
       (width == 0 || (width >= 320 && width <= 7680)) &&
       (height == 0 || (height >= 240 && height <= 4320)) &&
       fps >= 1 &&
-      fps <= 60;
+      fps <= 144;
 
   String encode() => '$width:$height:$fps';
 

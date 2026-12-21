@@ -142,7 +142,7 @@ const _macDesktopResolutions = <_MacDesktopResolution>[
   _MacDesktopResolution(960, 540),
   _MacDesktopResolution(640, 360),
 ];
-const _macDesktopFpsOptions = <int>[5, 8, 10, 15, 20, 30, 60];
+const _macDesktopFpsOptions = <int>[5, 8, 10, 15, 20, 30, 60, 90, 144];
 
 String _macResolutionLabel(_MacDesktopResolution resolution, bool en) {
   if (resolution.width == 0) return en ? 'Display native' : '显示器原始分辨率';

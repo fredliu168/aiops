@@ -104,7 +104,7 @@ func parseOptions() -> Options {
         case "--max-height":
             if let number = sizeLimit(value, low: 240, high: 4320) { options.maxHeight = number }
         case "--fps":
-            if let number = Int(value) { options.fps = clampInt(number, 1, 60) }
+            if let number = Int(value) { options.fps = clampInt(number, 1, 144) }
         case "--quality":
             if let number = Double(value) {
                 options.quality = min(max(number, 0.2), 0.95)

@@ -335,7 +335,11 @@ void main() {
       const MacDesktopSettings(width: 100, height: 0, fps: 8).valid,
       isFalse,
     );
-    expect(const MacDesktopSettings(fps: 61).valid, isFalse);
+    for (final fps in [90, 144]) {
+      final high = MacDesktopSettings(fps: fps);
+      expect(MacDesktopSettings.decode(high.encode()), high);
+    }
+    expect(const MacDesktopSettings(fps: 145).valid, isFalse);
 
     final server = _FakeMacServer();
     await server.start();

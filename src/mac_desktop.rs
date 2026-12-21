@@ -76,7 +76,7 @@ impl SessionSettings {
         };
         if (settings.width != 0 && !(320..=7680).contains(&settings.width))
             || (settings.height != 0 && !(240..=4320).contains(&settings.height))
-            || !(1..=60).contains(&settings.fps)
+            || !(1..=144).contains(&settings.fps)
         {
             return Err(io::Error::other("分辨率或刷新率超出范围"));
         }
@@ -812,11 +812,16 @@ mod tests {
             }
         );
         assert!(SessionSettings::resolve(None, None, None, Some("av1")).is_err());
+        for fps in [90, 144] {
+            let settings =
+                SessionSettings::resolve(Some(0), Some(0), Some(fps), Some("h264")).unwrap();
+            assert_eq!(settings.fps, fps);
+        }
         for (width, height, fps) in [
             (Some(100), None, None),
             (None, Some(100), None),
             (None, None, Some(0)),
-            (None, None, Some(61)),
+            (None, None, Some(145)),
             (Some(9000), None, None),
             (None, Some(5000), None),
         ] {

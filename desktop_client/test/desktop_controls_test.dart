@@ -43,7 +43,9 @@ void main() {
     await tap(find.byKey(const Key('desktop-resolution')));
     await tap(find.text('1920 × 1080').last);
     await tap(find.byKey(const Key('desktop-framerate')));
-    await tap(find.text('30 FPS').last);
+    await tap(find.text('90 FPS').last);
+    await tap(find.byKey(const Key('desktop-framerate')));
+    await tap(find.text('144 FPS').last);
     expect(updates, isEmpty);
     await tap(find.text('应用'));
     expect(find.text('切换失败'), findsOneWidget);
@@ -51,7 +53,7 @@ void main() {
     reject = false;
     await tap(find.text('应用'));
     expect(updates, [
-      const MacDesktopSettings(width: 1920, height: 1080, fps: 30),
+      const MacDesktopSettings(width: 1920, height: 1080, fps: 144),
     ]);
     await tap(button);
     await tap(find.text('进入全屏'));
