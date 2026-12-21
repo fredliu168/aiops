@@ -1,0 +1,311 @@
+part of 'main.dart';
+
+class _DesktopViewer extends StatefulWidget {
+  const _DesktopViewer(this.session, this.username, this.password, this.en);
+  final RemoteDesktopSession session;
+  final String username;
+  final String password;
+  final bool en;
+  @override
+  State<_DesktopViewer> createState() => _DesktopViewerState();
+}
+
+class _DesktopViewerState extends State<_DesktopViewer>
+    with WidgetsBindingObserver {
+  DesktopTransport? client;
+  bool get rdp => widget.session.protocol == DesktopProtocol.rdp;
+  String get protocol => widget.session.protocol.name.toUpperCase();
+  static final scanCodes = {
+    for (final entry in kWindowsToPhysicalKey.entries) entry.value: entry.key,
+  };
+  ui.Image? image;
+  String? failure;
+  final focus = FocusNode();
+  final pressed = <int, int>{};
+  int lastX = 0, lastY = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(open());
+  }
+
+  Future<void> open() async {
+    try {
+      final proxy = widget.session._proxy!;
+      if (rdp) {
+        final desktop = RdpClient(
+          proxy.port,
+          widget.session.api._origin.host,
+          widget.username,
+          widget.password,
+        );
+        client = desktop;
+        await desktop.run(render, verify);
+        return;
+      }
+      final socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        proxy.port,
+        timeout: const Duration(seconds: 5),
+      );
+      if (!mounted || widget.session._proxy != proxy) {
+        socket.destroy();
+        return;
+      }
+      socket.setOption(SocketOption.tcpNoDelay, true);
+      final vnc = VncClient(socket);
+      client = vnc;
+      await vnc
+          .initialize(widget.password)
+          .timeout(const Duration(seconds: 30));
+      await vnc.run(() => render(vnc.pixels, vnc.width, vnc.height));
+    } catch (e) {
+      if (mounted) {
+        setState(() => failure = widget.session.error ?? e.toString());
+      }
+    } finally {
+      client?.close();
+    }
+  }
+
+  Future<bool> verify(String hash) async {
+    if (!mounted) return false;
+    final en = widget.en;
+    return await showMacDialog<bool>(
+          context: context,
+          builder: (ctx) => MacDialog(
+            title: Text(en ? 'Untrusted RDP certificate' : 'RDP 证书不受信任'),
+            content: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  en
+                      ? 'Check this SHA-256 fingerprint with your administrator before continuing.'
+                      : '请向管理员核对服务器的 SHA-256 证书指纹，确认一致后再继续。',
+                ),
+                const SizedBox(height: 12),
+                SelectableText(hash),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(en ? 'Cancel' : '取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(en ? 'Trust once' : '仅本次信任'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> render(Uint8List pixels, int width, int height) async {
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      pixels,
+      width,
+      height,
+      rdp ? ui.PixelFormat.bgra8888 : ui.PixelFormat.rgba8888,
+      done.complete,
+    );
+    final frame = await done.future;
+    if (!mounted) {
+      frame.dispose();
+      return;
+    }
+    image?.dispose();
+    setState(() => image = frame);
+  }
+
+  void release() {
+    for (final sym in pressed.values) {
+      client?.key(sym, false);
+    }
+    pressed.clear();
+    client?.pointer(0, lastX, lastY);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && image != null) release();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    client?.close();
+    focus.dispose();
+    image?.dispose();
+    super.dispose();
+  }
+
+  static final special = <LogicalKeyboardKey, int>{
+    LogicalKeyboardKey.backspace: 0xff08,
+    LogicalKeyboardKey.tab: 0xff09,
+    LogicalKeyboardKey.enter: 0xff0d,
+    LogicalKeyboardKey.numpadEnter: 0xff8d,
+    LogicalKeyboardKey.escape: 0xff1b,
+    LogicalKeyboardKey.delete: 0xffff,
+    LogicalKeyboardKey.insert: 0xff63,
+    LogicalKeyboardKey.home: 0xff50,
+    LogicalKeyboardKey.end: 0xff57,
+    LogicalKeyboardKey.arrowLeft: 0xff51,
+    LogicalKeyboardKey.arrowUp: 0xff52,
+    LogicalKeyboardKey.arrowRight: 0xff53,
+    LogicalKeyboardKey.arrowDown: 0xff54,
+    LogicalKeyboardKey.pageUp: 0xff55,
+    LogicalKeyboardKey.pageDown: 0xff56,
+    LogicalKeyboardKey.shiftLeft: 0xffe1,
+    LogicalKeyboardKey.shiftRight: 0xffe2,
+    LogicalKeyboardKey.controlLeft: 0xffe3,
+    LogicalKeyboardKey.controlRight: 0xffe4,
+    LogicalKeyboardKey.altLeft: 0xffe9,
+    LogicalKeyboardKey.altRight: 0xffea,
+    LogicalKeyboardKey.metaLeft: 0xffeb,
+    LogicalKeyboardKey.metaRight: 0xffec,
+    LogicalKeyboardKey.capsLock: 0xffe5,
+    for (int i = 0; i < 12; i++)
+      LogicalKeyboardKey(LogicalKeyboardKey.f1.keyId + i): 0xffbe + i,
+  };
+
+  KeyEventResult key(FocusNode _, KeyEvent e) {
+    final id = e.physicalKey.usbHidUsage;
+    if (e is KeyUpEvent) {
+      final sym = pressed.remove(id);
+      if (sym != null) client?.key(sym, false);
+    } else {
+      final code = e.character?.runes.firstOrNull;
+      final value = code != null && code >= 32 ? code : e.logicalKey.keyId;
+      final sym = rdp
+          ? scanCodes[e.physicalKey]
+          : special[e.logicalKey] ??
+                (value >= 32 && value <= 0x10ffff
+                    ? (value <= 255 ? value : 0x01000000 | value)
+                    : null);
+      if (sym != null) {
+        client?.key(pressed.putIfAbsent(id, () => sym), true);
+      }
+    }
+    return KeyEventResult.handled;
+  }
+
+  Widget screen(ui.Image frame) {
+    void send(Offset position, int buttons, [int scroll = 0]) {
+      lastX = position.dx.floor().clamp(0, frame.width - 1);
+      lastY = position.dy.floor().clamp(0, frame.height - 1);
+      final mask = (buttons & 1) | ((buttons & 2) << 1) | ((buttons & 4) >> 1);
+      client?.pointer(mask | scroll, lastX, lastY);
+      if (scroll != 0) client?.pointer(mask, lastX, lastY);
+    }
+
+    return Focus(
+      autofocus: true,
+      focusNode: focus,
+      onKeyEvent: key,
+      onFocusChange: (active) {
+        if (!active) release();
+      },
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) {
+            focus.requestFocus();
+            send(e.localPosition, e.buttons);
+          },
+          onPointerUp: (e) => send(e.localPosition, e.buttons),
+          onPointerCancel: (_) => release(),
+          onPointerMove: (e) => send(e.localPosition, e.buttons),
+          onPointerHover: (e) => send(e.localPosition, e.buttons),
+          onPointerSignal: (e) {
+            if (e is PointerScrollEvent && e.scrollDelta.dy != 0) {
+              send(e.localPosition, e.buttons, e.scrollDelta.dy < 0 ? 8 : 16);
+            }
+          },
+          child: RawImage(
+            image: frame,
+            width: frame.width.toDouble(),
+            height: frame.height.toDouble(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final en = widget.en;
+    final frame = image;
+    return Dialog(
+      insetPadding: EdgeInsets.zero,
+      backgroundColor: Colors.black,
+      child: Column(
+        children: [
+          ColoredBox(
+            color: const Color(0xff20242a),
+            child: Row(
+              children: [
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    '$protocol   ·   ${widget.session.api.profile.name}   ${frame == null ? "" : "${frame.width} × ${frame.height}"}',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+                if (frame != null && failure == null)
+                  TextButton(
+                    onPressed: () {
+                      release();
+                      final chord = rdp
+                          ? [0x1d, 0x38, 0xe053]
+                          : [0xffe3, 0xffe9, 0xffff];
+                      for (final sym in chord) {
+                        client?.key(sym, true);
+                      }
+                      for (final sym in chord.reversed) {
+                        client?.key(sym, false);
+                      }
+                      focus.requestFocus();
+                    },
+                    child: const Text(
+                      'Ctrl + Alt + Del',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  ),
+                TextButton.icon(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  label: Text(
+                    en ? 'Disconnect' : '断开',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SizedBox.expand(
+              child: failure != null || frame == null
+                  ? Center(
+                      child: Text(
+                        failure ??
+                            (en
+                                ? 'Connecting to $protocol…'
+                                : '正在连接 $protocol…'),
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    )
+                  : screen(frame),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -46,7 +46,9 @@ jobs:
         run: flutter pub get --enforce-lockfile
       - name: Enable macOS Universal builds
         if: matrix.platform == 'macos'
-        run: flutter config --enable-macos-desktop --no-enable-macos-arm64-only
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          flutter config --enable-macos-desktop --no-enable-macos-arm64-only
       - name: Enable Windows desktop
         if: matrix.platform == 'windows'
         run: flutter config --enable-windows-desktop

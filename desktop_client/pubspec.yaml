@@ -33,6 +33,10 @@ dependencies:
   re_highlight: ^0.0.3
   xml: ^6.5.0
   flutter_svg: ^2.6.0
+  dart_des: 1.0.2
+  ffi: ^2.2.0
+  hooks: ^2.2.0
+  code_assets: ^2.2.0
 dev_dependencies:
   file_picker_platform_interface: ^4.5.0
   flutter_test:

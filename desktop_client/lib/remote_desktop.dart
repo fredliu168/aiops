@@ -15,8 +15,8 @@ class RemoteDesktopSession extends ChangeNotifier {
   bool _closed = false;
   bool _busy = false;
   String? error;
-  DesktopProtocol protocol = DesktopProtocol.rdp;
-  int remote = DesktopProtocol.rdp.port;
+  DesktopProtocol protocol = DesktopProtocol.vnc;
+  int remote = DesktopProtocol.vnc.port;
   bool get secure => api._origin.scheme == 'https';
   String? get address => _proxy == null ? null : '127.0.0.1:${_proxy!.port}';
 
@@ -59,27 +59,6 @@ class RemoteDesktopSession extends ChangeNotifier {
     }
   }
 
-  Future<void> launch() async {
-    final target = address;
-    if (target == null) return;
-    if (Platform.isWindows && protocol == DesktopProtocol.rdp) {
-      await Process.start('mstsc.exe', [
-        '/v:$target',
-      ], mode: ProcessStartMode.detached);
-      return;
-    }
-    final uri = '${protocol.name}://$target';
-    final result = await Process.run(
-      Platform.isMacOS
-          ? '/usr/bin/open'
-          : Platform.isWindows
-          ? 'rundll32.exe'
-          : 'xdg-open',
-      Platform.isWindows ? ['url.dll,FileProtocolHandler', uri] : [uri],
-    );
-    if (result.exitCode != 0) throw StateError('Cannot open $uri');
-  }
-
   Future<void> stop() async {
     final old = _proxy;
     _proxy = null;
@@ -106,42 +85,51 @@ class _DesktopDialogState extends State<_DesktopDialog> {
   late final port = TextEditingController(
     text: widget.session.remote.toString(),
   );
+  final username = TextEditingController();
+  final password = TextEditingController();
   String? message;
   @override
   void dispose() {
+    username.dispose();
+    password.dispose();
     port.dispose();
     super.dispose();
   }
 
   Future<void> connect(bool en) async {
     final session = widget.session;
-    setState(() => message = null);
-    if (session.address == null) {
-      final number = int.tryParse(port.text.trim()) ?? 0;
-      if (number < 1 || number > 65535) {
-        setState(
-          () =>
-              message = en ? 'Enter a port from 1 to 65535.' : '端口范围为 1–65535。',
-        );
-        return;
-      }
-      try {
-        await session.start(type, number);
-      } catch (e) {
-        if (mounted) setState(() => message = e.toString());
-        return;
-      }
+    if (session._busy || session.address != null) return;
+    final number = int.tryParse(port.text.trim()) ?? 0;
+    if (number < 1 || number > 65535) {
+      setState(
+        () => message = en ? 'Enter a port from 1 to 65535.' : '端口范围为 1–65535。',
+      );
+      return;
     }
+    if (type == DesktopProtocol.rdp && username.text.trim().isEmpty) {
+      setState(
+        () => message = en ? 'Enter your RDP username.' : '请输入 RDP 用户名。',
+      );
+      return;
+    }
+    setState(() => message = null);
     try {
-      await session.launch();
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => message = en
-              ? 'Open your desktop client manually and paste the address.'
-              : '无法自动打开，请手动打开远程桌面程序并粘贴地址。',
+      final user = username.text.trim();
+      await session.start(type, number);
+      try {
+        if (!mounted || session.address == null) return;
+        final secret = password.text;
+        password.clear();
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => _DesktopViewer(session, user, secret, en),
         );
+      } finally {
+        await session.stop();
       }
+    } catch (e) {
+      if (mounted) setState(() => message = e.toString());
     }
   }
 
@@ -154,96 +142,79 @@ class _DesktopDialogState extends State<_DesktopDialog> {
       content: ListenableBuilder(
         listenable: s,
         builder: (context, _) {
-          final address = s.address;
           if (!s.secure || s._closed) {
-            return Text(
-              en
-                  ? 'Connect to the server via HTTPS first.'
-                  : '请先通过 HTTPS 连接服务器。',
-            );
+            return Text(en ? 'Connect via HTTPS first.' : '请先通过 HTTPS 连接服务器。');
           }
+          final busy = s._busy || s.address != null;
           return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 en
-                    ? 'Enable RDP or VNC on the server and sign in using your desktop client.'
-                    : '请先在服务器启用 RDP 或 VNC，在本机远程桌面程序中登录。',
+                    ? 'Enable the selected service on the server. Passwords are not saved.'
+                    : '请先在服务器启用对应的桌面服务。密码仅用于本次连接。',
               ),
               const SizedBox(height: 12),
-              if (address == null) ...[
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final p in DesktopProtocol.values)
-                      ChoiceChip(
-                        label: Text(p.name.toUpperCase()),
-                        selected: type == p,
-                        onSelected: s._busy
-                            ? null
-                            : (selected) {
-                                if (selected) {
-                                  setState(() {
-                                    type = p;
-                                    port.text = p.port.toString();
-                                  });
-                                }
-                              },
-                      ),
-                  ],
-                ),
-                TextField(
-                  controller: port,
-                  enabled: !s._busy,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: en ? 'Server port' : '服务器端口',
-                  ),
-                ),
-              ] else ...[
-                Text(
-                  '${s.protocol.name.toUpperCase()} · 127.0.0.1:${s.remote}',
-                ),
-                Row(
-                  children: [
-                    Expanded(child: SelectableText(address)),
-                    IconButton(
-                      tooltip: en ? 'Copy local address' : '复制本机地址',
-                      icon: const Icon(Icons.copy),
-                      onPressed: () =>
-                          Clipboard.setData(ClipboardData(text: address)),
-                    ),
-                  ],
-                ),
-                Text(
-                  en
-                      ? 'Local tunnel listening. Closing this dialog keeps it running. Stop it here after use.'
-                      : '本机隧道已监听。关闭此窗口会保留隧道，用完请在此停止。',
-                ),
-              ],
-              if (message != null) Text(message!),
-              if (s.error != null) Text(s.error!),
-              const SizedBox(height: 16),
               Wrap(
                 spacing: 8,
                 children: [
-                  FilledButton(
-                    onPressed: s._busy ? null : () => connect(en),
-                    child: Text(
-                      address == null
-                          ? (en ? 'Connect' : '连接')
-                          : (en ? 'Open client' : '打开客户端'),
-                    ),
-                  ),
-                  if (address != null)
-                    TextButton(
-                      onPressed: () {
-                        setState(() => message = null);
-                        unawaited(s.stop());
-                      },
-                      child: Text(en ? 'Stop tunnel' : '停止隧道'),
+                  for (final p in DesktopProtocol.values)
+                    ChoiceChip(
+                      label: Text(p.name.toUpperCase()),
+                      selected: type == p,
+                      onSelected: busy
+                          ? null
+                          : (selected) {
+                              if (selected) {
+                                setState(() {
+                                  type = p;
+                                  password.clear();
+                                  message = null;
+                                  port.text = p.port.toString();
+                                });
+                              }
+                            },
                     ),
                 ],
+              ),
+              TextField(
+                controller: port,
+                enabled: !busy,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: en ? 'Server port' : '服务器端口',
+                ),
+              ),
+              if (type == DesktopProtocol.rdp)
+                TextField(
+                  controller: username,
+                  enabled: !busy,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: en ? 'Username or domain\\user' : '用户名或 域名\\用户名',
+                  ),
+                ),
+              TextField(
+                controller: password,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                enabled: !busy,
+                onSubmitted: (_) => connect(en),
+                decoration: InputDecoration(
+                  labelText: en ? 'Password' : '密码',
+                  helperText: type == DesktopProtocol.vnc
+                      ? (en
+                            ? 'Leave blank only for a server without authentication.'
+                            : '仅在 VNC 服务无需认证时留空。')
+                      : null,
+                ),
+              ),
+              if (message != null) Text(message!),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: busy ? null : () => connect(en),
+                child: Text(en ? 'Connect' : '连接'),
               ),
             ],
           );

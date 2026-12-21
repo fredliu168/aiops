@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
+import 'package:xingxun_desktop/rdp_client.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -132,4 +133,49 @@ void main() {
     await m.stop(a);
     await check(b, 80);
   }, skip: origin == null || !origin.startsWith('https://') || key == null);
+
+  // Local IronRDP example server with its default test-only credentials.
+  final fingerprint = Platform.environment['RDP_FIXTURE_SHA256'];
+  test(
+    'HTTPS 隧道连接本地 RDP 测试服务，核对证书并接收桌面',
+    () async {
+      final m = await open(origin!);
+      await m.desktop.start(DesktopProtocol.rdp, 38743);
+      final client = RdpClient(
+        int.parse(m.desktop.address!.split(':').last),
+        Uri.parse(origin).host,
+        'user',
+        'pass',
+      );
+      addTearDown(client.close);
+      var frames = 0;
+      var checked = false;
+      await client
+          .run(
+            (pixels, width, height) async {
+              expect(pixels.length, width * height * 4);
+              expect(pixels[3], 255);
+              if (++frames == 1) {
+                client.pointer(1, 20, 30);
+                client.pointer(0, 20, 30);
+                client.key(0x1e, true);
+                client.key(0x1e, false);
+              } else {
+                client.close();
+              }
+            },
+            (hash) async {
+              checked = hash == fingerprint;
+              return checked;
+            },
+          )
+          .timeout(const Duration(seconds: 20));
+      expect(checked, isTrue);
+      expect(frames, 2);
+    },
+    skip:
+        fingerprint == null ||
+        origin != 'https://127.0.0.1:38742' ||
+        key == null,
+  );
 }

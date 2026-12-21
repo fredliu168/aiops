@@ -1,0 +1,20 @@
+[package]
+name = "xingxun_rdp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ironrdp-client = { version = "0.3.0", features = ["rustls"] }
+ironrdp-pdu = "0.12"
+ironrdp-input = "0.10"
+ironrdp-tls = "0.3.2"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+rustls = {version="0.23",features=["aws_lc_rs"]}
+
+[features]
+align-linkedit = []

@@ -14,7 +14,7 @@ Flutter 桌面端直接连接星巡服务。可以在同一桌面上并排打开
 | Windows x64 | 完整解压 ZIP，保留 DLL 和 data 目录，运行 `xingxun_desktop.exe` | 双击 [start-pc-client.bat](../start-pc-client.bat) |
 | Linux | 使用 Flutter Linux 桌面工具链 | 在仓库根目录运行 [./start-pc-client.sh](../start-pc-client.sh) |
 
-从源码启动需要 Flutter SDK 和对应平台的构建工具。Windows 还需安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载并把 [NuGet CLI](https://www.nuget.org/downloads) 加入 PATH。
+从源码启动需要 Flutter SDK、稳定版 Rust 工具链（含 Cargo）、CMake 和对应平台的构建工具。Flutter 构建时自动编译并打包 IronRDP。构建 macOS Universal 版本前运行 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`。Windows 还需安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载并把 [NuGet CLI](https://www.nuget.org/downloads) 加入 PATH。
 
 1. 在「我的服务器」中点「添加服务器」，填写名称、服务器 URL 和连接密钥。连接时会查询 Linux 主机状态，服务端需能读取 `/proc` 并运行 `df`。
 2. 远程地址可以带端口和路径前缀，例如 `https://ops.example.com:9443/xingxun`。私有 CA 可在服务器配置中选择 PEM 根证书。通过 [SSH 本地转发](../README.md#连接远程服务器)时可以使用回环 HTTP 地址。
@@ -26,6 +26,10 @@ Flutter 桌面端直接连接星巡服务。可以在同一桌面上并排打开
 桌面模式下可拖动标题栏移动窗口、拖动边缘调整大小。点击桌面空白处最小化所有窗口，点 Dock 图标恢复。拖动 Dock 图标可以调整顺序，右键菜单可隐藏或退出工具。
 
 在「显示」菜单切换深浅色，或右键点击桌面更换壁纸。自选图片会复制到应用目录，重启后继续使用。选择「恢复默认壁纸」可换回金门大桥照片。
+
+### 内置远程桌面
+
+通过 HTTPS 连接服务器，在「设置 → SSH 与端口 → 远程桌面」选择 RDP 或 VNC，填写桌面登录信息后点「连接」。窗口会自动缩放画面，支持键盘、鼠标、滚轮和 Ctrl + Alt + Del。点「断开」关闭桌面和隧道。详见[服务器要求及认证方式](../README.md#桌面端通过-https-连接远程桌面)。
 
 ### 文件管理
 

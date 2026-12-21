@@ -22,6 +22,7 @@ import 'package:flutter/gestures.dart'
         HitTestResult,
         DragStartBehavior,
         PointerDownEvent,
+        PointerScrollEvent,
         PointerMoveEvent,
         EagerGestureRecognizer;
 import 'package:flutter/rendering.dart' show RenderMetaData, CustomPainter;
@@ -63,6 +64,7 @@ import 'package:flutter/services.dart'
         MouseCursorSession,
         Clipboard,
         ClipboardData,
+        kWindowsToPhysicalKey,
         LogicalKeyboardKey,
         KeyEvent,
         KeyDownEvent,
@@ -76,6 +78,9 @@ import 'load_monitor.dart';
 import 'media_stream.dart';
 import 'music_player.dart';
 import 'network_monitor.dart';
+import 'desktop_transport.dart';
+import 'rdp_client.dart';
+import 'vnc_client.dart';
 import 'windows_browser.dart';
 
 part 'file_editor.dart';
@@ -98,6 +103,7 @@ part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'port_mappings.dart';
 part 'remote_desktop.dart';
+part 'desktop_viewer.dart';
 part 'settings.dart';
 part 'about_content.dart';
 part 'account.dart';
