@@ -309,6 +309,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
           ? _calendarKey
           : ValueKey('desktop-window-${window.id}'),
       titleKey: ValueKey('window-title-${window.id}'),
+      titleInset: window.section == 'remote-desktop' ? 116 : 80,
       title: Text(_ui(context, title)),
       unifiedToolbar: window.section == 'files' && widget.api != null,
       // The macOS compositor excludes foreground paint bounds from native
@@ -335,11 +336,12 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
               listenable: widget.api!.portMappings.desktop,
               builder: (context, _) =>
                   widget.api!.portMappings.desktop.connected
-                  ? IconButton(
-                      tooltip: _english(context) ? 'Full screen' : '全屏',
-                      icon: const Icon(Icons.fullscreen, size: 19),
-                      onPressed: () =>
+                  ? _desktopControls(
+                      widget.api!.portMappings.desktop,
+                      full: false,
+                      toggle: () =>
                           window.remoteViewport.currentState?.toggle(),
+                      exit: () => quitSection('remote-desktop'),
                     )
                   : const SizedBox.shrink(),
             )

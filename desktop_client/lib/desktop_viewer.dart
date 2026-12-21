@@ -42,30 +42,49 @@ class _DesktopViewerState extends State<_DesktopViewer>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(open());
+    if (mac) {
+      widget.session.addListener(_syncMac);
+      _syncMac();
+    } else {
+      unawaited(open());
+    }
+  }
+
+  void _syncMac() {
+    final native = widget.session.native;
+    if (!mounted || native == null || client == native) return;
+    if (client != null) release();
+    image?.dispose();
+    setState(() {
+      image = null;
+      failure = null;
+      client = native;
+      textureId = native.textureId;
+      textureWidth = native.width;
+      textureHeight = native.height;
+      notice = native.accessibility
+          ? null
+          : widget.en
+          ? 'Allow Accessibility in System Settings → Privacy & Security on the Mac to control the keyboard and mouse, then reconnect.'
+          : 'Mac 服务端尚未获得辅助功能权限：可以查看画面，但键鼠操作会被系统忽略。请在「系统设置 → 隐私与安全性 → 辅助功能」中授权后重新连接。';
+    });
+    unawaited(_runMac(native));
+  }
+
+  Future<void> _runMac(MacDesktopClient native) async {
+    try {
+      await native.run((bytes) => renderJpeg(native, bytes));
+    } catch (error) {
+      if (mounted && client == native) {
+        setState(() => failure = error.toString());
+      }
+    } finally {
+      native.close();
+    }
   }
 
   Future<void> open() async {
     try {
-      if (mac) {
-        final native = widget.session.native;
-        if (native == null) throw StateError('Mac 桌面会话已关闭');
-        client = native;
-        if (native.usesH264) {
-          textureId = native.textureId;
-          textureWidth = native.width;
-          textureHeight = native.height;
-        }
-        if (!native.accessibility && mounted) {
-          setState(
-            () => notice = widget.en
-                ? 'Accessibility permission is not granted on the Mac. You can view the screen, but keyboard and mouse input will be ignored. Allow it in System Settings → Privacy & Security → Accessibility, then reconnect.'
-                : 'Mac 服务端尚未获得辅助功能权限：可以查看画面，但键鼠操作会被系统忽略。请在「系统设置 → 隐私与安全性 → 辅助功能」中授权后重新连接。',
-          );
-        }
-        await native.run(renderJpeg);
-        return;
-      }
       final proxy = widget.session._proxy!;
       if (rdp) {
         final desktop = RdpClient(
@@ -155,11 +174,11 @@ class _DesktopViewerState extends State<_DesktopViewer>
     setState(() => image = frame);
   }
 
-  Future<void> renderJpeg(Uint8List jpeg) async {
+  Future<void> renderJpeg(MacDesktopClient source, Uint8List jpeg) async {
     final codec = await ui.instantiateImageCodec(jpeg);
     try {
       final frame = await codec.getNextFrame();
-      if (!mounted) {
+      if (!mounted || client != source) {
         frame.image.dispose();
         return;
       }
@@ -185,6 +204,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
 
   @override
   void dispose() {
+    widget.session.removeListener(_syncMac);
     WidgetsBinding.instance.removeObserver(this);
     client?.close();
     focus.dispose();
@@ -354,15 +374,12 @@ class _DesktopViewerState extends State<_DesktopViewer>
                         style: TextStyle(color: Colors.white),
                       ),
                     ),
-                  IconButton(
-                    tooltip: full
-                        ? (en ? 'Exit full screen' : '退出全屏')
-                        : (en ? 'Full screen' : '全屏'),
-                    icon: Icon(
-                      full ? Icons.fullscreen_exit : Icons.fullscreen,
-                      color: Colors.white,
-                    ),
-                    onPressed: toggle,
+                  _desktopControls(
+                    widget.session,
+                    full: full,
+                    toggle: toggle,
+                    exit: widget.onDisconnect ?? () => Navigator.pop(context),
+                    onDark: true,
                   ),
                   TextButton.icon(
                     onPressed:

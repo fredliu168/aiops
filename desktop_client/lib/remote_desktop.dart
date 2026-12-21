@@ -15,6 +15,33 @@ class RemoteDesktopSession extends ChangeNotifier {
   final ServerApi api;
   BrowserProxyServer? _proxy;
   MacDesktopClient? _native;
+  MacDesktopSettings _settings = const MacDesktopSettings();
+  String get _settingsKey =>
+      'macDesktop.${api.profile.id}.${api.profile.origin}';
+
+  // Capture settings belong to a ticket. Keep the old stream alive until
+  // the replacement has completed its handshake.
+  Future<void> changeMacSettings(MacDesktopSettings value) async {
+    final previous = _native;
+    if (previous == null || _closed || _busy || value == _settings) return;
+    _busy = true;
+    try {
+      final next = await MacDesktopClient.connect(api, settings: value);
+      if (_closed || _native != previous) {
+        next.close();
+        return;
+      }
+      _native = next;
+      _settings = value;
+      notifyListeners();
+      previous.close();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_settingsKey, value.encode());
+    } finally {
+      _busy = false;
+    }
+  }
+
   bool _closed = false;
   bool _busy = false;
   String? error;
@@ -48,6 +75,7 @@ class RemoteDesktopSession extends ChangeNotifier {
         }
         protocol = type;
         remote = port;
+        _settings = settings;
         _native = client;
       } finally {
         _busy = false;
@@ -154,10 +182,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
   String? message;
   MacDesktopSettings _macSettings = const MacDesktopSettings();
 
-  String get _macSettingsKey {
-    final profile = widget.session.api.profile;
-    return 'macDesktop.${profile.id}.${profile.origin}';
-  }
+  String get _macSettingsKey => widget.session._settingsKey;
 
   @override
   void initState() {
@@ -251,6 +276,9 @@ class _DesktopDialogState extends State<_DesktopDialog> {
           barrierDismissible: false,
           builder: (_) => _DesktopViewer(session, user, secret, en),
         );
+        if (mounted && type.native) {
+          setState(() => _macSettings = session._settings);
+        }
       } finally {
         if (viewer == null) await session.stop();
       }
