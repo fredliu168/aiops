@@ -55,10 +55,10 @@ void _closeMediaPlayers() {
 
 const _dockAppsId = 'apps';
 
-/// Apps 图标默认位于 Dock 从右数第二格。
+/// Apps 图标默认位于 Dock 从左数第二格。
 List<String> _defaultDockOrder() {
   final order = [for (final app in _DesktopLayout._apps) app.section];
-  order.insert(order.length - 2, _dockAppsId);
+  order.insert(1, _dockAppsId);
   return order;
 }
 

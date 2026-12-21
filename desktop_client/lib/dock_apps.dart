@@ -57,10 +57,12 @@ extension _DockApps on _DesktopHomeState {
       );
 
   Widget _appsButton() {
+    // Other 58 px Dock assets have about 47 px of visible artwork.
     final icon = Container(
-      width: 58,
-      height: 58,
-      padding: const EdgeInsets.all(8),
+      key: const ValueKey('apps-artwork'),
+      width: 47,
+      height: 47,
+      padding: const EdgeInsets.all(7),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
         color: const Color(0xfffafafa),

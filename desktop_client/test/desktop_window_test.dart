@@ -198,7 +198,7 @@ void main() {
       isNot(contains('remote-desktop')),
     );
   });
-  testWidgets('Apps 图标与 Dock 图标等大，默认右边第二个并可拖动保存', (tester) async {
+  testWidgets('Apps 图标与 Dock 图标等大，默认左边第二个并可拖动保存', (tester) async {
     await openDesktopWindow(tester);
     final apps = find.byKey(const ValueKey('dock-apps'));
     final files = find.byKey(const ValueKey('dock-files'));
@@ -206,8 +206,13 @@ void main() {
     expect(apps, findsOneWidget);
 
     final ids = visibleDockOrder(tester);
-    expect(ids[ids.length - 2], 'apps');
+    expect(ids[1], 'apps');
     expect(ids.last, 'system');
+    expect(ids.first, 'servers');
+    expect(
+      tester.getSize(find.byKey(const ValueKey('apps-artwork'))),
+      const Size.square(47),
+    );
     expect(tester.getSize(find.byTooltip('Apps')), const Size(58, 58));
     expect(
       tester.getSize(find.byTooltip('Apps')),
@@ -228,15 +233,17 @@ void main() {
 
     final prefs = await SharedPreferences.getInstance();
     final order = prefs.getStringList('ui.dockOrder')!;
-    expect(order.indexOf('apps'), order.indexOf('files') - 1);
-    expect(tester.getCenter(apps).dx, lessThan(tester.getCenter(files).dx));
+    expect(order.indexOf('apps'), order.indexOf('files') + 1);
+    expect(tester.getCenter(apps).dx, greaterThan(tester.getCenter(files).dx));
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(const XingxunDesktopApp());
     await tester.pumpAndSettle();
     expect(
       tester.getCenter(find.byKey(const ValueKey('dock-apps'))).dx,
-      lessThan(tester.getCenter(find.byKey(const ValueKey('dock-files'))).dx),
+      greaterThan(
+        tester.getCenter(find.byKey(const ValueKey('dock-files'))).dx,
+      ),
     );
     await tester.tap(find.byKey(const ValueKey('dock-apps')));
     await tester.pumpAndSettle();
@@ -244,7 +251,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
-  testWidgets('旧版 Dock 顺序升级后 Apps 位于右边第二个', (tester) async {
+  testWidgets('旧版 Dock 顺序升级后 Apps 位于左边第二个', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -270,7 +277,7 @@ void main() {
     await tester.pumpAndSettle();
     final ids = visibleDockOrder(tester);
     expect(ids.first, 'files');
-    expect(ids[ids.length - 2], 'apps');
+    expect(ids[1], 'apps');
     expect(ids.last, 'system');
     await tester.pumpWidget(const SizedBox());
     await tester.pump();

@@ -647,10 +647,10 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         ...defaults,
       }.toList();
       if (!savedOrder.contains(_dockAppsId)) {
-        // 旧版没有把 Apps 图标记进顺序，默认放到 Dock 从右数第二格。
+        // 旧版没有把 Apps 图标记进顺序，默认放到 Dock 从左数第二格。
         order.remove(_dockAppsId);
-        final last = order.lastIndexWhere((id) => !_grouped.contains(id));
-        order.insert(last < 0 ? order.length : last, _dockAppsId);
+        final first = order.indexWhere((id) => !_grouped.contains(id));
+        order.insert(first + 1, _dockAppsId);
       }
       _dockOrder = order;
       final encoded = preferences.getString(_profilesKey);
