@@ -103,6 +103,25 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    let desktopChannel = FlutterMethodChannel(
+      name: "xingxun/desktopFullscreen", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    var enteredByViewer = false
+    desktopChannel.setMethodCallHandler { [weak self] call, result in
+      guard let window = self, call.method == "set", let full = call.arguments as? Bool else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let current = window.styleMask.contains(.fullScreen)
+      if full && !current {
+        enteredByViewer = true
+        window.toggleFullScreen(nil)
+      } else if !full && enteredByViewer {
+        enteredByViewer = false
+        if current { window.toggleFullScreen(nil) }
+      }
+      result(nil)
+    }
+
     let cursorChannel = FlutterMethodChannel(name: "xingxun/cursor", binaryMessenger: flutterViewController.engine.binaryMessenger)
     cursorChannel.setMethodCallHandler { call, result in
       guard call.method == "diagonal", let reverse = call.arguments as? Bool else {

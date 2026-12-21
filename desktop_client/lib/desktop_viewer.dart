@@ -285,10 +285,9 @@ class _DesktopViewerState extends State<_DesktopViewer>
   Widget build(BuildContext context) {
     final en = widget.en;
     final frame = image;
-    return Dialog(
-      insetPadding: EdgeInsets.zero,
-      backgroundColor: Colors.black,
-      child: Column(
+    return DesktopViewport(
+      toolbar: (full, toggle) => Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           ColoredBox(
             color: const Color(0xff20242a),
@@ -322,6 +321,16 @@ class _DesktopViewerState extends State<_DesktopViewer>
                       style: TextStyle(color: Colors.white),
                     ),
                   ),
+                IconButton(
+                  tooltip: full
+                      ? (en ? 'Exit full screen' : '退出全屏')
+                      : (en ? 'Full screen' : '全屏'),
+                  icon: Icon(
+                    full ? Icons.fullscreen_exit : Icons.fullscreen,
+                    color: Colors.white,
+                  ),
+                  onPressed: toggle,
+                ),
                 TextButton.icon(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.close, color: Colors.white),
@@ -359,22 +368,86 @@ class _DesktopViewerState extends State<_DesktopViewer>
                 ),
               ),
             ),
-          Expanded(
-            child: SizedBox.expand(
-              child: failure != null || frame == null
-                  ? Center(
-                      child: Text(
-                        failure ??
-                            (en
-                                ? 'Connecting to $protocol…'
-                                : '正在连接 $protocol…'),
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                    )
-                  : screen(frame),
-            ),
-          ),
         ],
+      ),
+      child: SizedBox.expand(
+        child: failure != null || frame == null
+            ? Center(
+                child: Text(
+                  failure ??
+                      (en ? 'Connecting to $protocol…' : '正在连接 $protocol…'),
+                  style: const TextStyle(color: Colors.white),
+                ),
+              )
+            : screen(frame),
+      ),
+    );
+  }
+}
+
+class DesktopViewport extends StatefulWidget {
+  const DesktopViewport({
+    super.key,
+    required this.toolbar,
+    required this.child,
+  });
+  final Widget Function(bool, VoidCallback) toolbar;
+  final Widget child;
+  @override
+  State<DesktopViewport> createState() => _DesktopViewportState();
+}
+
+class _DesktopViewportState extends State<DesktopViewport> {
+  static const channel = OptionalMethodChannel('xingxun/desktopFullscreen');
+  bool full = false;
+  bool visible = false;
+
+  void toggle() {
+    setState(() {
+      full = !full;
+      visible = false;
+    });
+    unawaited(channel.invokeMethod<void>('set', full));
+  }
+
+  @override
+  void dispose() {
+    if (full) unawaited(channel.invokeMethod<void>('set', false));
+    super.dispose();
+  }
+
+  void reveal(bool value) {
+    if (visible != value) setState(() => visible = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bar = widget.toolbar(full, toggle);
+    return Material(
+      color: Colors.black,
+      child: MouseRegion(
+        onHover: full && !visible
+            ? (event) => reveal(event.localPosition.dy <= 12)
+            : null,
+        onExit: (_) => reveal(false),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Column(
+              children: [
+                if (!full) bar,
+                Expanded(child: widget.child),
+              ],
+            ),
+            if (full && visible)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: MouseRegion(onExit: (_) => reveal(false), child: bar),
+              ),
+          ],
+        ),
       ),
     );
   }
