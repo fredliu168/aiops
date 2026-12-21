@@ -88,6 +88,17 @@ instance="$HOME/.local/share/xingxun"
 
 长期运行时，把上述环境变量和可执行文件的绝对路径交给服务管理器。仓库中的 [deploy/start.sh](../deploy/start.sh) 使用特定机器的主目录、端口和安装布局，复用前先核对这些设置。
 
+### 在 macOS 上运行并原生控制系统桌面
+
+要使用客户端的「MAC」远程桌面，需要把星巡服务端直接运行在要控制的 Mac 上（macOS 14 及以上），不能使用 Linux 容器。在 Mac 上安装 Rust 工具链和 Xcode Command Line Tools（提供 `swiftc`），然后在仓库根目录按上文直接运行二进制的方式启动服务。首次构建会用 `swiftc` 编译并内嵌一个原生桌面辅助程序，不需要另外安装桌面客户端或开启「屏幕共享」、VNC、RDP。
+
+在「系统设置 → 隐私与安全性」中，为运行星巡服务的程序开启：
+
+- **屏幕录制**：由 ScreenCaptureKit 采集主显示器画面。
+- **辅助功能**：允许 CGEvent 注入鼠标和键盘事件。缺少时仍可查看画面，但操作会被系统忽略。
+
+从终端启动服务时，授权对象通常是 Terminal 或 iTerm；通过 LaunchAgent 启动时则是运行服务的程序。授权后需要重新启动该程序和星巡服务，再在客户端选择「远程桌面 → MAC」连接。服务端可用 `MAC_DESKTOP_FPS`（默认 `8`）、`MAC_DESKTOP_MAX_WIDTH`（默认 `1440`）、`MAC_DESKTOP_QUALITY`（默认 `0.62`）调节带宽与清晰度。原生模式仅采集主显示器；服务端进程退出或断开连接时会结束对应会话并释放已按下的按键。该功能未在 Linux 服务端实现，Linux 主机仍使用 RDP 或 VNC。
+
 ## 配置与持久化
 
 | 环境变量 | 直接运行时的默认值 | 用途 |
@@ -114,7 +125,7 @@ instance="$HOME/.local/share/xingxun"
 | `POST /v1/challenge`、`POST /v1/call` | 原样转发 JSON 请求与响应 |
 | `POST /history/v1/challenge`、`POST /history/v1/call` | 保留历史记录接口 |
 | `POST /v1/data` | 保留 `Authorization`、`X-Offset`、`X-Probe`、视频相关请求头和二进制响应 |
-| `GET /v1/term`、`GET /v1/browser-proxy` | 透传 WebSocket Upgrade、原始查询参数、Host 和 Origin，允许长连接 |
+| `GET /v1/term`、`GET /v1/browser-proxy`、`GET /v1/mac-desktop` | 透传 WebSocket Upgrade、原始查询参数、Host 和 Origin，允许长连接 |
 | `POST /v1/playground` | 关闭代理响应缓冲，让客户端逐段显示回复 |
 | `/mcp` | 使用 MCP 时开放，保留认证头，避免把密钥写入日志 |
 

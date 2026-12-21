@@ -1,0 +1,320 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xingxun_desktop/main.dart';
+
+class _Channel {
+  _Channel(this.key);
+  final SecretKey key;
+  final _aes = AesGcm.with256bits();
+  int _counter = 0;
+
+  Uint8List _nonce(int sequence) =>
+      (ByteData(12)..setUint64(4, sequence)).buffer.asUint8List();
+
+  Future<Uint8List> seal(List<int> plain) async {
+    final iv = _nonce(_counter++);
+    final box = await _aes.encrypt(plain, secretKey: key, nonce: iv);
+    final frame = Uint8List(12 + box.cipherText.length + 16);
+    frame.setRange(0, 12, iv);
+    frame.setRange(12, frame.length - 16, box.cipherText);
+    frame.setRange(frame.length - 16, frame.length, box.mac.bytes);
+    return frame;
+  }
+
+  Future<Uint8List> open(dynamic raw) async {
+    final frame = raw as List<int>;
+    final iv = _nonce(_counter++);
+    final data = Uint8List.fromList(frame);
+    for (var i = 0; i < 12; i++) {
+      if (data[i] != iv[i]) throw StateError('nonce out of order');
+    }
+    final plain = await _aes.decrypt(
+      SecretBox(
+        Uint8List.sublistView(data, 12, data.length - 16),
+        nonce: iv,
+        mac: Mac(Uint8List.sublistView(data, data.length - 16)),
+      ),
+      secretKey: key,
+    );
+    return Uint8List.fromList(plain);
+  }
+}
+
+Uint8List _frame(int sequence, int width, int height, List<int> jpeg) {
+  final data = ByteData(13 + jpeg.length);
+  data.setUint8(0, 2);
+  data.setUint32(1, sequence);
+  data.setUint32(5, width);
+  data.setUint32(9, height);
+  final out = data.buffer.asUint8List();
+  out.setRange(13, out.length, jpeg);
+  return out;
+}
+
+class _FakeMacServer {
+  late HttpServer _server;
+  final _secret = List<int>.generate(32, (i) => (i * 7 + 3) & 255);
+  final _ticketBytes = List<int>.generate(32, (i) => (i * 13 + 9) & 255);
+  final received = <Map<String, dynamic>>[];
+  final _aes = AesGcm.with256bits();
+  WebSocket? socket;
+  _Channel? _c2s;
+  _Channel? _s2c;
+  String? receiveError;
+  bool denyScreen = false;
+  Object? httpError;
+
+  int get port => _server.port;
+  String get keyHex =>
+      _secret.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  String get ticket =>
+      _ticketBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+  Future<SecretKey> _derive(String info, List<int> salt) =>
+      Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
+        secretKey: SecretKey(_secret),
+        nonce: salt,
+        info: utf8.encode(info),
+      );
+
+  Future<void> start() async {
+    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server.listen((request) {
+      unawaited(_handle(request));
+    });
+  }
+
+  Future<void> _handle(HttpRequest request) async {
+    try {
+      if (request.uri.path == '/v1/challenge' && request.method == 'POST') {
+        await request.drain<void>();
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode({'challenge': 'test-challenge'}));
+        await request.response.close();
+        return;
+      }
+      if (request.uri.path == '/v1/call' && request.method == 'POST') {
+        final body = jsonDecode(
+          await utf8.decoder.bind(request).join(),
+        ) as Map<String, dynamic>;
+        final challenge = body['challenge'] as String;
+        final requestKey = await _derive(
+          'api-ssh/v1/request',
+          utf8.encode(challenge),
+        );
+        final iv = base64Decode(body['iv'] as String);
+        final data = base64Decode(body['data'] as String);
+        final plain = await _aes.decrypt(
+          SecretBox(
+            data.sublist(0, data.length - 16),
+            nonce: iv,
+            mac: Mac(data.sublist(data.length - 16)),
+          ),
+          secretKey: requestKey,
+        );
+        final operation = jsonDecode(utf8.decode(plain)) as Map;
+        if (operation['op'] != 'macdesktop') {
+          fail('unexpected operation $operation');
+        }
+        final responseKey = await _derive(
+          'api-ssh/v1/response',
+          utf8.encode(challenge),
+        );
+        final responseIv = List<int>.filled(12, 4);
+        final box = await _aes.encrypt(
+          utf8.encode(
+            jsonEncode({
+              'ok': {
+                'session': ticket,
+                'ttl_seconds': 30,
+                'protocol': 'macdesktop.aesgcm.v1',
+              },
+            }),
+          ),
+          secretKey: responseKey,
+          nonce: responseIv,
+        );
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'challenge': challenge,
+            'iv': base64Encode(responseIv),
+            'data': base64Encode([...box.cipherText, ...box.mac.bytes]),
+          }),
+        );
+        await request.response.close();
+        return;
+      }
+      if (request.uri.path == '/v1/mac-desktop') {
+        expect(request.uri.queryParameters['s'], ticket);
+        expect(request.headers.value('origin'), 'http://127.0.0.1:$port');
+        expect(
+          request.headers.value('sec-websocket-protocol'),
+          'macdesktop.aesgcm.v1',
+        );
+        final ws = await WebSocketTransformer.upgrade(
+          request,
+          protocolSelector: (protocols) =>
+              protocols.contains('macdesktop.aesgcm.v1')
+              ? 'macdesktop.aesgcm.v1'
+              : null,
+        );
+        socket = ws;
+        _c2s = _Channel(
+          await _derive('api-ssh/v1/mac-desktop/c2s', _ticketBytes),
+        );
+        _s2c = _Channel(
+          await _derive('api-ssh/v1/mac-desktop/s2c', _ticketBytes),
+        );
+        if (denyScreen) {
+          await sendControl({
+            't': 'error',
+            'code': 'screen-recording',
+            'message': '请先授权屏幕录制',
+          });
+        } else {
+          await sendControl({
+            't': 'hello',
+            'platform': 'macos',
+            'width': 200,
+            'height': 100,
+            'accessibility': false,
+          });
+          await _raw(_frame(1, 200, 100, [0xff, 0xd8, 0xff, 0xd9]));
+        }
+        final channel = _c2s!;
+        unawaited(() async {
+          await for (final frame in ws) {
+            try {
+              final plain = await channel.open(frame);
+              received.add(
+                jsonDecode(utf8.decode(plain)) as Map<String, dynamic>,
+              );
+            } catch (error) {
+              receiveError = '$error';
+            }
+          }
+        }());
+        return;
+      }
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+    } catch (error, stack) {
+      httpError = '$error\n$stack';
+    }
+  }
+
+  Future<void> _raw(List<int> plain) async {
+    socket!.add(await _s2c!.seal(plain));
+  }
+
+  Future<void> sendControl(Map<String, Object?> message) =>
+      _raw([1, ...utf8.encode(jsonEncode(message))]);
+
+  Future<void> waitForMessages(int count) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (received.length < count) {
+      if (receiveError != null) fail('server receive failed: $receiveError');
+      if (httpError != null) fail('fake server failed: $httpError');
+      if (DateTime.now().isAfter(deadline)) {
+        fail('timed out waiting for $count messages, got $received');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
+  Future<void> close() async {
+    await socket?.close();
+    await _server.close(force: true);
+  }
+}
+
+void main() {
+  test('原生 Mac 桌面完成握手、JPEG 帧和键鼠事件的双向加密传输', () async {
+    final server = _FakeMacServer();
+    await server.start();
+    addTearDown(server.close);
+    final api = ServerApi(
+      ServerProfile(
+        id: 'mac',
+        name: 'mac',
+        origin: 'http://127.0.0.1:${server.port}',
+      ),
+      server.keyHex,
+    );
+    addTearDown(api.close);
+
+    final client = await MacDesktopClient.connect(api);
+    expect(client.width, 200);
+    expect(client.height, 100);
+    expect(client.accessibility, isFalse);
+
+    final frames = <Uint8List>[];
+    final gotFrame = Completer<void>();
+    final running = client.run((jpeg) async {
+      frames.add(jpeg);
+      if (!gotFrame.isCompleted) gotFrame.complete();
+    });
+    await gotFrame.future.timeout(const Duration(seconds: 8));
+    expect(frames.single, [0xff, 0xd8, 0xff, 0xd9]);
+
+    client.pointer(1, 50, 25); // left button, VNC mask bit 0
+    client.pointer(4, 20, 10); // right button, VNC mask bit 2 → Mac bit 1
+    client.pointer(2, 20, 10); // middle button, VNC mask bit 1 → Mac bit 2
+    client.key(0x04, true);
+    client.key(0x04, false);
+    client.scroll(2, 30, 50, 25);
+    await server.waitForMessages(6);
+    expect(server.received, [
+      {'t': 'pointer', 'x': 0.25, 'y': 0.25, 'b': 1},
+      {'t': 'pointer', 'x': 0.1, 'y': 0.1, 'b': 2},
+      {'t': 'pointer', 'x': 0.1, 'y': 0.1, 'b': 4},
+      {'t': 'key', 'code': 4, 'down': true},
+      {'t': 'key', 'code': 4, 'down': false},
+      {'t': 'scroll', 'x': 0.25, 'y': 0.25, 'dx': -2.0, 'dy': -30.0},
+    ]);
+
+    await server.sendControl({'t': 'error', 'message': 'session ended'});
+    await expectLater(
+      running.timeout(const Duration(seconds: 8)),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('session ended'),
+        ),
+      ),
+    );
+  });
+
+  test('缺少屏幕录制权限时握手错误直接反馈给调用方', () async {
+    final server = _FakeMacServer()..denyScreen = true;
+    await server.start();
+    addTearDown(server.close);
+    final api = ServerApi(
+      ServerProfile(
+        id: 'mac',
+        name: 'mac',
+        origin: 'http://127.0.0.1:${server.port}',
+      ),
+      server.keyHex,
+    );
+    addTearDown(api.close);
+
+    await expectLater(
+      MacDesktopClient.connect(api),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('屏幕录制'),
+        ),
+      ),
+    );
+  });
+}

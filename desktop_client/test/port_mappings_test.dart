@@ -63,13 +63,14 @@ void main() {
       insecure.start(DesktopProtocol.rdp, 3389),
       throwsStateError,
     );
+    await expectLater(insecure.start(DesktopProtocol.mac, 0), throwsStateError);
     final m = await open('https://localhost');
     final session = m.desktop;
     await expectLater(
       session.start(DesktopProtocol.vnc, 65536),
       throwsStateError,
     );
-    for (final type in DesktopProtocol.values) {
+    for (final type in DesktopProtocol.values.where((type) => !type.native)) {
       await session.start(type, type.port);
       expect(session.protocol, type);
       expect(session.address, startsWith('127.0.0.1:'));

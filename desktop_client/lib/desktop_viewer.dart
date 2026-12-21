@@ -14,7 +14,9 @@ class _DesktopViewerState extends State<_DesktopViewer>
     with WidgetsBindingObserver {
   DesktopTransport? client;
   bool get rdp => widget.session.protocol == DesktopProtocol.rdp;
+  bool get mac => widget.session.protocol == DesktopProtocol.mac;
   String get protocol => widget.session.protocol.name.toUpperCase();
+  String? notice;
   static final scanCodes = {
     for (final entry in kWindowsToPhysicalKey.entries) entry.value: entry.key,
   };
@@ -33,6 +35,20 @@ class _DesktopViewerState extends State<_DesktopViewer>
 
   Future<void> open() async {
     try {
+      if (mac) {
+        final native = widget.session.native;
+        if (native == null) throw StateError('Mac 桌面会话已关闭');
+        client = native;
+        if (!native.accessibility && mounted) {
+          setState(
+            () => notice = widget.en
+                ? 'Accessibility permission is not granted on the Mac. You can view the screen, but keyboard and mouse input will be ignored. Allow it in System Settings → Privacy & Security → Accessibility, then reconnect.'
+                : 'Mac 服务端尚未获得辅助功能权限：可以查看画面，但键鼠操作会被系统忽略。请在「系统设置 → 隐私与安全性 → 辅助功能」中授权后重新连接。',
+          );
+        }
+        await native.run(renderJpeg);
+        return;
+      }
       final proxy = widget.session._proxy!;
       if (rdp) {
         final desktop = RdpClient(
@@ -122,6 +138,21 @@ class _DesktopViewerState extends State<_DesktopViewer>
     setState(() => image = frame);
   }
 
+  Future<void> renderJpeg(Uint8List jpeg) async {
+    final codec = await ui.instantiateImageCodec(jpeg);
+    try {
+      final frame = await codec.getNextFrame();
+      if (!mounted) {
+        frame.image.dispose();
+        return;
+      }
+      image?.dispose();
+      setState(() => image = frame.image);
+    } finally {
+      codec.dispose();
+    }
+  }
+
   void release() {
     for (final sym in pressed.values) {
       client?.key(sym, false);
@@ -183,6 +214,8 @@ class _DesktopViewerState extends State<_DesktopViewer>
       final value = code != null && code >= 32 ? code : e.logicalKey.keyId;
       final sym = rdp
           ? scanCodes[e.physicalKey]
+          : mac
+          ? (((id >> 16) == 0x07) ? id & 0xffff : null)
           : special[e.logicalKey] ??
                 (value >= 32 && value <= 0x10ffff
                     ? (value <= 255 ? value : 0x01000000 | value)
@@ -223,7 +256,18 @@ class _DesktopViewerState extends State<_DesktopViewer>
           onPointerMove: (e) => send(e.localPosition, e.buttons),
           onPointerHover: (e) => send(e.localPosition, e.buttons),
           onPointerSignal: (e) {
-            if (e is PointerScrollEvent && e.scrollDelta.dy != 0) {
+            if (e is! PointerScrollEvent) return;
+            final c = client;
+            if (c is MacDesktopClient) {
+              if (e.scrollDelta.dx != 0 || e.scrollDelta.dy != 0) {
+                c.scroll(
+                  e.scrollDelta.dx,
+                  e.scrollDelta.dy,
+                  e.localPosition.dx.floor().clamp(0, frame.width - 1),
+                  e.localPosition.dy.floor().clamp(0, frame.height - 1),
+                );
+              }
+            } else if (e.scrollDelta.dy != 0) {
               send(e.localPosition, e.buttons, e.scrollDelta.dy < 0 ? 8 : 16);
             }
           },
@@ -258,7 +302,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
                     style: const TextStyle(color: Colors.white),
                   ),
                 ),
-                if (frame != null && failure == null)
+                if (frame != null && failure == null && !mac)
                   TextButton(
                     onPressed: () {
                       release();
@@ -289,6 +333,32 @@ class _DesktopViewerState extends State<_DesktopViewer>
               ],
             ),
           ),
+          if (notice != null)
+            ColoredBox(
+              color: const Color(0xff5c4314),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: Colors.white,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        notice!,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           Expanded(
             child: SizedBox.expand(
               child: failure != null || frame == null

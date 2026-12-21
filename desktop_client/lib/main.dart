@@ -102,6 +102,7 @@ part 'file_toolbar.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'port_mappings.dart';
+part 'mac_desktop_client.dart';
 part 'remote_desktop.dart';
 part 'desktop_viewer.dart';
 part 'settings.dart';

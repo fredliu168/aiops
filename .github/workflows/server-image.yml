@@ -8,6 +8,7 @@ on:
       - '.dockerignore'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'build.rs'
       - 'Dockerfile'
       - 'src/**'
       - 'playground/**'

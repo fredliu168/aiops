@@ -32,6 +32,7 @@ mod cinema;
 mod dashboard;
 mod browser_proxy;
 mod external;
+mod mac_desktop;
 mod mcp;
 mod playground;
 mod terminal;
@@ -136,6 +137,7 @@ async fn call(
             }
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
+            Ok(Operation::MacDesktop) => mac_desktop::ticket(),
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path).await,
             Ok(Operation::Complete { line, cwd }) => run_complete(&app, &line, cwd.as_deref()),
@@ -263,6 +265,8 @@ enum Operation {
     Browse { url: String },
     BrowserProxyTickets { count: u8 },
     BrowserProxy { host: String, port: u16 },
+    /// 申请一次性票据，用 WebSocket 原生采集/控制 macOS 桌面。
+    MacDesktop,
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },
     Docker { action: dashboard::Action, #[serde(default)] id: String, #[serde(default)] path: String },
@@ -683,6 +687,9 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
+        Operation::MacDesktop => {
+            return Err(io::Error::other("需要异步上下文"));
+        }
         Operation::Admin { .. }
         | Operation::Cinema { .. }
         | Operation::External { .. }
@@ -736,7 +743,8 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         | Operation::McpKeySet { .. }
         | Operation::McpKeyReset { .. }
         | Operation::McpKeyExpiry { .. }
-        | Operation::McpKeyDelete => {
+        | Operation::McpKeyDelete
+        | Operation::MacDesktop => {
             unreachable!()
         }
         Operation::Range { offset, .. } => {
@@ -1734,6 +1742,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/call", post(call))
         .route("/v1/playground", post(playground::chat))
         .route("/v1/browser-proxy", get(browser_proxy::connect))
+        .route("/v1/mac-desktop", get(mac_desktop::connect))
         .route("/v1/term", get(terminal_handler))
         .route("/mcp", post(mcp::endpoint).get(mcp::get_endpoint))
         .route(
