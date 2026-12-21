@@ -56,6 +56,36 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await (await ServerSocket.bind('127.0.0.1', port)).close();
   });
+  test('远程桌面只允许 HTTPS，临时监听独立于持久映射', () async {
+    final insecure = (await open('http://localhost')).desktop;
+    await expectLater(
+      insecure.start(DesktopProtocol.rdp, 3389),
+      throwsStateError,
+    );
+    final m = await open('https://localhost');
+    final session = m.desktop;
+    await expectLater(
+      session.start(DesktopProtocol.vnc, 65536),
+      throwsStateError,
+    );
+    for (final type in DesktopProtocol.values) {
+      await session.start(type, type.port);
+      expect(session.protocol, type);
+      expect(session.address, startsWith('127.0.0.1:'));
+      expect(m.rules, isEmpty);
+      final port = int.parse(session.address!.split(':').last);
+      await expectLater(session.start(type, type.port), throwsStateError);
+      await session.stop();
+      await (await ServerSocket.bind('127.0.0.1', port)).close();
+    }
+    await session.start(DesktopProtocol.rdp, 3389);
+    m.api.close();
+    expect(session.address, isNull);
+    await expectLater(
+      session.start(DesktopProtocol.rdp, 3389),
+      throwsStateError,
+    );
+  });
   test('通过 HTTPS 同时转发两个独立 TCP 服务', () async {
     final m = await open(origin!);
     Future<int> forward(int marker) async {
@@ -91,6 +121,14 @@ void main() {
     }
 
     await Future.wait([check(a, 22), check(b, 80)]);
+    final desktop = await bind();
+    desktop.listen((s) {
+      s.add([82]);
+      s.listen(s.add, onDone: s.destroy);
+    });
+    await m.desktop.start(DesktopProtocol.vnc, desktop.port);
+    await check(int.parse(m.desktop.address!.split(':').last), 82);
+    await m.desktop.stop();
     await m.stop(a);
     await check(b, 80);
   }, skip: origin == null || !origin.startsWith('https://') || key == null);

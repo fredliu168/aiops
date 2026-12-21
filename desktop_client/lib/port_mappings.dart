@@ -97,9 +97,12 @@ class PortMappings extends ChangeNotifier {
     await _running.remove(local)?.close();
   });
 
+  late final desktop = RemoteDesktopSession(api);
+
   void close() {
     if (_closed) return;
     _closed = true;
+    desktop.close();
     for (final proxy in _running.values) {
       unawaited(proxy.close());
     }

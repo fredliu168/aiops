@@ -97,6 +97,7 @@ part 'file_toolbar.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'port_mappings.dart';
+part 'remote_desktop.dart';
 part 'settings.dart';
 part 'about_content.dart';
 part 'account.dart';
@@ -478,10 +479,11 @@ class ServerApi {
         info: utf8.encode('api-ssh/v1/$direction'),
       );
 
-  late final portMappings = PortMappings(this);
+  static final _mappings = Expando<PortMappings>();
+  PortMappings get portMappings => _mappings[this] ??= PortMappings(this);
 
   void close() {
-    portMappings.close();
+    _mappings[this]?.close();
     _http.close(force: true);
   }
 }
@@ -604,7 +606,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     _closeMusic();
     _closeMediaPlayers();
     final previous = _api;
-    previous?.portMappings.close();
+    if (previous != null) ServerApi._mappings[previous]?.close();
     final admin = _administrator;
     _adminExpiry?.cancel();
     _administrator = null;

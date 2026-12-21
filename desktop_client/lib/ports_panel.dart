@@ -561,6 +561,14 @@ fi''';
           children: [
             const Expanded(child: _UiLabel('SSH 与端口', style: _settingsHeading)),
             TextButton.icon(
+              icon: const Icon(Icons.desktop_windows),
+              label: Text(_english(context) ? "Remote desktop" : "远程桌面"),
+              onPressed: () => showMacDialog<void>(
+                context: context,
+                builder: (_) => _DesktopDialog(widget.api.portMappings.desktop),
+              ),
+            ),
+            TextButton.icon(
               icon: const Icon(Icons.swap_horiz),
               label: Text(_english(context) ? 'Port mapping' : '端口映射'),
               onPressed: () => showMacDialog<void>(
