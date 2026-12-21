@@ -971,6 +971,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
       return _DesktopDialog(
         api.portMappings.desktop,
         directMac: window.directMac,
+        viewportKey: window.remoteViewport,
         closeWindow: () =>
             _desktopWindows.currentState?.quitSection('remote-desktop'),
       );

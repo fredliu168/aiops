@@ -8,6 +8,7 @@ class _DesktopWindow {
   final String id;
   final String section;
   bool directMac = false;
+  late final remoteViewport = GlobalKey<_DesktopViewportState>();
   GalleryAlbum? gallery;
   String? pageTitle;
   final ValueNotifier<Rect> geometry;
@@ -329,11 +330,22 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       onMove: (delta) {
         window.rect = fitted(window.rect.shift(delta), size);
       },
-      trailing:
-          window.isCalendar ||
-              window.section == 'remote-desktop' ||
-              window.section == 'music' ||
-              (window.section == 'image-viewer' && widget.api == null)
+      trailing: window.section == 'remote-desktop'
+          ? ListenableBuilder(
+              listenable: widget.api!.portMappings.desktop,
+              builder: (context, _) =>
+                  widget.api!.portMappings.desktop.connected
+                  ? IconButton(
+                      tooltip: _english(context) ? 'Full screen' : '全屏',
+                      icon: const Icon(Icons.fullscreen, size: 19),
+                      onPressed: () =>
+                          window.remoteViewport.currentState?.toggle(),
+                    )
+                  : const SizedBox.shrink(),
+            )
+          : window.isCalendar ||
+                window.section == 'music' ||
+                (window.section == 'image-viewer' && widget.api == null)
           ? null
           : IconButton(
               tooltip: _ui(context, '新建窗口'),

@@ -7,7 +7,9 @@ class _DesktopViewer extends StatefulWidget {
     this.password,
     this.en, {
     this.onDisconnect,
+    this.viewportKey,
   });
+  final GlobalKey<_DesktopViewportState>? viewportKey;
   final VoidCallback? onDisconnect;
   final RemoteDesktopSession session;
   final String username;
@@ -293,63 +295,65 @@ class _DesktopViewerState extends State<_DesktopViewer>
     final en = widget.en;
     final frame = image;
     return DesktopViewport(
+      key: widget.viewportKey,
       toolbar: (full, toggle) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ColoredBox(
-            color: const Color(0xff20242a),
-            child: Row(
-              children: [
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    '$protocol   ·   ${widget.session.api.profile.name}   ${frame == null ? "" : "${frame.width} × ${frame.height}"}',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                ),
-                if (frame != null && failure == null && !mac)
-                  TextButton(
-                    onPressed: () {
-                      release();
-                      final chord = rdp
-                          ? [0x1d, 0x38, 0xe053]
-                          : [0xffe3, 0xffe9, 0xffff];
-                      for (final sym in chord) {
-                        client?.key(sym, true);
-                      }
-                      for (final sym in chord.reversed) {
-                        client?.key(sym, false);
-                      }
-                      focus.requestFocus();
-                    },
-                    child: const Text(
-                      'Ctrl + Alt + Del',
-                      style: TextStyle(color: Colors.white),
+          if (full || widget.onDisconnect == null)
+            ColoredBox(
+              color: const Color(0xff20242a),
+              child: Row(
+                children: [
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Text(
+                      '$protocol   ·   ${widget.session.api.profile.name}   ${frame == null ? "" : "${frame.width} × ${frame.height}"}',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white),
                     ),
                   ),
-                IconButton(
-                  tooltip: full
-                      ? (en ? 'Exit full screen' : '退出全屏')
-                      : (en ? 'Full screen' : '全屏'),
-                  icon: Icon(
-                    full ? Icons.fullscreen_exit : Icons.fullscreen,
-                    color: Colors.white,
+                  if (frame != null && failure == null && !mac)
+                    TextButton(
+                      onPressed: () {
+                        release();
+                        final chord = rdp
+                            ? [0x1d, 0x38, 0xe053]
+                            : [0xffe3, 0xffe9, 0xffff];
+                        for (final sym in chord) {
+                          client?.key(sym, true);
+                        }
+                        for (final sym in chord.reversed) {
+                          client?.key(sym, false);
+                        }
+                        focus.requestFocus();
+                      },
+                      child: const Text(
+                        'Ctrl + Alt + Del',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: full
+                        ? (en ? 'Exit full screen' : '退出全屏')
+                        : (en ? 'Full screen' : '全屏'),
+                    icon: Icon(
+                      full ? Icons.fullscreen_exit : Icons.fullscreen,
+                      color: Colors.white,
+                    ),
+                    onPressed: toggle,
                   ),
-                  onPressed: toggle,
-                ),
-                TextButton.icon(
-                  onPressed:
-                      widget.onDisconnect ?? () => Navigator.pop(context),
-                  icon: const Icon(Icons.close, color: Colors.white),
-                  label: Text(
-                    en ? 'Disconnect' : '断开',
-                    style: const TextStyle(color: Colors.white),
+                  TextButton.icon(
+                    onPressed:
+                        widget.onDisconnect ?? () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    label: Text(
+                      en ? 'Disconnect' : '断开',
+                      style: const TextStyle(color: Colors.white),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
           if (notice != null)
             ColoredBox(
               color: const Color(0xff5c4314),

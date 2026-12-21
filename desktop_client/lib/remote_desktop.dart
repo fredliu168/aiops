@@ -131,7 +131,9 @@ class _DesktopDialog extends StatefulWidget {
     this.session, {
     this.directMac = false,
     this.closeWindow,
+    this.viewportKey,
   });
+  final GlobalKey<_DesktopViewportState>? viewportKey;
   final VoidCallback? closeWindow;
   final bool directMac;
   final RemoteDesktopSession session;
@@ -239,6 +241,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
               secret,
               en,
               onDisconnect: widget.closeWindow,
+              viewportKey: widget.viewportKey,
             ),
           );
           return;
