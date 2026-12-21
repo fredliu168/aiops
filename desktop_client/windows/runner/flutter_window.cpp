@@ -16,7 +16,7 @@ constexpr UINT_PTR kTitleClockTimer = 0x5858;
 void UpdateTitleTime(HWND hwnd) {
   SYSTEMTIME now{};
   GetLocalTime(&now);
-  wchar_t title[64];
+  wchar_t title[ARRAYSIZE(FlutterWindow::kTitle) + 16];
   swprintf_s(title, ARRAYSIZE(title), L"%ls   \u00b7   %02d:%02d",
              FlutterWindow::kTitle, now.wHour, now.wMinute);
   SetWindowTextW(hwnd, title);

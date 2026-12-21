@@ -67,10 +67,18 @@ class MainFlutterWindow: NSWindow {
   private var previewSizeController: PreviewSizeController?
   private var clockTimer: Timer?
 
+  private let clientTitle: String = {
+    let name = "星巡 AI 智能运维"
+    let info = Bundle.main.infoDictionary
+    guard let version = info?["CFBundleShortVersionString"] as? String else { return name }
+    let build = (info?["CFBundleVersion"] as? String).map { "+" + $0 } ?? ""
+    return "\(name) v\(version)\(build)"
+  }()
+
   private func updateTitleTime() {
     let now = Date()
     let parts = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute, .second], from: now)
-    title = String(format: "星巡 AI 智能运维   ·   %02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    title = clientTitle + String(format: "   ·   %02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     clockTimer?.invalidate()
     let timer = Timer(timeInterval: Double(60 - (parts.second ?? 0)), repeats: false) { [weak self] _ in
       self?.updateTitleTime()
@@ -250,7 +258,8 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
-    updateTitleTime()
+    // FlutterAppDelegate replaces the nib title during applicationWillFinishLaunching.
+    DispatchQueue.main.async { [weak self] in self?.updateTitleTime() }
   }
 }
 
