@@ -12,8 +12,8 @@ import 'dart:convert';
 /// 解压脚本在目标主机上的固定文件名前缀。
 const extractScriptName = '.xingxun-extract';
 
-/// 单次解压默认允许写出的总字节数（4 GiB）。
-const extractMaxBytes = 4 * 1024 * 1024 * 1024;
+/// 单次解压默认允许写出的总字节数（64 GiB）。
+const extractMaxBytes = 64 * 1024 * 1024 * 1024;
 
 /// 进度标记，与脚本里的输出保持一致。
 const extractProgressMarker = '@@XINGXUN-EXTRACT@@';
@@ -69,7 +69,7 @@ DONE_TAG = "@@XINGXUN-EXTRACT-DONE@@"
 
 PROGRESS_INTERVAL = 0.5
 CHUNK_SIZE = 65536
-DEFAULT_MAX_BYTES = 4294967296
+DEFAULT_MAX_BYTES = 68719476736
 
 EXIT_OK = 0
 EXIT_FAILURE = 1

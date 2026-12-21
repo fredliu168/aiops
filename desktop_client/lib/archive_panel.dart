@@ -161,7 +161,7 @@ class _ExtractTargetDialogState extends State<_ExtractTargetDialog> {
             ),
             const SizedBox(height: 8),
             const _UiLabel(
-              '目标目录不存在时会自动创建；单次最多写出 4 GiB，软链接和特殊文件会被跳过。',
+              '目标目录不存在时会自动创建；单次最多写出 64 GiB，软链接和特殊文件会被跳过。',
               style: TextStyle(color: muted, fontSize: 11),
             ),
             CheckboxListTile(

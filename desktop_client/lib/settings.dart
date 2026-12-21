@@ -1045,7 +1045,7 @@ const _englishLabels = <String, String>{
   '停止 SSH 服务': 'Stop SSH service',
   "开始解压": "Extract",
   "归档": "Archive",
-  "目标目录不存在时会自动创建；单次最多写出 4 GiB，软链接和特殊文件会被跳过。": "Missing folders are created automatically. Extraction is limited to 4 GiB and skips symlinks and special files.",
+  "目标目录不存在时会自动创建；单次最多写出 64 GiB，软链接和特殊文件会被跳过。": "Missing folders are created automatically. Extraction is limited to 64 GiB and skips symlinks and special files.",
   "目标目录（服务端绝对路径）": "Destination (absolute server path)",
   "覆盖目标目录里已存在的同名文件": "Overwrite existing files",
   "解压到指定目录": "Extract to folder",

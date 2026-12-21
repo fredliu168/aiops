@@ -73,6 +73,11 @@ void main() {
     expect(request.cleanupCommand, contains('rm -f'));
   });
 
+  test('默认解压上限为 64 GiB，足以处理大型部署包', () {
+    expect(extractMaxBytes, 64 * 1024 * 1024 * 1024);
+    expect(extractScript, contains('DEFAULT_MAX_BYTES = 68719476736'));
+  });
+
   test('不加覆盖标记时不带 --overwrite', () {
     final request = ExtractRequest(
       id: 'x1',
