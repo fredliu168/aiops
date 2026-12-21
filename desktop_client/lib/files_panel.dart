@@ -3002,9 +3002,9 @@ class _FilesPanelState extends State<_FilesPanel>
   }
 
   Future<void> _nativePreview(String name, Uint8List data, String path) async {
-    if (extensionOf(name) == 'pdf') {
+    if (_embeddedDocument(name)) {
       if (mounted) {
-        openPdfFileWindow(context, name: name, path: path, bytes: data);
+        openDocumentFileWindow(context, name: name, path: path, bytes: data);
       }
       return;
     }

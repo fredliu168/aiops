@@ -256,6 +256,8 @@ class MainFlutterWindow: NSWindow {
     }
     let browserRegistrar = flutterViewController.registrar(forPlugin: "LocalBrowser")
     browserRegistrar.register(LocalBrowserFactory(messenger: flutterViewController.engine.binaryMessenger), withId: "xingxun/local-browser")
+    flutterViewController.registrar(forPlugin: "XingxunOffice").register(
+      OfficePreviewFactory(), withId: "xingxun/office")
     let pdfRegistrar = flutterViewController.registrar(forPlugin: "XingxunPDF")
     pdfRegistrar.register(FilePDFFactory(messenger: pdfRegistrar.messenger), withId: "xingxun/pdf")
     RegisterGeneratedPlugins(registry: flutterViewController)
@@ -263,6 +265,46 @@ class MainFlutterWindow: NSWindow {
     super.awakeFromNib()
     // FlutterAppDelegate replaces the nib title during applicationWillFinishLaunching.
     DispatchQueue.main.async { [weak self] in self?.updateTitleTime() }
+  }
+}
+
+// Quick Look needs a file URL for as long as the embedded view is alive.
+private final class OfficePreviewContainer: NSView {
+  var directory: URL?
+  deinit {
+    if let directory = directory { try? FileManager.default.removeItem(at: directory) }
+  }
+}
+
+private final class OfficePreviewFactory: NSObject, FlutterPlatformViewFactory {
+  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol)? {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(withViewIdentifier viewId: Int64, arguments args: Any?) -> NSView {
+    let container = OfficePreviewContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 580))
+    guard let values = args as? [String: Any],
+          let ext = values["extension"] as? String,
+          ["doc", "docx", "docm", "xls", "xlsx", "xlsm"].contains(ext),
+          let bytes = values["bytes"] as? FlutterStandardTypedData,
+          let preview = QLPreviewView(frame: container.bounds, style: .normal) else {
+      return NSTextField(wrappingLabelWithString: "无法打开文档预览")
+    }
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    do {
+      try fm.createDirectory(at: folder, withIntermediateDirectories: false,
+                             attributes: [.posixPermissions: 0o700])
+      container.directory = folder
+      let url = folder.appendingPathComponent("preview." + ext)
+      try bytes.data.write(to: url)
+      preview.autoresizingMask = [.width, .height]
+      preview.previewItem = url as NSURL
+      container.addSubview(preview)
+      return container
+    } catch {
+      return NSTextField(wrappingLabelWithString: "无法准备文档预览：" + error.localizedDescription)
+    }
   }
 }
 

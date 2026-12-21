@@ -216,7 +216,7 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
   bool large = false, opening = false;
   bool _canPreviewFile(_LocalEntry entry) =>
       entry.isFile &&
-      ((Platform.isMacOS && entry.name.toLowerCase().endsWith('.pdf')) ||
+      ((Platform.isMacOS && _embeddedDocument(entry.name)) ||
           !binaryFileExtensions.contains(
             entry.name.toLowerCase().split('.').last,
           ));
@@ -238,9 +238,9 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
       error = null;
     });
     try {
-      final pdf = entry.name.toLowerCase().endsWith('.pdf');
-      final limit = pdf ? 128 * 1024 * 1024 : _FilesPanelState.textEditLimit;
-      final limitMessage = pdf ? 'PDF 预览上限为 128 MiB' : '文本预览上限为 4 MiB';
+      final document = Platform.isMacOS && _embeddedDocument(entry.name);
+      final limit = document ? 128 * 1024 * 1024 : _FilesPanelState.textEditLimit;
+      final limitMessage = document ? '文档预览上限为 128 MiB' : '文本预览上限为 4 MiB';
       if (entry.size > limit) throw StateError(limitMessage);
       final file = await File(entry.path).open();
       final Uint8List bytes;
@@ -251,8 +251,8 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
       }
       if (bytes.length > limit) throw StateError(limitMessage);
       if (!mounted) return;
-      if (pdf) {
-        openPdfFileWindow(
+      if (document) {
+        openDocumentFileWindow(
           context,
           name: entry.name,
           path: entry.path,
