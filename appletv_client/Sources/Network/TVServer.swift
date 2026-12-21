@@ -30,6 +30,7 @@ private struct Command: Encodable {
     var hide_hidden: Bool? = nil
     var file: Download? = nil
     var data: String? = nil
+    var request: CinemaRequest? = nil
 }
 
 private struct Envelope: Codable {
@@ -193,6 +194,10 @@ actor TVServer: LibrarySource {
 
     func list(path: String) async throws -> [FileEntry] {
         try await call(Command(op: "list", path: path))
+    }
+
+    func cinema<Value: Decodable>(_ request: CinemaRequest) async throws -> Value {
+        try await call(Command(op: "cinema", request: request))
     }
 
     func stream(path: String) async throws -> any MovieStream {

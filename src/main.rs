@@ -28,6 +28,7 @@ use std::{
 };
 
 mod authorization;
+mod cinema;
 mod dashboard;
 mod browser_proxy;
 mod mcp;
@@ -128,6 +129,7 @@ async fn call(
     } else {
         match serde_json::from_slice::<Operation>(&plain) {
             Ok(Operation::Admin { request }) => authorization::handle(&app.db, request).await,
+            Ok(Operation::Cinema { request }) => cinema::handle(&app.db, request).await,
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
             Ok(Operation::Terminal) => open_terminal(&app),
@@ -252,6 +254,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
     Admin { request: authorization::Request },
+    Cinema { request: cinema::Request },
     Browse { url: String },
     BrowserProxyTickets { count: u8 },
     BrowserProxy { host: String, port: u16 },
@@ -674,6 +677,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
             return Err(io::Error::other("需要 Home 上下文"));
         }
         Operation::Admin { .. }
+        | Operation::Cinema { .. }
         | Operation::Thumbnail { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
@@ -710,6 +714,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         | Operation::Transfer { .. }
         | Operation::Home { .. }
         | Operation::Admin { .. }
+        | Operation::Cinema { .. }
         | Operation::Thumbnail { .. }
         | Operation::PlaygroundConfig
         | Operation::PlaygroundSaveConfig { .. }
@@ -1690,6 +1695,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS transfer_history(rid TEXT PRIMARY KEY, record TEXT NOT NULL, updated INTEGER NOT NULL)").execute(&db).await?;
     authorization::initialize(&db).await?;
+    cinema::initialize(&db).await?;
     playground::initialize(&db).await?;
     mcp::init(&db).await?;
     let app = Arc::new(App {

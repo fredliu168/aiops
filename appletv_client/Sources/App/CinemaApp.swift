@@ -21,13 +21,20 @@ struct CinemaApp: App {
 struct MainScreen: View {
     @EnvironmentObject private var library: Library
     @State private var settings = false
+    @State private var profilesOpen = false
     @State private var selection: PlaybackChoice?
+
+    private var pickerPresented: Bool {
+        profilesOpen || (library.server != nil && library.cinema.phase == .needsProfile &&
+            library.cinema.activeProfile == nil)
+    }
 
     var body: some View {
         NavigationStack {
             Group {
                 if let server = library.server {
-                    CinemaHome(settings: { settings = true }, play: { selection = $0 })
+                    CinemaHome(settings: { settings = true }, profiles: { profilesOpen = true },
+                               play: { selection = $0 })
                         .id(ObjectIdentifier(server))
                 } else {
                     WelcomeScreen(warning: library.warning) { settings = true }
@@ -41,9 +48,23 @@ struct MainScreen: View {
             }
         }
         .fullScreenCover(isPresented: $settings) { SettingsScreen(initial: library.connection) }
+        .fullScreenCover(isPresented: Binding(get: { pickerPresented }, set: { if !$0 { profilesOpen = false } })) {
+            ProfilePickerView(allowDismiss: library.cinema.activeProfile != nil)
+        }
         .fullScreenCover(item: $selection) { choice in
-            if let server = library.server {
+            if let server = library.server(for: choice.movie) {
                 PlayerScreen(choice: choice, server: server)
+            } else {
+                Text("找不到这部影片所属的片库。")
+                    .font(.title2).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.cinemaBase.ignoresSafeArea())
+            }
+        }
+        .onChange(of: library.remoteOpenToken) { _, _ in
+            if let choice = library.remoteOpen {
+                selection = choice
+                library.consumeRemoteOpen()
             }
         }
     }

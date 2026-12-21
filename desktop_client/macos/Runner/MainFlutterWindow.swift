@@ -137,6 +137,7 @@ class MainFlutterWindow: NSWindow {
     }
 
     let previewChannel = FlutterMethodChannel(name: "xingxun/preview", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    let cinemaChannel = FlutterMethodChannel(name: "xingxun/cinema", binaryMessenger: flutterViewController.engine.binaryMessenger)
     previewChannel.setMethodCallHandler { [weak self] call, result in
       if ["restoreMedia", "hideMedia", "closeMedia"].contains(call.method),
          let raw = call.arguments as? String, let url = URL(string: raw) {
@@ -152,14 +153,43 @@ class MainFlutterWindow: NSWindow {
         return
       }
       if call.method == "play", let parent = self,
-         let args = call.arguments as? [String: String], let name = args["name"],
-         let raw = args["url"], let url = URL(string: raw),
+         let args = call.arguments as? [String: Any],
+         let name = args["name"] as? String,
+         let raw = args["url"] as? String, let url = URL(string: raw),
          url.scheme == "http", url.host == "127.0.0.1" {
+        func intArg(_ key: String) -> Int? {
+          if let value = args[key] as? Int { return value }
+          return (args[key] as? String).flatMap(Int.init)
+        }
+        let session = ((args["cinemaSession"] as? String) ?? (args["sessionId"] as? String) ?? "")
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        let start: Double
+        if let value = args["startSeconds"] as? Double { start = value }
+        else if let value = args["startSeconds"] as? Int { start = Double(value) }
+        else { start = Double((args["startSeconds"] as? String) ?? "") ?? 0 }
         let window = MediaWindow(contentRect: NSRect(x: 0, y: 0, width: 864, height: 486),
           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         parent.mediaWindows[url] = window
-        window.play(url, name: name, canTranscode: args["hls"] == "1", english: args["language"] == "en",
-                    durationMS: Int(args["durationMs"] ?? ""), shortSide: Int(args["shortSide"] ?? "")) {
+        // Only when Dart started a cinema session for this playback. Without
+        // one the window behaves exactly as before (no start offset, no
+        // observers, no progress reports).
+        let onProgress: ((Double, Double, Bool, Bool, Bool) -> Void)? = session.isEmpty ? nil
+          : { time, duration, completed, playing, closed in
+            var payload: [String: Any] = [
+              "sessionId": session,
+              "time": time,
+              "duration": duration,
+              "completed": completed,
+              "playing": playing,
+            ]
+            if closed { payload["closed"] = true }
+            cinemaChannel.invokeMethod("playback", arguments: payload)
+          }
+        window.play(url, name: name, canTranscode: (args["hls"] as? String) == "1",
+                    english: (args["language"] as? String) == "en",
+                    durationMS: intArg("durationMs"), shortSide: intArg("shortSide"),
+                    startSeconds: start, cinemaSession: session.isEmpty ? nil : session,
+                    onProgress: onProgress) {
           [weak parent] in
           parent?.mediaWindows.removeValue(forKey: url)
           result(nil)

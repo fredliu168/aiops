@@ -66,7 +66,14 @@ struct TVMovie: Identifiable, Hashable, Codable, Sendable {
     var collection: String?
     var skips: SkipMarkers?
     var addedAt: Date?
-    var id: String { path }
+    /// The connection namespace this file was found on. Older cache snapshots
+    /// omit it; Library fills it in when they are restored.
+    var sourceID: String? = nil
+    /// Canonical server origin hash (without the configured movie folder).
+    /// Used as the last-resort content key so Mac and Apple TV can match a
+    /// movie that has no NFO/TMDB metadata yet.
+    var originID: String? = nil
+    var id: String { sourceID.map { $0 + "\u{0}" + path } ?? path }
 }
 
 struct ScanResult: Sendable {

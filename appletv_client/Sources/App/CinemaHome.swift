@@ -18,6 +18,7 @@ enum Shelf: Hashable {
 
 struct CinemaHome: View {
     let settings: () -> Void
+    let profiles: () -> Void
     let play: (PlaybackChoice) -> Void
     @EnvironmentObject private var library: Library
     @State private var shelf: Shelf = .all
@@ -123,6 +124,16 @@ struct CinemaHome: View {
                 Text(library.status).font(.system(size: 25))
             } else if !library.warning.isEmpty && !library.movies.isEmpty {
                 Text(library.warning).lineLimit(2).font(.system(size: 24)).foregroundStyle(Color.cinemaGold)
+            } else if let error = library.cinema.error, !error.isEmpty {
+                Text("观影同步暂不可用").font(.system(size: 23)).foregroundStyle(Color.cinemaGold)
+                    .lineLimit(1)
+            }
+            if let profile = library.cinema.activeProfile {
+                Button(action: profiles) {
+                    Label(profile.name, systemImage: "person.crop.circle")
+                }
+                .buttonStyle(FilterStyle(selected: false))
+                .accessibilityLabel("切换观影档案：\(profile.name)")
             }
             NavigationLink(value: LibraryPage.search) {
                 Image(systemName: "magnifyingglass").accessibilityLabel("搜索片库")

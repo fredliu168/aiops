@@ -9,11 +9,14 @@ struct SettingsScreen: View {
     @State private var error: String?
     @State private var connecting = false
     @State private var forget = false
+    @State private var pendingRemoval: Connection?
+    @State private var originalNamespace: String?
     @State private var task: Task<Void, Never>?
 
     init(initial: Connection?) {
         _draft = State(initialValue: initial ?? Connection())
         _fingerprint = State(initialValue: initial?.fingerprint ?? "")
+        _originalNamespace = State(initialValue: initial?.namespace)
     }
 
     var body: some View {
@@ -35,6 +38,10 @@ struct SettingsScreen: View {
             .padding(.vertical, 56)
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
+                    if !library.connections.isEmpty {
+                        connectedLibraries
+                        Divider().overlay(.white.opacity(0.16))
+                    }
                     field("服务器地址") {
                         TextField("https://media.example.com", text: $draft.address)
                             .keyboardType(.URL)
@@ -48,12 +55,15 @@ struct SettingsScreen: View {
                     Toggle("自动跳过已标记的片头片尾", isOn: $autoSkip)
                         .padding(.vertical, 10)
                     HStack(spacing: 30) {
-                        Button(connecting ? "正在连接…" : "连接并扫描", action: save)
+                        Button(connecting ? "正在连接…" : primaryLabel, action: save)
                             .buttonStyle(CinemaButton(prominent: true))
                             .disabled(connecting)
                         Button("取消") { task?.cancel(); dismiss() }.buttonStyle(CinemaButton())
-                        if library.connection != nil {
-                            Button("移除服务器", role: .destructive) { forget = true }
+                        if !library.connections.isEmpty {
+                            Button("移除全部片库", role: .destructive) {
+                                pendingRemoval = nil
+                                forget = true
+                            }
                                 .buttonStyle(CinemaButton()).disabled(connecting)
                         }
                     }
@@ -70,14 +80,69 @@ struct SettingsScreen: View {
         .alert("连接设置", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
-        .alert("移除这台服务器？", isPresented: $forget) {
+        .alert("移除片库？", isPresented: $forget) {
             Button("取消", role: .cancel) {}
             Button("移除", role: .destructive) {
                 task?.cancel()
-                do { try library.disconnect(); dismiss() }
-                catch { self.error = error.localizedDescription }
+                if let pendingRemoval {
+                    library.removeConnection(pendingRemoval)
+                    self.pendingRemoval = nil
+                    if library.connections.isEmpty { dismiss() }
+                    else if originalNamespace == pendingRemoval.namespace { beginAdding() }
+                } else {
+                    do { try library.disconnect(); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }
             }
-        } message: { Text("将清除这台 Apple TV 上的连接信息、片库缓存、收藏、稍后观看和播放记录，服务器文件会保留。") }
+        } message: {
+            Text(pendingRemoval == nil
+                ? "将清除这台 Apple TV 上的全部连接信息、片库缓存和本机档案选择，NAS 上的文件和已同步的观影记录会保留。"
+                : "将移除这个片库的连接信息和本机缓存，其他片库不受影响。NAS 上的文件和已同步的观影记录会保留。")
+        }
+    }
+
+    private var primaryLabel: String {
+        if library.connections.isEmpty { return "连接并扫描" }
+        return originalNamespace == nil ? "添加片库并扫描" : "保存并重新扫描"
+    }
+
+    private var connectedLibraries: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("已连接的片库").font(.system(size: 26, weight: .medium)).foregroundStyle(.secondary)
+            ForEach(library.connections, id: \.namespace) { item in
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.displayName).font(.system(size: 25, weight: .semibold))
+                        Text(item.address).font(.system(size: 18)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button("编辑") {
+                        draft = item
+                        fingerprint = item.fingerprint
+                        originalNamespace = item.namespace
+                        error = nil
+                    }
+                    .buttonStyle(SettingRowButtonStyle())
+                    Button("移除") {
+                        pendingRemoval = item
+                        forget = true
+                    }
+                    .buttonStyle(SettingRowButtonStyle())
+                }
+                .padding(.vertical, 6)
+            }
+            Button("添加另一台服务器", action: beginAdding)
+                .buttonStyle(SettingRowButtonStyle())
+        }
+    }
+
+    private func beginAdding() {
+        task?.cancel()
+        draft = Connection()
+        fingerprint = ""
+        originalNamespace = nil
+        error = nil
+        connecting = false
     }
 
     private func field<Content: View>(_ name: String, @ViewBuilder input: () -> Content) -> some View {
@@ -95,11 +160,25 @@ struct SettingsScreen: View {
             defer { connecting = false }
             do {
                 try draft.setFingerprint(fingerprint)
-                try await library.connect(draft)
+                try await library.connect(draft, replacing: originalNamespace)
                 if !Task.isCancelled { dismiss() }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
+    }
+}
+
+private struct SettingRowButtonStyle: ButtonStyle {
+    @Environment(\.isFocused) private var focused
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 23, weight: .semibold))
+            .padding(.horizontal, 22)
+            .frame(height: 48)
+            .foregroundStyle(focused ? Color.cinemaBase : Color.white)
+            .background(focused ? Color.white : Color.white.opacity(0.14), in: Capsule())
+            .scaleEffect(focused ? 1.05 : configuration.isPressed ? 0.97 : 1)
     }
 }

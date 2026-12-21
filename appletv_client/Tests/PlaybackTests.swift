@@ -331,7 +331,13 @@ extension PlaybackTests {
         try await Task.sleep(for: .milliseconds(650))
         XCTAssertGreaterThanOrEqual(decoder.elapsed, 1.5)
         decoder.seek(to: 7.55)
-        try await Task.sleep(for: .milliseconds(800))
+        // The 300ms skip loop and VLC's asynchronous seek can take longer than
+        // 800ms on a loaded CI simulator. Wait for the observable outcome
+        // instead of asserting on a fixed delay.
+        let finishDeadline = Date().addingTimeInterval(5)
+        while !session.finished && Date() < finishDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertTrue(session.finished)
         XCTAssertNotNil(savedTime)
         XCTAssertEqual(savedTime, savedDuration)

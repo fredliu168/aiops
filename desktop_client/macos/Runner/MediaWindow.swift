@@ -17,6 +17,12 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
   private var originalHeight = 0
   private var height = 0
   private var resume: (time: CMTime, rate: Float)?
+  // 影院协同：只上报，不持有令牌。没有会话时不会装任何观察者。
+  private var cinemaSession: String?
+  private var onProgress: ((_ time: Double, _ duration: Double, _ completed: Bool, _ playing: Bool, _ closed: Bool) -> Void)?
+  private var progressObserver: Any?
+  private var progressStatusObserver: NSKeyValueObservation?
+  private var ended = false
   private let quality = NSPopUpButton(frame: .zero, pullsDown: false)
   private let heights = [1440, 1080, 720, 480, 360, 240]
   private var qualityOptions: [Int] {
@@ -26,10 +32,22 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
 
   func play(_ url: URL, name: String, canTranscode: Bool, english: Bool,
             durationMS: Int?, shortSide: Int?,
+            startSeconds: Double = 0,
+            cinemaSession: String? = nil,
+            onProgress: ((_ time: Double, _ duration: Double, _ completed: Bool, _ playing: Bool, _ closed: Bool) -> Void)? = nil,
             onClose: @escaping () -> Void) {
     source = url
     self.canTranscode = canTranscode
     self.english = english
+    self.cinemaSession = cinemaSession
+    self.onProgress = onProgress
+    ended = false
+    if startSeconds.isFinite && startSeconds > 0 {
+      // Must be set before load: playlistURL() puts the offset into the HLS
+      // playlist request, and ready() seeks the direct-file player to it.
+      resume = (CMTime(seconds: startSeconds, preferredTimescale: 600), 1.0)
+    }
+    installProgressObservers()
     completion = onClose
     isReleasedWhenClosed = false
     delegate = self
@@ -65,6 +83,8 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
+    reportProgress(playing: false, closing: true)
+    removeProgressObservers()
     statusObserver = nil
     sizeObserver = nil
     NotificationCenter.default.removeObserver(self, name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
@@ -80,11 +100,19 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
     statusObserver = nil
     sizeObserver = nil
     streamingVariant = variant
+    ended = false
     let item = AVPlayerItem(url: url)
     if variant { item.preferredForwardBufferDuration = 8 }
     NotificationCenter.default.removeObserver(self, name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(failedToFinish(_:)),
                                            name: .AVPlayerItemFailedToPlayToEndTime, object: item)
+    if cinemaSession != nil {
+      // Only observe seeks when a cinema session is reporting; without one the
+      // window behaves exactly as before.
+      NotificationCenter.default.removeObserver(self, name: .AVPlayerItemTimeJumped, object: nil)
+      NotificationCenter.default.addObserver(self, selector: #selector(timeJumped(_:)),
+                                             name: .AVPlayerItemTimeJumped, object: item)
+    }
     player.replaceCurrentItem(with: item)
     statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
       DispatchQueue.main.async {
@@ -126,7 +154,83 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
         guard let self, self.player.currentItem === item else { return }
         self.resume = nil
         if point.rate != 0 { self.player.rate = point.rate }
+        // The saved position is now applied; report it instead of the
+        // transient time the item had while the seek was in flight.
+        self.reportProgress()
       }
+    }
+  }
+
+  // MARK: - Cinema progress reporting
+
+  private func installProgressObservers() {
+    guard progressObserver == nil,
+          let session = cinemaSession, !session.isEmpty,
+          onProgress != nil else { return }
+    let interval = CMTime(seconds: 5, preferredTimescale: 600)
+    progressObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
+      self?.reportProgress()
+    }
+    progressStatusObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+      DispatchQueue.main.async {
+        self?.reportProgress(playing: player.timeControlStatus == .playing)
+      }
+    }
+    NotificationCenter.default.addObserver(self, selector: #selector(didPlayToEnd(_:)),
+                                           name: .AVPlayerItemDidPlayToEndTime, object: nil)
+  }
+
+  private func removeProgressObservers() {
+    if let progressObserver { player.removeTimeObserver(progressObserver) }
+    progressObserver = nil
+    progressStatusObserver = nil
+    NotificationCenter.default.removeObserver(self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
+    NotificationCenter.default.removeObserver(self, name: .AVPlayerItemTimeJumped, object: nil)
+  }
+
+  private func reportProgress(completed: Bool = false, playing: Bool? = nil, closing: Bool = false) {
+    guard let onProgress, let session = cinemaSession, !session.isEmpty else { return }
+    // A pending resume seek (initial start with a saved position, or a quality
+    // switch) means the item clock still holds the old/zero position. Don't
+    // report that transient time, except for the final close update.
+    if resume != nil && !closing { return }
+    let item = player.currentItem
+    let pendingResume = resume?.time.seconds
+    var time = item?.currentTime().seconds ?? .nan
+    if closing, let pendingResume, pendingResume.isFinite { time = pendingResume }
+    guard time.isFinite, time >= 0 else { return }
+    let itemDuration = item?.duration.seconds ?? .nan
+    let duration = (itemDuration.isFinite && itemDuration > 0)
+      ? itemDuration : Double(durationMS) / 1000.0
+    guard duration.isFinite, duration > 0 else { return }
+    let clamped = min(max(time, 0), duration)
+    let isPlaying = closing ? false : (playing ?? (player.timeControlStatus == .playing))
+    onProgress(clamped, duration, completed || ended, isPlaying, closing)
+  }
+
+  @objc private func didPlayToEnd(_ notification: Notification) {
+    guard let item = notification.object as? AVPlayerItem,
+          item === player.currentItem else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.player.currentItem === item else { return }
+      self.ended = true
+      self.reportProgress(completed: true, playing: false)
+    }
+  }
+
+  @objc private func timeJumped(_ notification: Notification) {
+    guard let item = notification.object as? AVPlayerItem,
+          item === player.currentItem else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.player.currentItem === item else { return }
+      // Seeking away from the end (e.g. replaying a finished film) means the
+      // next report is a normal in-progress position again.
+      let now = item.currentTime().seconds
+      let total = item.duration.seconds
+      if self.ended, now.isFinite, total.isFinite, total > 0, now < total - 1 {
+        self.ended = false
+      }
+      self.reportProgress(completed: self.ended)
     }
   }
 

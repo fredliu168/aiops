@@ -39,6 +39,38 @@ struct Connection: Codable, Equatable, Sendable {
         SHA256.hash(data: Data((address + "\n" + folder).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Canonical server origin independent of the selected movie folder and of
+    /// insignificant URL differences. Mac uses the same rule for path-only
+    /// content keys.
+    var canonicalOrigin: String {
+        guard var parts = URLComponents(string: address),
+              let scheme = parts.scheme?.lowercased(), let host = parts.host?.lowercased() else {
+            return address.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        }
+        parts.scheme = scheme
+        parts.host = host
+        var path = parts.path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        if path == "/" { path = "" }
+        parts.path = path
+        parts.query = nil
+        parts.fragment = nil
+        return parts.string ?? address
+    }
+
+    var originID: String {
+        SHA256.hash(data: Data(canonicalOrigin.utf8)).prefix(8)
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A short, non-sensitive description for the library list in Settings.
+    var displayName: String {
+        let host = URL(string: address)?.host ?? address
+        let name = folder.isEmpty ? host : folder
+        return name.isEmpty ? host : name
+    }
+
     func normalized() throws -> Connection {
         func trim(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
         let path = trim(folder)
@@ -65,14 +97,14 @@ struct TVMessage: LocalizedError {
 }
 
 enum ConnectionVault {
-    private static var query: [String: Any] {
+    private static func query(account: String = "library") -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: Bundle.main.bundleIdentifier ?? "com.xingxun.cinema.tv",
-         kSecAttrAccount as String: "library"]
+         kSecAttrAccount as String: account]
     }
 
     static func load() throws -> Connection? {
-        var request = query
+        var request = query()
         request[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
@@ -84,19 +116,58 @@ enum ConnectionVault {
     }
 
     static func save(_ connection: Connection) throws {
+        try saveList([connection])
+    }
+
+    static func loadList() throws -> [Connection] {
+        var request = query(account: "libraries")
+        request[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecSuccess, let data = result as? Data {
+            let list = try JSONDecoder().decode([Connection].self, from: data)
+            if !list.isEmpty { return list }
+        } else if status != errSecItemNotFound {
+            throw TVMessage("无法读取钥匙串，请重新连接服务器。")
+        }
+        if let legacy = try load() { return [legacy] }
+        return []
+    }
+
+    static func saveList(_ connections: [Connection]) throws {
+        let data = try JSONEncoder().encode(connections)
+        let account = "libraries"
         let changes: [String: Any] = [
-            kSecValueData as String: try JSONEncoder().encode(connection),
+            kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
-        var status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
+        let base = query(account: account)
+        var status = SecItemUpdate(base as CFDictionary, changes as CFDictionary)
         if status == errSecItemNotFound {
-            status = SecItemAdd(query.merging(changes) { _, new in new } as CFDictionary, nil)
+            status = SecItemAdd(base.merging(changes) { _, new in new } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw TVMessage("无法将连接信息保存到钥匙串。") }
+        // The list is now canonical; remove the single-connection legacy item.
+        SecItemDelete(query() as CFDictionary)
     }
 
     static func remove() throws {
-        let status = SecItemDelete(query as CFDictionary)
+        try removeList()
+    }
+
+    static func removeList() throws {
+        let status = SecItemDelete(query(account: "libraries") as CFDictionary)
+        let legacy = SecItemDelete(query() as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw TVMessage("未能从钥匙串移除连接信息，请重试。")
+        }
+        _ = legacy
+    }
+
+    /// Removes just the old single-connection account; kept for callers that
+    /// only clear their local state.
+    static func removeLegacy() throws {
+        let status = SecItemDelete(query() as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw TVMessage("未能从钥匙串移除连接信息，请重试。")
         }

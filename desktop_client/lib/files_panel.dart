@@ -2873,6 +2873,9 @@ class _FilesPanelState extends State<_FilesPanel> {
     }
     if (Platform.isMacOS && mediaTypes.containsKey(ext)) {
       final stream = await openRemoteMedia(widget.api, target, ext);
+      // 已选择观影档案时读取同步进度；没有凭据 / 旧服务端 / 网络错误都
+      // 返回无会话的结果，下面的播放参数与原来完全一致。
+      final cinema = await CinemaPlayback.start(widget.api, target);
       // The native call stays pending until this particular window closes.
       const channel = MethodChannel('xingxun/preview');
       final url = stream.url.toString();
@@ -2902,11 +2905,16 @@ class _FilesPanelState extends State<_FilesPanel> {
               'shortSide': source.shortSide.toString(),
             },
             'language': _english(context) ? 'en' : 'zh',
+            if (cinema.sessionId case final session?) ...{
+              'cinemaSession': session,
+              'startSeconds': cinema.startSeconds.toString(),
+            },
           });
         } catch (error) {
           if (mounted) widget.notify(error.toString());
         } finally {
           player.dispose();
+          unawaited(CinemaPlayback.finish(cinema.sessionId));
           await stream.close();
         }
       }

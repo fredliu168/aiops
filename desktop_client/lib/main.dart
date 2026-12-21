@@ -58,6 +58,7 @@ import 'package:flutter/services.dart'
         MethodChannel,
         OptionalMethodChannel,
         StandardMessageCodec,
+        FilteringTextInputFormatter,
         MouseCursor,
         MouseCursorSession,
         Clipboard,
@@ -121,6 +122,7 @@ part 'browser_panel.dart';
 part 'browser_tabs.dart';
 part 'local_files.dart';
 part 'load_panel.dart';
+part 'cinema_sync.dart';
 
 const ink = Color(0xFF172039);
 const muted = Color(0xFF68748C);
@@ -572,6 +574,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    installCinemaSyncChannel();
     _loadServers();
   }
 

@@ -19,250 +19,536 @@ struct Position: Codable {
 final class Library: ObservableObject {
     static let cacheLifetime: TimeInterval = 30 * 60
 
-    @Published private(set) var connection: Connection?
-    @Published private(set) var server: TVServer?
+    /// Every connected library server, in priority order. The first one is the
+    /// hub for cinema profiles and the origin used by the local state keys.
+    @Published private(set) var connections: [Connection] = []
     @Published private(set) var movies: [TVMovie] = []
     @Published private(set) var status = ""
     @Published private(set) var warning = ""
     @Published private(set) var lists = PersonalLists()
-    private var listsKey: String { "lists." + (connection?.namespace ?? "") }
-    private var scanDate = Date()
-
-    func toggle(_ kind: PersonalLists.Kind, movie: TVMovie) {
-        lists.toggle(kind, id: movie.listID)
-        lists.save(listsKey)
-    }
-
     @Published private(set) var history = [String: Position]()
     @Published private(set) var loading = false
     @Published private(set) var caching = false
-    private var refreshTask: Task<Void, Never>?
-    private var posterTask: Task<Void, Never>?
-    private var keys = [String: String]()
+    @Published private(set) var remoteOpenToken = 0
+
+    /// Shared multi-device cinema state. Views observe `Library`, whose
+    /// initializer forwards changes from the coordinator.
+    let cinema = CinemaCoordinator()
+    private(set) var remoteOpen: PlaybackChoice?
+
+    private var servers: [String: TVServer] = [:]
+    private var sourceMovies: [String: [TVMovie]] = [:]
     private var genreCounts = [String: Int]()
     private(set) var genres = [String]()
     private var lastScan = Date.distantPast
-    private var provider: MovieMetadata?
     private(set) var art: ArtworkStore?
     private var scanGeneration = UUID()
     private var scanBuffer = [TVMovie]()
     private var scanFlushTask: Task<Void, Never>?
-    private var historyKey: String { "positions." + (connection?.namespace ?? "") }
+    private var scanDate = Date()
+    private var refreshTask: Task<Void, Never>?
+    private var posterTask: Task<Void, Never>?
+    private var cancellables = Set<AnyCancellable>()
+    private var pendingLegacyPush: (history: [String: Position], lists: PersonalLists)?
+
+    var connection: Connection? { connections.first }
+    var server: TVServer? { connections.first.flatMap { servers[$0.namespace] } }
+
+    private var stateNamespace: String { connections.first?.namespace ?? "" }
+    private var profileSuffix: String { cinema.activeProfile.map { "." + $0.id } ?? "" }
+    private var listsKey: String { "lists." + stateNamespace + profileSuffix }
+    private var historyKey: String { "positions." + stateNamespace + profileSuffix }
+
+    init() {
+        cinema.onStateChange = { [weak self] in self?.applyCloudState() }
+        cinema.onProfileChange = { [weak self] in self?.profileChanged() }
+        cinema.onOpenMovie = { [weak self] command in self?.openFromRemote(command) ?? false }
+        cinema.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+    }
+
+    func server(for movie: TVMovie) -> TVServer? {
+        movie.sourceID.flatMap { servers[$0] } ?? server
+    }
 
     func start() {
-        guard connection == nil else { return }
+        guard connections.isEmpty else { return }
         do {
-            if let saved = try ConnectionVault.load() {
-                use(saved, server: try saved.server())
-            }
+            let saved = try ConnectionVault.loadList()
+            guard !saved.isEmpty else { return }
+            useAll(saved)
         } catch { warning = error.localizedDescription }
     }
 
-
-    func connect(_ draft: Connection) async throws {
+    /// Add a library server, or update the connection identified by
+    /// `replacing`. A failed check never changes the working configuration.
+    func connect(_ draft: Connection, replacing oldNamespace: String? = nil) async throws {
         let value = try draft.normalized()
         let client = try value.server()
-        // Validate before replacing a working connection or saving its credentials.
         _ = try await client.page(path: value.folder, after: nil)
         try Task.checkCancellation()
-        try ConnectionVault.save(value)
-        use(value, server: client)
+        var list = connections
+        if let oldNamespace, let index = list.firstIndex(where: { $0.namespace == oldNamespace }) {
+            list[index] = value
+            if oldNamespace != value.namespace {
+                try? LibraryCache.remove(namespace: oldNamespace)
+                CinemaVault.remove(namespace: oldNamespace)
+            }
+        } else if let index = list.firstIndex(where: { $0.namespace == value.namespace }) {
+            list[index] = value
+        } else {
+            list.append(value)
+        }
+        var seen = Set<String>()
+        list = list.filter { seen.insert($0.namespace).inserted }
+        try ConnectionVault.saveList(list)
+        useAll(list)
     }
 
-    private func use(_ value: Connection, server: TVServer) {
-        refreshTask?.cancel()
-        posterTask?.cancel()
-        posterTask = nil
-        scanFlushTask?.cancel()
-        scanFlushTask = nil
-        scanBuffer.removeAll()
-        scanGeneration = UUID()
-        loading = false
-        caching = false
+    /// Removes one source library. Other connected libraries and the cinema
+    /// profile stay available. The last removal behaves like disconnect().
+    func removeConnection(_ connection: Connection) {
+        let remaining = connections.filter { $0.namespace != connection.namespace }
+        try? LibraryCache.remove(namespace: connection.namespace)
+        CinemaVault.remove(namespace: connection.namespace)
+        let prefix = connection.namespace
+        for key in UserDefaults.standard.dictionaryRepresentation().keys
+        where key.hasPrefix("lists." + prefix) || key.hasPrefix("positions." + prefix) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        if remaining.isEmpty {
+            try? disconnect()
+            return
+        }
+        do { try ConnectionVault.saveList(remaining) } catch { warning = error.localizedDescription }
+        useAll(remaining)
+    }
+
+    func disconnect() throws {
+        let oldConnections = connections
+        let oldNamespace = connections.first?.namespace
+        try ConnectionVault.removeList()
+        if let oldNamespace {
+            for key in UserDefaults.standard.dictionaryRepresentation().keys
+            where key.hasPrefix("lists." + oldNamespace) || key.hasPrefix("positions." + oldNamespace) ||
+                key.hasPrefix("cinema.legacy") {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            CinemaVault.remove(namespace: oldNamespace)
+        }
+        for connection in oldConnections { try? LibraryCache.remove(namespace: connection.namespace) }
+        cancelTasks()
+        cinema.stop()
+        pendingLegacyPush = nil
+        connections = []
+        servers = [:]
+        sourceMovies = [:]
+        movies = []
+        history = [:]
+        lists = PersonalLists()
+        genres = []
+        genreCounts = [:]
+        remoteOpen = nil
         status = ""
         warning = ""
-        keys.removeAll()
-        genres.removeAll()
+        pendingLegacyPush = nil
+        loading = false
+        caching = false
+        lastScan = .distantPast
+        art = nil
+    }
+
+    func refreshIfNeeded() {
+        guard !loading, !connections.isEmpty else { return }
+        if Date().timeIntervalSince(lastScan) > Self.cacheLifetime { refresh() }
+    }
+
+    // MARK: - Connection lifecycle
+
+    private func cancelTasks() {
+        refreshTask?.cancel(); refreshTask = nil
+        posterTask?.cancel(); posterTask = nil
+        scanFlushTask?.cancel(); scanFlushTask = nil
+        scanBuffer.removeAll()
+        scanGeneration = UUID()
+        caching = false
+        loading = false
+    }
+
+    private func useAll(_ list: [Connection]) {
+        cancelTasks()
+        cinema.stop()
+        pendingLegacyPush = nil
+        var clients = [String: TVServer]()
+        for value in list {
+            do { clients[value.namespace] = try value.server() }
+            catch { warning = error.localizedDescription; return }
+        }
+        status = ""
+        warning = ""
+        history = [:]
+        lists = PersonalLists()
+        remoteOpen = nil
+        connections = list
+        servers = clients
+        sourceMovies = [:]
         movies = []
-        connection = value
-        self.server = server
-        provider = value.tmdbToken.isEmpty ? nil : MovieMetadata(token: value.tmdbToken)
+        genres = []
+        genreCounts = [:]
+        lastScan = .distantPast
+        art = ArtworkStore(servers: clients)
+
+        var allFresh = true
+        var oldestFresh = Date()
+        for value in list {
+            if let snapshot = LibraryCache.load(namespace: value.namespace) {
+                var items = snapshot.movies.map { movie -> TVMovie in
+                    var item = movie
+                    item.sourceID = value.namespace
+                    item.originID = value.originID
+                    item.addedAt = movie.addedAt ?? snapshot.savedAt
+                    if movie.seriesTitle != nil && movie.episode == nil {
+                        let name = MovieName(stem: movie.title, directory: (movie.path as NSString).deletingLastPathComponent)
+                        item.episode = name.episode
+                        item.season = name.season
+                    }
+                    return item
+                }
+                items = items.map { $0 }
+                sourceMovies[value.namespace] = items
+                if snapshot.complete, Date().timeIntervalSince(snapshot.savedAt) < Self.cacheLifetime {
+                    oldestFresh = min(oldestFresh, snapshot.savedAt)
+                } else {
+                    allFresh = false
+                }
+            } else {
+                allFresh = false
+            }
+        }
+        rebuildMovies()
+        reloadLocalState()
+        if let first = list.first, let hub = clients[first.namespace] {
+            cinema.start(server: hub, namespace: first.namespace)
+        }
+        if allFresh {
+            lastScan = oldestFresh
+        } else if !list.isEmpty {
+            refresh()
+        }
+    }
+
+    private func reloadLocalState() {
         history = UserDefaults.standard.data(forKey: historyKey).flatMap {
             try? JSONDecoder().decode([String: Position].self, from: $0)
         } ?? [:]
         lists = PersonalLists.load(listsKey)
-        art = ArtworkStore(server: server)
-        if let snapshot = LibraryCache.load(namespace: value.namespace) {
-            restore(snapshot)
-            if snapshot.complete,
-               Date().timeIntervalSince(snapshot.savedAt) < Self.cacheLifetime {
-                return
-            }
-        } else {
-            lastScan = .distantPast
-        }
-        refresh()
+        migrateLegacyState()
     }
 
-    func restore(_ snapshot: LibrarySnapshot) {
-        // Older snapshots stored the episode code in the display title only.
-        replaceMovies(snapshot.movies.map { movie in
+    private func persistState() {
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: historyKey)
+        }
+        lists.save(listsKey)
+    }
+
+    private func profileChanged() {
+        let hub = stateNamespace
+        let legacyHistory = UserDefaults.standard.data(forKey: "positions." + hub).flatMap {
+            try? JSONDecoder().decode([String: Position].self, from: $0)
+        } ?? [:]
+        let legacyLists = PersonalLists.load("lists." + hub)
+        reloadLocalState()
+        pendingLegacyPush = nil
+        guard let profile = cinema.activeProfile,
+              !legacyHistory.isEmpty || !legacyLists.favorites.isEmpty ||
+                !legacyLists.later.isEmpty || !legacyLists.watched.isEmpty else { return }
+        let adoptionKey = "cinema.legacyAdopted." + hub
+        if let adoptedBy = UserDefaults.standard.string(forKey: adoptionKey), adoptedBy != profile.id { return }
+        guard !UserDefaults.standard.bool(forKey: "cinema.legacyMigrated." + hub + "." + profile.id) else { return }
+        UserDefaults.standard.set(profile.id, forKey: adoptionKey)
+        // The first profile on a server adopts the pre-sync local record. It is
+        // pushed to the NAS once the library scan has supplied content keys for
+        // the movie files behind the old path/revision keys.
+        for (key, value) in legacyHistory where history[key] == nil { history[key] = value }
+        lists.mergeMissing(from: legacyLists)
+        persistState()
+        pendingLegacyPush = (legacyHistory, legacyLists)
+    }
+
+    /// Merge rows refreshed from the NAS into the on-device dictionaries used
+    /// by the existing shelves. The phone and other Apple TVs therefore see
+    /// the same progress, favorites and history without any extra UI model.
+    private func applyCloudState() {
+        guard cinema.activeProfile != nil else { return }
+        var nextHistory = [String: Position]()
+        for row in cinema.progress.values where !row.removed {
+            nextHistory[Self.cloudID(row.key)] = Position(
+                time: row.time, duration: row.duration,
+                updated: Date(timeIntervalSince1970: Double(row.updatedAt) / 1000)
+            )
+        }
+        if nextHistory.count > 200 {
+            let keep = nextHistory.sorted { $0.value.updated > $1.value.updated }.prefix(200)
+            nextHistory = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+        }
+        history = nextHistory
+
+        func dates(_ kind: String) -> [String: Date] {
+            var result = [String: Date]()
+            for entry in cinema.entries(kind) {
+                result[Self.cloudID(entry.key)] = Date(timeIntervalSince1970: Double(entry.updatedAt) / 1000)
+            }
+            return result
+        }
+        lists = PersonalLists(favorites: dates("favorites"), later: dates("later"), watched: dates("watched"))
+        persistState()
+        flushLegacyPushIfNeeded()
+    }
+
+    private static func cloudID(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Uploads records that existed on this Apple TV before cinema sync was
+    /// enabled. Runs after the profile's initial sync and after a scan has
+    /// provided enough metadata to derive stable content keys.
+    private func flushLegacyPushIfNeeded() {
+        guard let pending = pendingLegacyPush, let profile = cinema.activeProfile, !movies.isEmpty else { return }
+        pendingLegacyPush = nil
+        let hub = stateNamespace
+        UserDefaults.standard.set(true, forKey: "cinema.legacyMigrated." + hub + "." + profile.id)
+        for movie in movies {
+            if let position = pending.history[movie.listID] ?? pending.history[movie.bookmark] {
+                let completed = position.time >= min(position.duration * 0.98,
+                                                     max(position.duration / 2, position.duration - 3))
+                var update = CinemaProgressUpdate(key: movie.syncKey, time: position.time, duration: position.duration)
+                update.completed = completed
+                update.title = movie.title
+                update.serverId = movie.sourceID
+                update.path = movie.path
+                update.year = movie.year
+                update.season = movie.season
+                update.episode = movie.episode
+                cinema.pushProgress(update)
+            }
+            let favorite = pending.lists.favorites[movie.listID] ?? pending.lists.favorites[movie.legacyListID]
+            if favorite != nil {
+                cinema.pushList(kind: "favorites", key: movie.syncKey, value: true, item: movie.syncItem)
+            }
+            let later = pending.lists.later[movie.listID] ?? pending.lists.later[movie.legacyListID]
+            if later != nil {
+                cinema.pushList(kind: "later", key: movie.syncKey, value: true, item: movie.syncItem)
+            }
+            let watched = pending.lists.watched[movie.listID] ?? pending.lists.watched[movie.legacyListID]
+            if watched != nil {
+                cinema.pushList(kind: "watched", key: movie.syncKey, value: true, item: movie.syncItem)
+            }
+        }
+    }
+
+    /// Upgrade pre-sync local keys (path-hash shelf IDs and revision bookmarks)
+    /// to canonical content IDs. Safe to call repeatedly.
+    private func migrateLegacyState() {
+        guard !movies.isEmpty else { return }
+        var changed = false
+        for movie in movies {
+            if let old = history[movie.bookmark] {
+                history.removeValue(forKey: movie.bookmark)
+                if history[movie.listID] == nil { history[movie.listID] = old }
+                changed = true
+            }
+            if lists.migrate(from: movie.legacyListID, to: movie.listID) { changed = true }
+        }
+        if changed { persistState() }
+    }
+
+    func toggle(_ kind: PersonalLists.Kind, movie: TVMovie) {
+        guard kind != .watched else { return }
+        lists.toggle(kind, id: movie.listID)
+        lists.save(listsKey)
+        guard cinema.activeProfile != nil else { return }
+        let name: String
+        switch kind {
+        case .favorites: name = "favorites"
+        case .later: name = "later"
+        case .watched: return
+        }
+        cinema.pushList(kind: name, key: movie.syncKey, value: lists.contains(kind, id: movie.listID), item: movie.syncItem)
+    }
+
+    // MARK: - Library scans
+
+    private func rebuildMovies() {
+        let ordered = connections.map(\.namespace)
+        var flattened = [TVMovie]()
+        for namespace in ordered { flattened += sourceMovies[namespace] ?? [] }
+        for (namespace, items) in sourceMovies where !ordered.contains(namespace) {
+            flattened += items
+        }
+        var seen = [String: Int]()
+        var unique = [TVMovie]()
+        for movie in flattened {
+            let key = movie.dedupeKey
+            if let index = seen[key] {
+                let existing = unique[index]
+                let existingHasPoster = existing.posterPath != nil || existing.remotePoster != nil
+                let candidateHasPoster = movie.posterPath != nil || movie.remotePoster != nil
+                if !existingHasPoster && candidateHasPoster { unique[index] = movie }
+                continue
+            }
+            seen[key] = unique.count
+            unique.append(movie)
+        }
+        let sorted = Self.sorted(unique)
+        movies = sorted
+        genreCounts.removeAll()
+        for movie in sorted {
+            for category in movie.categories { genreCounts[category, default: 0] += 1 }
+        }
+        genres = genreCounts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        migrateLegacyState()
+    }
+
+    func restore(_ snapshot: LibrarySnapshot, sourceID: String? = nil) {
+        let namespace = sourceID ?? connection?.namespace ?? ""
+        sourceMovies[namespace] = snapshot.movies.map { movie in
             var item = movie
+            item.sourceID = namespace
+            item.originID = connection?.originID
             item.addedAt = movie.addedAt ?? snapshot.savedAt
             if movie.seriesTitle != nil && movie.episode == nil {
                 let name = MovieName(stem: movie.title, directory: (movie.path as NSString).deletingLastPathComponent)
                 item.episode = name.episode
                 item.season = name.season
             }
-            if let seen = history[movie.bookmark], lists.watched[movie.listID] == nil {
-                lists.viewed(movie.listID, completed: false, now: seen.updated)
-            }
             return item
-        })
+        }
+        rebuildMovies()
         lastScan = snapshot.savedAt
     }
 
-    func disconnect() throws {
-        let namespace = connection?.namespace
-        try ConnectionVault.remove()
-        refreshTask?.cancel()
-        posterTask?.cancel()
-        posterTask = nil
-        scanFlushTask?.cancel()
-        scanFlushTask = nil
-        scanBuffer.removeAll()
-        scanGeneration = UUID()
-        caching = false
-        UserDefaults.standard.removeObject(forKey: listsKey)
-        lists = PersonalLists()
-        UserDefaults.standard.removeObject(forKey: historyKey)
-        if let namespace { try? LibraryCache.remove(namespace: namespace) }
-        connection = nil
-        server = nil
-        provider = nil
-        keys.removeAll()
-        genres.removeAll()
-        movies = []
-        history = [:]
-        status = ""
-        warning = ""
-        loading = false
-        lastScan = .distantPast
-        art = nil
-    }
-
-    func refreshIfNeeded() {
-        guard !loading else { return }
-        if Date().timeIntervalSince(lastScan) > Self.cacheLifetime { refresh() }
-    }
-
-    private static func sorted(_ list: [TVMovie]) -> [TVMovie] {
+    static fileprivate func sorted(_ list: [TVMovie]) -> [TVMovie] {
         list.sorted {
             $0.modified == $1.modified ?
                 $0.title.localizedStandardCompare($1.title) == .orderedAscending : $0.modified > $1.modified
         }
     }
 
-    private func replaceMovies(_ list: [TVMovie]) {
-        let sorted = Self.sorted(list)
-        movies = sorted
-        keys = Dictionary(sorted.map { ($0.path, $0.bookmark) }, uniquingKeysWith: { _, new in new })
-        genreCounts.removeAll()
-        for movie in sorted {
-            for category in movie.categories { genreCounts[category, default: 0] += 1 }
-        }
-        genres = genreCounts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
-
-    private func updateCategories(adding new: [String], removing old: [String] = []) {
-        for label in old {
-            genreCounts[label, default: 0] -= 1
-            if genreCounts[label] == 0 { genreCounts.removeValue(forKey: label) }
-        }
-        for label in new { genreCounts[label, default: 0] += 1 }
-        genres = genreCounts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
-
     func refresh() {
-        guard let server, let connection else { return }
-        refreshTask?.cancel()
-        posterTask?.cancel()
-        posterTask = nil
-        scanFlushTask?.cancel()
-        scanFlushTask = nil
-        scanBuffer.removeAll()
-        caching = false
+        guard let first = connections.first, let hub = servers[first.namespace] else { return }
+        _ = hub
+        if cinema.phase == .unavailable {
+            cinema.start(server: hub, namespace: first.namespace)
+        }
+        cancelTasks()
         let generation = UUID()
         scanGeneration = generation
         scanDate = Date()
-        let namespace = connection.namespace
+        scanBuffer.removeAll()
+        posterTask?.cancel(); posterTask = nil
+        caching = false
         status = "正在扫描影片"
         loading = true
         warning = ""
+        let snapshot = connections
+        let previous: [String: TVMovie] = sourceMovies.reduce(into: [:]) { result, entry in
+            for movie in entry.value { result[entry.key + "\u{0}" + movie.path] = movie }
+        }
         refreshTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 if self.scanGeneration == generation, !Task.isCancelled {
                     self.loading = false
-                    self.status = ""
+                    if self.status.hasPrefix("正在扫描") || self.status.hasPrefix("已发现") ||
+                        self.status.hasPrefix("正在匹配") || self.status.hasPrefix("正在下载") {
+                        self.status = ""
+                    }
                 }
             }
-            do {
-                let result = try await MovieScanner(source: server).scan(
-                    root: connection.folder,
-                    onMovie: { [weak self] movie in
-                        guard !Task.isCancelled else { return }
-                        await self?.queueScanned(movie, generation: generation)
-                    },
-                    progress: { [weak self] count in
-                        guard !Task.isCancelled else { return }
-                        await self?.report(count, generation: generation)
-                    }
-                )
-                guard self.scanGeneration == generation, !Task.isCancelled else { return }
-                self.flushScanned(generation: generation)
-                let metadata = await Self.serverMetadata(server: server)
-                guard self.scanGeneration == generation, !Task.isCancelled else { return }
-                let previous = Dictionary(self.movies.map { ($0.path, $0) }, uniquingKeysWith: { _, new in new })
-                let scanned = result.movies.map { movie -> TVMovie in
-                    var copy = movie
-                    copy.addedAt = self.scanDate
-                    guard let old = previous[movie.path], old.revision == movie.revision else { return copy }
-                    copy.addedAt = old.addedAt ?? self.scanDate
-                    copy.tmdbID = old.tmdbID
-                    copy.imdbID = old.imdbID
-                    copy.remotePoster = old.remotePoster
-                    copy.remoteBackdrop = old.remoteBackdrop
-                    return copy
-                }
-                self.replaceMovies(metadata.applying(to: scanned))
-                self.lastScan = Date()
-                self.warning = result.skippedFolders > 0
-                    ? "有 \(result.skippedFolders) 个目录未完整读取，请检查访问权限。" : ""
-                self.persist(namespace: namespace, complete: true, generation: generation)
-                guard let provider = self.provider else { return }
+            var skipped = 0
+            var failed = false
+            for value in snapshot {
+                guard !Task.isCancelled, self.scanGeneration == generation else { return }
+                guard let source = self.servers[value.namespace] else { continue }
                 do {
-                    try await self.match(provider, generation: generation)
-                    self.persist(namespace: namespace, complete: true, generation: generation)
-                    self.startPosterCache(generation: generation)
+                    self.status = "正在扫描 \(value.displayName)"
+                    let result = try await MovieScanner(source: source).scan(
+                        root: value.folder,
+                        onMovie: { [weak self] movie in
+                            guard !Task.isCancelled else { return }
+                            var item = movie
+                            item.sourceID = value.namespace
+                            item.originID = value.originID
+                            await self?.queueScanned(item, generation: generation)
+                        },
+                        progress: { [weak self] count in
+                            guard !Task.isCancelled else { return }
+                            await self?.report(count, generation: generation)
+                        }
+                    )
+                    guard self.scanGeneration == generation, !Task.isCancelled else { return }
+                    self.flushScanned(generation: generation)
+                    let metadata = await Self.serverMetadata(server: source)
+                    guard self.scanGeneration == generation, !Task.isCancelled else { return }
+                    let scanned = metadata.applying(to: result.movies).map { movie -> TVMovie in
+                        var copy = movie
+                        copy.sourceID = value.namespace
+                        copy.originID = value.originID
+                        copy.addedAt = self.scanDate
+                        if let old = previous[value.namespace + "\u{0}" + movie.path], old.revision == movie.revision {
+                            copy.addedAt = old.addedAt ?? self.scanDate
+                            copy.tmdbID = old.tmdbID
+                            copy.imdbID = old.imdbID
+                            copy.remotePoster = old.remotePoster
+                            copy.remoteBackdrop = old.remoteBackdrop
+                        }
+                        return copy
+                    }
+                    self.sourceMovies[value.namespace] = scanned
+                    self.rebuildMovies()
+                    self.persist(namespace: value.namespace, complete: true, generation: generation)
+                    skipped += result.skippedFolders
+                } catch {
+                    guard !Task.isCancelled, self.scanGeneration == generation else { return }
+                    self.flushScanned(generation: generation)
+                    failed = true
+                    self.warning = error.localizedDescription
+                    self.persist(namespace: value.namespace, complete: false, generation: generation)
+                }
+            }
+            guard self.scanGeneration == generation, !Task.isCancelled else { return }
+            if !failed {
+                self.lastScan = Date()
+                self.warning = skipped > 0
+                    ? "有 \(skipped) 个目录未完整读取，请检查访问权限。" : ""
+            }
+
+            for value in snapshot {
+                guard !Task.isCancelled, self.scanGeneration == generation else { return }
+                guard let provider = self.provider(for: value) else { continue }
+                do {
+                    try await self.match(provider, sourceID: value.namespace, generation: generation)
+                    self.persist(namespace: value.namespace, complete: !failed, generation: generation)
                 } catch {
                     guard !Task.isCancelled, self.scanGeneration == generation else { return }
                     if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
                     self.warning = error is TVMessage
                         ? error.localizedDescription : "在线匹配失败，已保留本地影片信息。"
-                    self.persist(namespace: namespace, complete: true, generation: generation)
+                    self.persist(namespace: value.namespace, complete: !failed, generation: generation)
                 }
-            } catch {
-                guard !Task.isCancelled, self.scanGeneration == generation else { return }
-                self.flushScanned(generation: generation)
-                self.warning = error.localizedDescription
-                self.persist(namespace: namespace, complete: false, generation: generation)
             }
+            guard self.scanGeneration == generation, !Task.isCancelled else { return }
+            self.flushLegacyPushIfNeeded()
+            self.startPosterCache(generation: generation)
         }
     }
 
-    /// Matched artwork is copied to the NAS cache in the background so scanning
-    /// and browsing stay responsive. A new refresh or connection cancels it.
+    private func provider(for connection: Connection) -> MovieMetadata? {
+        connection.tmdbToken.isEmpty ? nil : MovieMetadata(token: connection.tmdbToken)
+    }
+
+    /// Matched artwork is copied to each movie's own library server in the
+    /// background so scanning and browsing stay responsive.
     private func startPosterCache(generation: UUID) {
         posterTask?.cancel()
         guard let art else { return }
@@ -293,29 +579,29 @@ final class Library: ObservableObject {
         }
     }
 
-    private func match(_ provider: MovieMetadata, generation: UUID) async throws {
-        for index in movies.indices {
+    private func match(_ provider: MovieMetadata, sourceID: String, generation: UUID) async throws {
+        guard var list = sourceMovies[sourceID] else { return }
+        for index in list.indices {
             try Task.checkCancellation()
             guard scanGeneration == generation else { return }
-            let item = movies[index]
+            let item = list[index]
             if item.posterPath != nil && !item.genres.isEmpty && !item.overview.isEmpty &&
                 item.rating != nil && item.actors != nil && item.directors != nil && item.collection != nil { continue }
-            status = "正在匹配影片  \(index + 1) / \(movies.count)"
+            status = "正在匹配影片  \(index + 1) / \(list.count)"
             let enriched = try await provider.supplement(item)
             try Task.checkCancellation()
             guard scanGeneration == generation else { return }
             if enriched != item {
-                movies[index] = enriched
-                if enriched.categories != item.categories {
-                    updateCategories(adding: enriched.categories, removing: item.categories)
-                }
+                list[index] = enriched
+                sourceMovies[sourceID] = list
+                rebuildMovies()
             }
         }
     }
 
     private func persist(namespace: String, complete: Bool, generation: UUID) {
         guard generation == scanGeneration else { return }
-        try? LibraryCache.save(movies, namespace: namespace, complete: complete)
+        try? LibraryCache.save(sourceMovies[namespace] ?? [], namespace: namespace, complete: complete)
     }
 
     private func queueScanned(_ movie: TVMovie, generation: UUID) {
@@ -339,26 +625,18 @@ final class Library: ObservableObject {
         guard !scanBuffer.isEmpty else { return }
         let batch = scanBuffer
         scanBuffer.removeAll(keepingCapacity: true)
-        var updated = movies
-        var updatedKeys = keys
-        for var movie in batch {
-            movie.addedAt = scanDate
-            if let index = updated.firstIndex(where: { $0.path == movie.path }) {
-                let old = updated[index]
-                // Keep the enriched snapshot visible until the complete scan is merged.
-                if old.revision == movie.revision { continue }
-                if movie.categories != old.categories {
-                    updateCategories(adding: movie.categories, removing: old.categories)
-                }
-                updated[index] = movie
+        for movie in batch {
+            guard let namespace = movie.sourceID else { continue }
+            var list = sourceMovies[namespace] ?? []
+            if let index = list.firstIndex(where: { $0.path == movie.path }) {
+                if list[index].revision == movie.revision { continue }
+                list[index] = movie
             } else {
-                updated.append(movie)
-                updateCategories(adding: movie.categories)
+                list.append(movie)
             }
-            updatedKeys[movie.path] = movie.bookmark
+            sourceMovies[namespace] = list
         }
-        movies = Self.sorted(updated)
-        keys = updatedKeys
+        rebuildMovies()
     }
 
     private func report(_ count: Int, generation: UUID) {
@@ -366,11 +644,15 @@ final class Library: ObservableObject {
         status = "已发现 \(count) 部影片"
     }
 
-    func position(_ movie: TVMovie) -> Position? { history[keys[movie.path] ?? movie.bookmark] }
+    // MARK: - Playback state
+
+    func position(_ movie: TVMovie) -> Position? {
+        history[movie.listID] ?? history[movie.bookmark]
+    }
 
     func record(_ movie: TVMovie, time: Double, duration: Double) {
         guard time.isFinite, time >= 0, duration.isFinite, duration > 0 else { return }
-        let key = movie.bookmark
+        let key = movie.listID
         let completed = time >= min(duration * 0.98, max(duration / 2, duration - 3))
         if time >= 3 || completed {
             lists.viewed(movie.listID, completed: completed)
@@ -385,5 +667,48 @@ final class Library: ObservableObject {
             history.removeValue(forKey: oldest.key)
         }
         if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data, forKey: historyKey) }
+
+        guard cinema.activeProfile != nil else { return }
+        var update = CinemaProgressUpdate(key: movie.syncKey, time: time, duration: duration)
+        update.completed = completed
+        update.remove = time < 3 && !completed
+        update.title = movie.title
+        update.serverId = movie.sourceID
+        update.path = movie.path
+        update.year = movie.year
+        update.season = movie.season
+        update.episode = movie.episode
+        cinema.pushProgress(update)
+    }
+
+    /// PlayerScreen installs this while it is on screen so transport commands
+    /// from the phone are applied to the active decoder or AVPlayer.
+    func attachRemote(_ handler: @escaping (CinemaCommand) -> Bool) {
+        cinema.attachTransport(handler)
+    }
+
+    func detachRemote() {
+        cinema.detachTransport()
+    }
+
+    func updateNowPlaying(_ state: CinemaPlaybackState?) {
+        cinema.updateNowPlaying(state)
+    }
+
+    func consumeRemoteOpen() {
+        remoteOpen = nil
+    }
+
+    private func openFromRemote(_ command: CinemaCommand) -> Bool {
+        guard let key = command.key else { return false }
+        let candidates = movies.filter { $0.syncKey == key }
+        let movie = candidates.first { command.serverId != nil && $0.sourceID == command.serverId } ?? candidates.first
+        guard let movie else {
+            warning = "手机遥控选择的影片不在当前片库中。"
+            return false
+        }
+        remoteOpen = PlaybackChoice(movie: movie, start: max(0, command.value ?? 0))
+        remoteOpenToken += 1
+        return true
     }
 }

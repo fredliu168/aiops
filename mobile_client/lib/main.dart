@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 
+import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart' as xt;
 
@@ -17,6 +20,7 @@ part 'traffic_panel.dart';
 part 'container_tile.dart';
 part 'console.dart';
 part 'terminal_page.dart';
+part 'cinema.dart';
 
 typedef Json = Map<String, dynamic>;
 const navy = Color(0xff12243e),
@@ -668,6 +672,11 @@ class _HomeState extends State<Home> {
                 address: widget.address,
                 onSwitch: widget.onSwitch,
               ),
+              CinemaRemote(
+                api: widget.api,
+                address: widget.address,
+                active: widget.active && index == 4,
+              ),
             ],
           ),
         ),
@@ -689,6 +698,7 @@ class _HomeState extends State<Home> {
         ),
         NavigationDestination(icon: Icon(Icons.layers_outlined), label: '容器'),
         NavigationDestination(icon: Icon(Icons.terminal), label: '命令行'),
+        NavigationDestination(icon: Icon(Icons.movie_outlined), label: '影院'),
       ],
     ),
   );

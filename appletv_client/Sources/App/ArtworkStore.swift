@@ -9,16 +9,28 @@ actor ArtworkStore {
         let source: ObjectIdentifier?
     }
 
-    private let server: TVServer
+    private let servers: [String: TVServer]
+    private let fallback: TVServer?
     private let cache = NSCache<NSString, UIImage>()
     private var pending: [String: Task<UIImage?, Never>] = [:]
     private var active = 0
     private var queue: [CheckedContinuation<Void, Never>] = []
-    private var cachedNames: Set<String>?
+    private var cachedNames: [ObjectIdentifier: Set<String>] = [:]
 
     init(server: TVServer) {
-        self.server = server
+        self.servers = [:]
+        self.fallback = server
         cache.totalCostLimit = 64 * 1024 * 1024
+    }
+
+    init(servers: [String: TVServer]) {
+        self.servers = servers
+        self.fallback = servers.values.first
+        cache.totalCostLimit = 64 * 1024 * 1024
+    }
+
+    private func server(for movie: TVMovie) -> TVServer? {
+        movie.sourceID.flatMap { servers[$0] } ?? fallback
     }
 
     func image(for movie: TVMovie, wide: Bool) async -> UIImage? {
@@ -27,7 +39,8 @@ actor ArtworkStore {
         }
         let path = wide ? movie.backdropPath : movie.posterPath
         let online = wide ? movie.remoteBackdrop : movie.remotePoster
-        let id = (path ?? online?.absoluteString ?? "") + (wide ? ":wide" : ":cover:" + movie.revision)
+        let id = (movie.sourceID ?? "") + ":" + (path ?? online?.absoluteString ?? "") +
+            (wide ? ":wide" : ":cover:" + movie.revision)
         if let image = cache.object(forKey: id as NSString) { return image }
         if let task = pending[id] { return await task.value }
         if active >= 2 {
@@ -41,6 +54,7 @@ actor ArtworkStore {
         guard !Task.isCancelled else { return nil }
         if let existing = cache.object(forKey: id as NSString) { return existing }
         if let existing = pending[id] { return await existing.value }
+        guard let server = server(for: movie) else { return nil }
         let task = Task { [server] () -> UIImage? in
             let edge = wide ? 1600 : 660
             if let path {
@@ -91,6 +105,16 @@ actor ArtworkStore {
     /// background. Local sidecar files already cover those movies, and every
     /// failure is non-fatal because on-screen loading can still fetch TMDB.
     func prefetch(_ movies: [TVMovie], progress: @escaping @Sendable (Int, Int) async -> Void) async {
+        // Poster cache entries live on each movie's own library server.
+        let grouped = Dictionary(grouping: movies, by: { $0.sourceID ?? "" })
+        for (_, items) in grouped {
+            guard let server = server(for: items[0]) else { continue }
+            await prefetch(items, on: server, progress: progress)
+        }
+    }
+
+    private func prefetch(_ movies: [TVMovie], on server: TVServer,
+                          progress: @escaping @Sendable (Int, Int) async -> Void) async {
         var unique = Set<String>()
         var remotes = [URL]()
         for movie in movies {
@@ -104,7 +128,7 @@ actor ArtworkStore {
             }
         }
         guard !remotes.isEmpty else { return }
-        let existing = await cacheListing()
+        let existing = await cacheListing(server: server)
         let missing = remotes.filter { url in
             guard let name = PosterCache.fileName(for: url) else { return false }
             return !existing.contains(name)
@@ -126,18 +150,18 @@ actor ArtworkStore {
             failures = 0
             if await Self.storeCached(data, for: url, server: server),
                let name = PosterCache.fileName(for: url) {
-                cachedNames?.insert(name)
+                cachedNames[ObjectIdentifier(server), default: []].insert(name)
             }
             processed = index + 1
         }
         await progress(processed, missing.count)
     }
 
-    private func cacheListing() async -> Set<String> {
-        if let cachedNames { return cachedNames }
+    private func cacheListing(server: TVServer) async -> Set<String> {
+        if let existing = cachedNames[ObjectIdentifier(server)] { return existing }
         let entries = (try? await server.list(path: PosterCache.directory)) ?? []
         let names = Set(entries.compactMap { $0.kind == "file" ? $0.name : nil })
-        cachedNames = names
+        cachedNames[ObjectIdentifier(server)] = names
         return names
     }
 

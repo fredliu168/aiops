@@ -5,7 +5,10 @@ import UIKit
 struct PlaybackChoice: Identifiable {
     let movie: TVMovie
     let start: Double
-    var id: String { movie.id }
+    /// Each request presents the player freshly, including remote "open"
+    /// instructions that restart the same movie at a new position.
+    private let requestID = UUID()
+    var id: String { requestID.uuidString }
 }
 
 enum PlaybackQuality: Hashable, Identifiable {
@@ -105,7 +108,37 @@ struct PlayerScreen: View {
             cues = loaded?.cues ?? []
         }
         .onChange(of: session.finished) { _, finished in if finished { dismiss() } }
-        .onDisappear { session.stop() }
+        .onAppear {
+            library.attachRemote { [weak session] command in
+                guard let session else { return false }
+                if command.action == "stop" {
+                    session.stop()
+                    dismiss()
+                    return true
+                }
+                return session.apply(command)
+            }
+        }
+        .task(id: "now-playing-\(attempt)") {
+            let serverID = choice.movie.sourceID ?? library.connection?.namespace ?? ""
+            while !Task.isCancelled {
+                if let snapshot = session.playbackSnapshot {
+                    library.updateNowPlaying(CinemaPlaybackState(
+                        key: choice.movie.syncKey, title: choice.movie.title,
+                        serverId: serverID, path: choice.movie.path,
+                        time: snapshot.time, duration: snapshot.duration, playing: snapshot.playing
+                    ))
+                } else {
+                    library.updateNowPlaying(nil)
+                }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
+        .onDisappear {
+            library.detachRemote()
+            library.updateNowPlaying(nil)
+            session.stop()
+        }
         .onExitCommand { if session.local == nil { dismiss() } }
     }
 }
@@ -254,6 +287,66 @@ final class CinemaSession: ObservableObject {
     private var shouldPlay: Bool {
         if let local { return !local.paused }
         return prepared ? player?.timeControlStatus != .paused : loadingAutoplay
+    }
+
+    /// A consistent snapshot for the remote-control heartbeat. Missing values
+    /// are reported as nil so the phone shows "loading" instead of 0:00.
+    var playbackSnapshot: (time: Double, duration: Double, playing: Bool)? {
+        if let local, local.duration.isFinite, local.duration > 0 {
+            let time = local.elapsed.isFinite ? max(0, local.elapsed) : 0
+            return (time, local.duration, !local.paused)
+        }
+        guard prepared, let item = player?.currentItem else { return nil }
+        let duration = item.duration.seconds
+        let time = item.currentTime().seconds
+        guard duration.isFinite, duration > 0, time.isFinite else { return nil }
+        return (max(0, time), duration, player?.timeControlStatus != .paused)
+    }
+
+    /// Applies one remote-control instruction. `open` and `stop` are handled by
+    /// the surrounding PlayerScreen because they change the presented view.
+    func apply(_ command: CinemaCommand) -> Bool {
+        switch command.action {
+        case "pause":
+            setPlaying(false)
+            return true
+        case "play":
+            setPlaying(true)
+            return true
+        case "toggle":
+            setPlaying(!shouldPlay)
+            return true
+        case "seek":
+            guard let value = command.value, value.isFinite else { return false }
+            seekRemote(to: value)
+            return true
+        case "skip":
+            guard let value = command.value, value.isFinite else { return false }
+            seekRemote(to: position + value)
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func setPlaying(_ playing: Bool) {
+        if let local {
+            if local.paused == playing { local.toggle() }
+        } else if let player {
+            if playing { player.play() } else { player.pause() }
+        }
+    }
+
+    private func seekRemote(to seconds: Double) {
+        let target = max(0, seconds)
+        if let local {
+            local.seek(to: target)
+        } else if let player, let item = player.currentItem {
+            let duration = item.duration.seconds
+            let clamped = duration.isFinite && duration > 0 ? min(target, max(0, duration - 0.5)) : target
+            player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero)
+        }
     }
 
     func selectQuality(_ quality: PlaybackQuality) {
