@@ -127,14 +127,17 @@ String _macResolutionLabel(_MacDesktopResolution resolution, bool en) {
 }
 
 class _DesktopDialog extends StatefulWidget {
-  const _DesktopDialog(this.session);
+  const _DesktopDialog(this.session, {this.directMac = false});
+  final bool directMac;
   final RemoteDesktopSession session;
   @override
   State<_DesktopDialog> createState() => _DesktopDialogState();
 }
 
 class _DesktopDialogState extends State<_DesktopDialog> {
-  late DesktopProtocol type = widget.session.protocol;
+  late DesktopProtocol type = widget.directMac
+      ? DesktopProtocol.mac
+      : widget.session.protocol;
   late final port = TextEditingController(
     text: widget.session.remote.toString(),
   );
@@ -151,7 +154,25 @@ class _DesktopDialogState extends State<_DesktopDialog> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadMacSettings());
+    unawaited(_initialize());
+  }
+
+  Future<void> _initialize() async {
+    await _loadMacSettings();
+    if (!mounted ||
+        !widget.directMac ||
+        !widget.session.secure ||
+        widget.session._closed) {
+      return;
+    }
+    if (widget.session._busy || widget.session.connected) {
+      setState(
+        () =>
+            message = _english(context) ? 'Desktop already active' : '已有远程桌面连接',
+      );
+      return;
+    }
+    await connect(_english(context));
   }
 
   @override
@@ -211,6 +232,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
       } finally {
         await session.stop();
       }
+      if (mounted && widget.directMac) Navigator.pop(context);
     } catch (e) {
       if (mounted) setState(() => message = e.toString());
     }
@@ -220,6 +242,18 @@ class _DesktopDialogState extends State<_DesktopDialog> {
   Widget build(BuildContext context) {
     final en = _english(context);
     final s = widget.session;
+    if (widget.directMac && s.secure && !s._closed && message == null) {
+      return MacDialog(
+        title: Text(en ? 'Connecting to Mac…' : '正在连接 Mac…'),
+        content: const LinearProgressIndicator(),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(en ? 'Cancel' : '取消'),
+          ),
+        ],
+      );
+    }
     return MacDialog(
       title: Text(en ? 'Remote desktop via HTTPS' : 'HTTPS 远程桌面'),
       content: ListenableBuilder(

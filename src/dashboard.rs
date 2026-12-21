@@ -68,7 +68,7 @@ pub fn status() -> io::Result<Value> {
         .map(|((free, inactive), size)| (free + inactive) * size);
     let (disk, used) = disk_usage()?;
     Ok(json!({
-        "serverVersion":env!("CARGO_PKG_VERSION"), "host":sysctl("kern.hostname")?.trim(),
+        "platform":"macos", "serverVersion":env!("CARGO_PKG_VERSION"), "host":sysctl("kern.hostname")?.trim(),
         "kernel":sysctl("kern.osrelease")?.trim(), "uptime":now.saturating_sub(started).to_string(),
         "load":load.split_whitespace().filter(|s| s.parse::<f64>().is_ok()).take(3).collect::<Vec<_>>(),
         "memory":mem, "available":available, "disk":disk, "diskUsed":used
@@ -79,6 +79,7 @@ pub fn status() -> io::Result<Value> {
 #[test]
 fn macos_login_status() {
     let status = status().unwrap();
+    assert_eq!(status["platform"], "macos");
     assert!(!status["host"].as_str().unwrap().is_empty());
     assert_eq!(status["load"].as_array().unwrap().len(), 3);
     assert!(status["uptime"].as_str().unwrap().parse::<u64>().is_ok());

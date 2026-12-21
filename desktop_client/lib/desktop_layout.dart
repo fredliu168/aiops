@@ -370,8 +370,12 @@ extension _DesktopLayout on _DesktopHomeState {
   Widget _dockItems({required Widget apps}) {
     final players = _mediaPlayers.value;
     final calendarOpen = _openSections.value.contains('calendar');
+    final macApi = _status?['platform'] == 'macos' ? _api : null;
     final windows =
-        _editorTitles.length + players.length + (calendarOpen ? 1 : 0);
+        (macApi == null ? 0 : 1) +
+        _editorTitles.length +
+        players.length +
+        (calendarOpen ? 1 : 0);
     final width = min(
       (_dockOrder.length + windows) * 66.0 + (players.isEmpty ? 0 : 9),
       MediaQuery.sizeOf(context).width - 32,
@@ -382,6 +386,38 @@ extension _DesktopLayout on _DesktopHomeState {
       child: Row(
         children: [
           Expanded(child: apps),
+          if (macApi != null)
+            SizedBox(
+              width: 66,
+              child: IconButton(
+                key: const ValueKey('dock-remote-desktop'),
+                tooltip: _english(context) ? 'Remote desktop' : '远程桌面',
+                onPressed: () => showMacDialog<void>(
+                  context: context,
+                  builder: (_) => _DesktopDialog(
+                    macApi.portMappings.desktop,
+                    directMac: true,
+                  ),
+                ),
+                icon: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xff46baff), Color(0xff1456ce)],
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.desktop_mac_rounded,
+                    size: 32,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
           if (calendarOpen)
             _dockWindow(
               key: const ValueKey('dock-calendar'),

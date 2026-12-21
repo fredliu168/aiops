@@ -9,6 +9,8 @@ import 'package:xingxun_desktop/main.dart';
 import 'support/desktop.dart';
 
 class WindowApi extends Fake implements ServerApi {
+  WindowApi({this.mac = false});
+  final bool mac;
   @override
   Future<bool> checkHealth() async => true;
 
@@ -23,6 +25,7 @@ class WindowApi extends Fake implements ServerApi {
     return switch (operation['op']) {
       'serverstatus' => <String, dynamic>{
         'host': 'demo',
+        if (mac) 'platform': 'macos',
         'kernel': '6.1',
         'uptime': 60,
         'load': ['0.1', '0.1', '0.1'],
@@ -69,7 +72,7 @@ Finder resizeHandle({required double x, required double y}) =>
           (widget.key! as ValueKey<String>).value.endsWith('-$x-$y'),
     );
 
-Future<void> openDesktopWindow(WidgetTester tester) async {
+Future<void> openDesktopWindow(WidgetTester tester, {bool mac = false}) async {
   tester.view.physicalSize = const Size(1440, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -85,7 +88,9 @@ Future<void> openDesktopWindow(WidgetTester tester) async {
     'ui.desktop': true,
   });
   FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
-  await tester.pumpWidget(XingxunDesktopApp(createApi: (_, _) => WindowApi()));
+  await tester.pumpWidget(
+    XingxunDesktopApp(createApi: (_, _) => WindowApi(mac: mac)),
+  );
   await tester.pumpAndSettle();
   await openServersFromDesktop(tester);
   await tester.tap(find.byTooltip('点击连接管理'));
@@ -100,8 +105,13 @@ Future<void> tapFilesDock(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Mac server adds remote desktop to Dock', (tester) async {
+    await openDesktopWindow(tester, mac: true);
+    expect(find.byKey(const ValueKey('dock-remote-desktop')), findsOneWidget);
+  });
   testWidgets('Playground 适应最小桌面窗体，发送按钮仍在窗内', (tester) async {
     await openDesktopWindow(tester);
+    expect(find.byKey(const ValueKey('dock-remote-desktop')), findsNothing);
     await tester.tap(find.byTooltip('Playground'));
     await tester.pumpAndSettle();
     final panel = find.byType(PlaygroundPanel);
