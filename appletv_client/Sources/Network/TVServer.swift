@@ -198,11 +198,11 @@ actor TVServer: LibrarySource {
             request.offset = 0
             request.limit = min(limit, ExternalSupport.maxReadBytes)
             let reply: ExternalReadReply = try await external(request)
+            guard reply.total <= Int64(limit) else { throw tooLarge }
             guard reply.offset == 0, reply.bytes == reply.data.count,
                   reply.data.count == Int(reply.total) else {
                 throw ServerError("外部片库返回的文件数据不完整，请重试。")
             }
-            guard reply.total <= Int64(limit) else { throw tooLarge }
             return reply.data
         }
         // A library scan can read thousands of NFO files. Use the bounded

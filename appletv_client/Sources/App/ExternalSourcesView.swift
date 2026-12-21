@@ -14,24 +14,29 @@ struct ExternalSourcesView: View {
     var body: some View {
         ZStack {
             Color.cinemaBase.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                if !library.externalError.isEmpty { errorCard }
-                content
-                footer
+            if let form {
+                ExternalSourceFormView(
+                    source: form.source,
+                    onCancel: { self.form = nil },
+                    onSaved: { _ in
+                        self.form = nil
+                        load()
+                    }
+                )
+                .environmentObject(library)
+            } else {
+                VStack(alignment: .leading, spacing: 20) {
+                    header
+                    if !library.externalError.isEmpty { errorCard }
+                    content
+                    footer
+                }
+                .padding(.horizontal, 70)
+                .padding(.vertical, 44)
             }
-            .padding(.horizontal, 70)
-            .padding(.vertical, 44)
         }
-        .onAppear { load() }
+        .onAppear { if form == nil { load() } }
         .onDisappear { task?.cancel() }
-        .fullScreenCover(item: $form) { context in
-            ExternalSourceFormView(source: context.source) { _ in
-                form = nil
-                load()
-            }
-            .environmentObject(library)
-        }
         .alert("删除外部片库？", isPresented: Binding(
             get: { pendingDelete != nil },
             set: { if !$0 { pendingDelete = nil } }
@@ -104,7 +109,9 @@ struct ExternalSourcesView: View {
             Image(systemName: "externaldrive.connected.to.line.below")
                 .font(.system(size: 64)).foregroundStyle(Color.cinemaGold.opacity(0.9))
             Text("还没有 SMB / WebDAV 片库").font(.system(size: 34, weight: .semibold))
-            Text("添加一个 NAS 共享后，Apple TV 会通过星巡服务端读取它，不需要在电视上安装额外的客户端。")
+            Text(library.connections.isEmpty
+                ? "请先返回并连接星巡服务器，再添加外部片库。"
+                : "添加一个 NAS 共享后，Apple TV 会通过星巡服务端读取它，不需要在电视上安装额外的客户端。")
                 .font(.system(size: 23)).foregroundStyle(.white.opacity(0.64))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 900)
@@ -122,6 +129,7 @@ struct ExternalSourcesView: View {
                 Label("添加外部片库", systemImage: "plus")
             }
             .buttonStyle(CinemaButton(prominent: true))
+            .disabled(library.connections.isEmpty)
             Button("重新载入") { load() }.buttonStyle(ExternalActionButtonStyle())
             if loading && !library.externalSources.isEmpty {
                 ProgressView().scaleEffect(0.8)
@@ -208,8 +216,8 @@ private struct ExternalFormContext: Identifiable {
 /// the stored password; the toggle sends an explicit empty password instead.
 private struct ExternalSourceFormView: View {
     @EnvironmentObject private var library: Library
-    @Environment(\.dismiss) private var dismiss
     let source: ExternalSource?
+    let onCancel: () -> Void
     let onSaved: (ExternalSource) -> Void
 
     @State private var name: String
@@ -223,8 +231,10 @@ private struct ExternalSourceFormView: View {
     @State private var error: String?
     @State private var task: Task<Void, Never>?
 
-    init(source: ExternalSource?, onSaved: @escaping (ExternalSource) -> Void) {
+    init(source: ExternalSource?, onCancel: @escaping () -> Void,
+         onSaved: @escaping (ExternalSource) -> Void) {
         self.source = source
+        self.onCancel = onCancel
         self.onSaved = onSaved
         _name = State(initialValue: source?.name ?? "")
         _protocolChoice = State(initialValue: ExternalProtocol(rawValue: source?.protocolName.lowercased() ?? "") ?? .webdav)
@@ -277,7 +287,7 @@ private struct ExternalSourceFormView: View {
                         Button(saving ? "正在保存…" : "保存", action: save)
                             .buttonStyle(CinemaButton(prominent: true))
                             .disabled(saving)
-                        Button("取消") { task?.cancel(); dismiss() }
+                        Button("取消") { task?.cancel(); onCancel() }
                             .buttonStyle(CinemaButton())
                     }
                     .padding(.top, 14)
@@ -350,7 +360,6 @@ private struct ExternalSourceFormView: View {
                 guard !Task.isCancelled else { return }
                 saving = false
                 onSaved(saved)
-                dismiss()
             } catch {
                 guard !Task.isCancelled else { return }
                 saving = false

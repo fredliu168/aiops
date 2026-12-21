@@ -102,7 +102,7 @@ instance="$HOME/.local/share/xingxun"
 | `ADMIN_USERNAME` | 未设置 | 可选的星巡管理员账号，配合下方一种密码来源初始化 |
 | `ADMIN_PASSWORD_FILE` 或 `ADMIN_PASSWORD` | 未设置 | 密码文件或密码值，二选一，详见[管理员配置](access-policy.md#在服务端配置管理员) |
 
-数据库同时保存账号、MCP 密钥摘要、传输记录、模型配置和会话，以及影院协同的观影档案、播放进度、收藏/稍后观看/观看记录、设备心跳和短期遥控指令。即使没有开启 AI 或影院协同，也要保证数据库可写。备份时同时保护工作区、连接密钥和数据库，使用 SQLite 一致性备份或先停服。设置了自定义 `PLAYGROUND_DB` 时，记得单独持久化该路径。多设备协同的接口、同步语义和隐私边界见 [影院协同协议](cinema-sync.md)。
+数据库同时保存账号、MCP 密钥摘要、传输记录、模型配置和会话，以及影院协同的观影档案、播放进度、收藏/稍后观看/观看记录、设备心跳和短期遥控指令；SMB/WebDAV 外部片库的地址、根目录和用户名保存在同一数据库，密码使用服务器密钥派生的密钥加密保存。即使没有开启 AI 或影院协同，也要保证数据库可写。备份时同时保护工作区、连接密钥和数据库，使用 SQLite 一致性备份或先停服。设置了自定义 `PLAYGROUND_DB` 时，记得单独持久化该路径。多设备协同的接口、同步语义和隐私边界见 [影院协同协议](cinema-sync.md)，HDR/音频、字幕、播放诊断与外部片库见 [影音体验文档](cinema-experience.md)。
 
 ## 反向代理
 
@@ -126,6 +126,7 @@ instance="$HOME/.local/share/xingxun"
 - **容器管理**依赖服务账号可用的 Docker CLI 和 Docker 守护进程。当前镜像没有预装 Docker CLI，也没有挂载宿主机套接字。授予套接字访问权会扩大服务账号的主机控制能力。
 - **远程解压**需要 Python 3。**视频转码**需要带有 libx264 和 AAC 编码器的 FFmpeg，MKV 还需 ffprobe。更新这些程序后重启服务。
 - **Playground** 需要 Node.js 22.19 或更高版本。直接部署时在仓库根目录运行 `npm --prefix playground ci --omit=dev --ignore-scripts`，在桌面端 Playground 的「模型配置」中设置端点、模型和 API 密钥。工作进程由 Rust 服务启动，不单独监听端口。
+- **SMB / WebDAV 外部片库**通过星巡服务端访问远程共享，因此服务进程需要能访问对应的 SMB（默认 TCP 445）或 WebDAV（HTTP/HTTPS）地址。WebDAV 目前支持 Basic 认证或无认证，HTTPS 使用内置公共根证书（暂不支持私有 CA）；密码加密依赖当前服务器连接密钥，更换密钥后需要在片库设置中重新保存密码。外部片库暂无服务端 HLS 转码。
 - **外部 AI 客户端**使用 [MCP](mcp.md)。它与 Playground 分开配置。MCP 工具可执行命令和写操作，应限制密钥的分发范围与有效期。
 
 ## 常见问题
