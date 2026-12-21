@@ -72,8 +72,9 @@ Future<void> _offline(WidgetTester tester, {required bool desktop}) async {
   SharedPreferences.setMockInitialValues({'ui.desktop': desktop});
   await tester.pumpWidget(const XingxunDesktopApp());
   await tester.pumpAndSettle();
+  if (desktop) await _tap(tester, find.byKey(const Key('dock-apps')));
   await tester.tap(
-    desktop ? find.byKey(const Key('dock-music')) : find.text('音乐播放器'),
+    desktop ? find.byKey(const Key('apps-music')) : find.text('音乐播放器'),
   );
   await tester.pumpAndSettle();
 }
@@ -98,7 +99,8 @@ void main() {
   testWidgets('添加服务器目录读取全部分页，递归时按完整路径去重，不预先下载', (tester) async {
     final api = _MusicApi();
     await boot(tester, api);
-    await _tap(tester, dock);
+    await _tap(tester, find.byKey(const Key('dock-apps')));
+    await _tap(tester, find.byKey(const Key('apps-music')));
     final player = tester.widget<MusicPanel>(panel).player;
     for (final recursive in [false, true]) {
       await _tap(tester, find.text('添加目录'));
@@ -130,7 +132,8 @@ void main() {
   testWidgets('目录读取失败可重试，空目录和取消不影响已有列表', (tester) async {
     final api = _MusicApi();
     await boot(tester, api);
-    await _tap(tester, dock);
+    await _tap(tester, find.byKey(const Key('dock-apps')));
+    await _tap(tester, find.byKey(const Key('apps-music')));
     final player = tester.widget<MusicPanel>(panel).player;
     final original = player.tracks.toList();
     api.offline = true;
@@ -152,7 +155,8 @@ void main() {
   testWidgets('扫描子目录时取消或断线不加入部分曲目，重试成功后一次加入', (tester) async {
     final api = _MusicApi();
     await boot(tester, api);
-    await _tap(tester, dock);
+    await _tap(tester, find.byKey(const Key('dock-apps')));
+    await _tap(tester, find.byKey(const Key('apps-music')));
     final player = tester.widget<MusicPanel>(panel).player;
     final original = player.tracks.toList();
     for (final cancel in [true, false]) {
@@ -216,8 +220,9 @@ void main() {
     await tester.tap(find.text('退出').hitTestable());
     await tester.pumpAndSettle();
     expect(find.byType(MusicPanel, skipOffstage: false), findsNothing);
-    await tester.tap(dock);
-    await tester.pumpAndSettle();
+    expect(dock, findsNothing);
+    await _tap(tester, find.byKey(const Key('dock-apps')));
+    await _tap(tester, find.byKey(const Key('apps-music')));
     expect(panel, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

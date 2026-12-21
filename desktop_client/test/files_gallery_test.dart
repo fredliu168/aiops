@@ -141,7 +141,9 @@ void main() {
     final api = _GalleryApi();
     addTearDown(api.shutdown);
     await _openAlbum(tester, api);
-    await tester.tap(find.byKey(const Key('dock-image-viewer')));
+    await tester.tap(find.byKey(const Key('dock-apps')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('apps-image-viewer')));
     await tester.pumpAndSettle();
     final gallery = find.byType(ServerGalleryPanel, skipOffstage: false);
     final state = tester.state(gallery);

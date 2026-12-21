@@ -93,6 +93,7 @@ Future<_GalleryApi> _openServerGallery(
       profile.toJson(),
       if (other != null) second.toJson(),
     ]),
+    'ui.dockApps': <String>['music', 'remote-desktop'],
     'ui.desktop': desktop,
   });
   FlutterSecureStorage.setMockInitialValues({

@@ -4,7 +4,6 @@ part of 'main.dart';
 final _dockTargets = <String, GlobalKey>{
   for (final app in _DesktopLayout._apps) app.section: GlobalKey(),
   'calendar': GlobalKey(),
-  'remote-desktop': GlobalKey(),
 };
 
 /// 只变换绘制结果，保留窗口布局、滚动位置和编辑状态。收起完成后才停止绘制。

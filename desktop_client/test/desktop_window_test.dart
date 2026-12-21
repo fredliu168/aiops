@@ -103,11 +103,89 @@ Future<void> tapFilesDock(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Dock 全部收起后可以拖回应用', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'ui.desktop': true,
+      'ui.dockApps': <String>[
+        'servers',
+        'overview',
+        'files',
+        'nginx',
+        'playground',
+        'music',
+        'image-viewer',
+        'docker',
+        'shell',
+        'browser',
+        'system',
+        'remote-desktop',
+      ],
+    });
+    await tester.pumpWidget(const XingxunDesktopApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('dock-apps')));
+    await tester.pumpAndSettle();
+    final source = find.byKey(const Key('apps-music'));
+    final target = find.byKey(const Key('dock-empty'));
+    await tester.drag(
+      source,
+      tester.getCenter(target) - tester.getCenter(source),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dock-music')), findsOneWidget);
+  });
+  testWidgets('Apps 默认分组、内部排序、拖出及拖入后重启保留', (tester) async {
+    await openDesktopWindow(tester, mac: true);
+    Finder icon(String key) => find.byKey(ValueKey(key));
+    Future<void> showApps() async {
+      await tester.tap(icon('dock-apps'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> move(String from, String to) async {
+      final start = tester.getCenter(icon(from));
+      final end = tester.getCenter(icon(to));
+      final gesture = await tester.startGesture(start);
+      await gesture.moveTo(Offset.lerp(start, end, .5)!);
+      await tester.pump();
+      await gesture.moveTo(end);
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await showApps();
+    expect(icon('apps-music'), findsOneWidget);
+    expect(icon('apps-image-viewer'), findsOneWidget);
+    await move('apps-remote-desktop', 'apps-image-viewer');
+    expect(
+      tester.getCenter(icon('apps-remote-desktop')).dx,
+      lessThan(tester.getCenter(icon('apps-image-viewer')).dx),
+    );
+    await move('apps-remote-desktop', 'dock-files');
+    expect(icon('dock-remote-desktop'), findsOneWidget);
+    await move('dock-browser', 'dock-apps');
+    expect(icon('dock-browser'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(const XingxunDesktopApp());
+    await tester.pumpAndSettle();
+    await showApps();
+    expect(icon('apps-browser'), findsOneWidget);
+    expect(icon('apps-remote-desktop'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getStringList('ui.dockApps'),
+      isNot(contains('remote-desktop')),
+    );
+  });
   testWidgets('Mac server adds remote desktop to Dock', (tester) async {
     await openDesktopWindow(tester, mac: true);
     final remote = find.byKey(const ValueKey('dock-remote-desktop'));
     final before = windowsByKey().evaluate().length;
-    await tester.tap(remote);
+    expect(remote, findsNothing);
+    await tester.tap(find.byKey(const Key('dock-apps')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('apps-remote-desktop')));
     await tester.pumpAndSettle();
     expect(windowsByKey(), findsNWidgets(before + 1));
     expect(find.text('请先通过 HTTPS 连接服务器。'), findsOneWidget);

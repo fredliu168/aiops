@@ -111,6 +111,7 @@ part 'account.dart';
 part 'mcp_panel.dart';
 part 'system_panel.dart';
 part 'desktop_layout.dart';
+part 'dock_apps.dart';
 part 'desktop_calendar.dart';
 part 'wallpaper_art.dart';
 part 'desktop_windows.dart';
@@ -576,6 +577,8 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   Map<String, dynamic>? _status;
   String _section = 'servers';
   bool _sidebarCollapsed = false;
+  bool _appsVisible = false;
+  Set<String> _grouped = {'music', 'image-viewer', 'remote-desktop'};
   List<String> _dockOrder = [..._DesktopLayout._apps.map((app) => app.section)];
   final _desktopWindows = GlobalKey<_DesktopWindowsState>();
   final _openSections = ValueNotifier<Set<String>>({});
@@ -632,6 +635,8 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
       final preferences = await SharedPreferences.getInstance();
       final savedOrder = preferences.getStringList('ui.dockOrder') ?? [];
       final defaults = [..._dockOrder];
+      final grouped = preferences.getStringList('ui.dockApps');
+      if (grouped != null) _grouped = grouped.where(defaults.contains).toSet();
       _dockOrder = {
         ...savedOrder.where(defaults.contains),
         ...defaults,
@@ -930,6 +935,18 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
               ),
             ],
           ),
+          if (_appsVisible)
+            Positioned(
+              bottom: 98,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: ListenableBuilder(
+                  listenable: _openSections,
+                  builder: (_, _) => _appsPanel(),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -1034,14 +1051,6 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         api: _api,
         version: _status?['serverVersion']?.toString(),
       );
-
-  Future<void> _reorderDock(int oldIndex, int newIndex) async {
-    setState(() {
-      _dockOrder.insert(newIndex, _dockOrder.removeAt(oldIndex));
-    });
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('ui.dockOrder', _dockOrder);
-  }
 
   void _updateDesktop(VoidCallback action) => setState(action);
 

@@ -121,6 +121,12 @@ extension _DesktopLayout on _DesktopHomeState {
       icon: Icons.tune,
       color: Color(0xff778393),
     ),
+    (
+      section: 'remote-desktop',
+      title: '远程桌面',
+      icon: Icons.desktop_mac_rounded,
+      color: Color(0xff1456ce),
+    ),
   ];
 
   Widget _desktopMenuBar() {
@@ -367,19 +373,13 @@ extension _DesktopLayout on _DesktopHomeState {
   );
 
   // Keep the calendar and newest player visible when pinned apps overflow.
-  Widget _dockItems({required Widget apps}) {
+  Widget _dockItems({required Widget apps, required List<String> pinned}) {
     final players = _mediaPlayers.value;
     final calendarOpen = _openSections.value.contains('calendar');
-    final remoteOpen = _openSections.value.contains('remote-desktop');
-    final showRemote =
-        _api != null && (_status?['platform'] == 'macos' || remoteOpen);
-    final windows =
-        (showRemote ? 1 : 0) +
-        _editorTitles.length +
-        players.length +
-        (calendarOpen ? 1 : 0);
+    final windows = 1 + players.length + (calendarOpen ? 1 : 0);
     final width = min(
-      (_dockOrder.length + windows) * 66.0 + (players.isEmpty ? 0 : 9),
+      (max(1, pinned.length + _editorTitles.length) + windows) * 66.0 +
+          (players.isEmpty ? 0 : 9),
       MediaQuery.sizeOf(context).width - 32,
     );
     return SizedBox(
@@ -387,37 +387,18 @@ extension _DesktopLayout on _DesktopHomeState {
       width: width,
       child: Row(
         children: [
-          Expanded(child: apps),
-          if (showRemote)
-            SizedBox(
-              key: _dockTargets['remote-desktop'],
-              width: 66,
-              child: IconButton(
-                key: const ValueKey('dock-remote-desktop'),
-                tooltip: _english(context) ? 'Remote desktop' : '远程桌面',
-                onPressed: () =>
-                    _desktopWindows.currentState?.openRemoteDesktop(
-                      directMac: _status?['platform'] == 'macos',
-                    ),
-                icon: Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xff46baff), Color(0xff1456ce)],
-                    ),
-                  ),
-                  child: const Icon(
-                    Icons.desktop_mac_rounded,
-                    size: 32,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
+          Expanded(
+            child: _dropZone(
+              pinned.isEmpty && _editorTitles.isEmpty
+                  ? const Center(
+                      key: ValueKey('dock-empty'),
+                      child: Icon(Icons.add_rounded),
+                    )
+                  : apps,
+              false,
             ),
+          ),
+          _appsButton(),
           if (calendarOpen)
             _dockWindow(
               key: const ValueKey('dock-calendar'),
@@ -472,139 +453,61 @@ extension _DesktopLayout on _DesktopHomeState {
     );
   }
 
-  Widget _desktopDock() => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(23),
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: Theme.of(context).brightness == Brightness.dark
-                  ? const [Color(0x88232329), Color(0x661e1f27)]
-                  : const [Color(0x66edf1ff), Color(0x36dddfe8)],
+  Widget _desktopDock() {
+    final pinned = _pinned;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(23),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: Theme.of(context).brightness == Brightness.dark
+                    ? const [Color(0x88232329), Color(0x661e1f27)]
+                    : const [Color(0x66edf1ff), Color(0x36dddfe8)],
+              ),
+              borderRadius: BorderRadius.circular(23),
+              border: Border.all(color: Colors.white.withValues(alpha: .5)),
             ),
-            borderRadius: BorderRadius.circular(23),
-            border: Border.all(color: Colors.white.withValues(alpha: .5)),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: _dockItems(
-            apps: ReorderableListView.builder(
-              scrollDirection: Axis.horizontal,
-              buildDefaultDragHandles: false,
-              onReorderItem: (a, b) {
-                if (a < _dockOrder.length && b < _dockOrder.length) {
-                  _reorderDock(a, b);
-                }
-              },
-              itemCount: _dockOrder.length + _editorTitles.length,
-              proxyDecorator: (child, index, animation) =>
-                  Material(color: Colors.transparent, child: child),
-              itemBuilder: (_, index) {
-                if (index >= _dockOrder.length) {
-                  final entry = _editorTitles.keys.elementAt(
-                    index - _dockOrder.length,
-                  );
-                  return _dockWindow(
-                    key: ObjectKey(entry),
-                    title: _editorTitles[entry]!,
-                    icon: Image.asset(
-                      _editorIcons[entry] ?? 'assets/macos-icons/text.png',
-                      width: 58,
-                      height: 58,
-                    ),
-                    indicator: 'dock-editor-indicator-$index',
-                    restore: () => _editorActions[entry]?.restore(),
-                    hide: () => _editorActions[entry]?.hide(),
-                    quit: () => _editorActions[entry]?.requestClose?.call(),
-                    minimizeTarget: GlobalObjectKey(entry),
-                  );
-                }
-                final section = _dockOrder[index];
-                final settings = section == 'settings';
-                final icon = switch (section) {
-                  'music' => 'audio',
-                  'settings' => 'system',
-                  _ => section,
-                };
-                final app = _apps.firstWhere(
-                  (a) => a.section == section,
-                  orElse: () => _apps.last,
-                );
-                final enabled =
-                    settings ||
-                    section == 'servers' ||
-                    section == 'system' ||
-                    section == 'music' ||
-                    (section == 'image-viewer' &&
-                        _openSections.value.contains(section)) ||
-                    _activeServer != null;
-                final VoidCallback? open = !enabled
-                    ? null
-                    : settings
-                    ? _openSettings
-                    : () => _openSection(section);
-                return ReorderableDragStartListener(
-                  key: ValueKey('dock-$section'),
-                  index: index,
-                  child: _dockContextMenu(
-                    section: section,
-                    open: open,
-                    hide: () =>
-                        _desktopWindows.currentState?.hideSection(section),
-                    quit: () =>
-                        _desktopWindows.currentState?.quitSection(section),
-                    child: SizedBox(
-                      width: 66,
-                      child: Column(
-                        children: [
-                          Tooltip(
-                            message: _ui(
-                              context,
-                              settings ? '系统设置' : app.title,
-                            ),
-                            child: SizedBox(
-                              key: _dockTargets[section],
-                              width: 58,
-                              height: 58,
-                              child: IconButton(
-                                style: IconButton.styleFrom(
-                                  side: BorderSide.none,
-                                  padding: EdgeInsets.zero,
-                                  backgroundColor: Colors.transparent,
-                                  disabledBackgroundColor: Colors.transparent,
-                                ),
-                                onPressed: open,
-                                icon: Image.asset(
-                                  'assets/macos-icons/$icon.png',
-                                  width: 58,
-                                  height: 58,
-                                  errorBuilder: (_, _, _) =>
-                                      Icon(app.icon, size: 26),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          _dockDot(
-                            'dock-indicator-$section',
-                            _openSections.value.contains(section),
-                          ),
-                        ],
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: _dockItems(
+              pinned: pinned,
+              apps: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                itemCount: pinned.length + _editorTitles.length,
+                itemBuilder: (_, index) {
+                  if (index >= pinned.length) {
+                    final entry = _editorTitles.keys.elementAt(
+                      index - pinned.length,
+                    );
+                    return _dockWindow(
+                      key: ObjectKey(entry),
+                      title: _editorTitles[entry]!,
+                      icon: Image.asset(
+                        _editorIcons[entry] ?? 'assets/macos-icons/text.png',
+                        width: 58,
+                        height: 58,
                       ),
-                    ),
-                  ),
-                );
-              },
+                      indicator: 'dock-editor-indicator-$index',
+                      restore: () => _editorActions[entry]?.restore(),
+                      hide: () => _editorActions[entry]?.hide(),
+                      quit: () => _editorActions[entry]?.requestClose?.call(),
+                      minimizeTarget: GlobalObjectKey(entry),
+                    );
+                  }
+                  return _appTile(pinned[index], grouped: false);
+                },
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 const _wallpapers = {

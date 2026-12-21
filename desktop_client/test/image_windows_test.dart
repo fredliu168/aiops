@@ -16,7 +16,10 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    SharedPreferences.setMockInitialValues({'ui.desktop': true});
+    SharedPreferences.setMockInitialValues({
+      'ui.dockApps': <String>['music', 'remote-desktop'],
+      'ui.desktop': true,
+    });
     await tester.pumpWidget(const XingxunDesktopApp());
     await tester.pumpAndSettle();
     final context = tester.element(
