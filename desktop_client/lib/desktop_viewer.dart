@@ -252,8 +252,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
       onFocusChange: (active) {
         if (!active) release();
       },
-      child: FittedBox(
-        fit: BoxFit.contain,
+      child: RemoteDesktopSurface(
         child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) {
@@ -395,6 +394,19 @@ class _DesktopViewerState extends State<_DesktopViewer>
       ),
     );
   }
+}
+
+/// Keep the cursor region inside the fitted frame so letterboxing, window
+/// controls and the full-screen toolbar retain their normal system cursors.
+class RemoteDesktopSurface extends StatelessWidget {
+  const RemoteDesktopSurface({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.contain,
+    child: MouseRegion(cursor: SystemMouseCursors.none, child: child),
+  );
 }
 
 class DesktopViewport extends StatefulWidget {
