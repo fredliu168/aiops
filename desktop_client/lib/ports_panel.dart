@@ -563,10 +563,19 @@ fi''';
             TextButton.icon(
               icon: const Icon(Icons.desktop_windows),
               label: Text(_english(context) ? "Remote desktop" : "远程桌面"),
-              onPressed: () => showMacDialog<void>(
-                context: context,
-                builder: (_) => _DesktopDialog(widget.api.portMappings.desktop),
-              ),
+              onPressed: () {
+                final windows = context
+                    .findAncestorStateOfType<_DesktopWindowsState>();
+                if (windows != null) {
+                  windows.openRemoteDesktop();
+                  return;
+                }
+                showMacDialog<void>(
+                  context: context,
+                  builder: (_) =>
+                      _DesktopDialog(widget.api.portMappings.desktop),
+                );
+              },
             ),
             TextButton.icon(
               icon: const Icon(Icons.swap_horiz),

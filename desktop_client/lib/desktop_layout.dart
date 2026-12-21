@@ -370,9 +370,11 @@ extension _DesktopLayout on _DesktopHomeState {
   Widget _dockItems({required Widget apps}) {
     final players = _mediaPlayers.value;
     final calendarOpen = _openSections.value.contains('calendar');
-    final macApi = _status?['platform'] == 'macos' ? _api : null;
+    final remoteOpen = _openSections.value.contains('remote-desktop');
+    final showRemote =
+        _api != null && (_status?['platform'] == 'macos' || remoteOpen);
     final windows =
-        (macApi == null ? 0 : 1) +
+        (showRemote ? 1 : 0) +
         _editorTitles.length +
         players.length +
         (calendarOpen ? 1 : 0);
@@ -386,19 +388,17 @@ extension _DesktopLayout on _DesktopHomeState {
       child: Row(
         children: [
           Expanded(child: apps),
-          if (macApi != null)
+          if (showRemote)
             SizedBox(
+              key: _dockTargets['remote-desktop'],
               width: 66,
               child: IconButton(
                 key: const ValueKey('dock-remote-desktop'),
                 tooltip: _english(context) ? 'Remote desktop' : '远程桌面',
-                onPressed: () => showMacDialog<void>(
-                  context: context,
-                  builder: (_) => _DesktopDialog(
-                    macApi.portMappings.desktop,
-                    directMac: true,
-                  ),
-                ),
+                onPressed: () =>
+                    _desktopWindows.currentState?.openRemoteDesktop(
+                      directMac: _status?['platform'] == 'macos',
+                    ),
                 icon: Container(
                   width: 48,
                   height: 48,

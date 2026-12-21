@@ -11,19 +11,28 @@ void main() {
     const frame = Key('frame');
     await t.pumpWidget(
       MaterialApp(
-        home: DesktopViewport(
-          toolbar: (full, toggle) => TextButton(
-            onPressed: toggle,
-            child: Text(full ? 'exit' : 'enter'),
+        home: Center(
+          child: SizedBox(
+            width: 500,
+            height: 320,
+            child: DesktopViewport(
+              toolbar: (full, toggle) => TextButton(
+                onPressed: toggle,
+                child: Text(full ? 'exit' : 'enter'),
+              ),
+              child: const SizedBox.expand(key: frame),
+            ),
           ),
-          child: const SizedBox.expand(key: frame),
         ),
       ),
     );
+    final window = t.getRect(find.byKey(frame));
+    expect(window.width, 500);
     await t.tap(find.text('enter'));
     await t.pumpAndSettle();
     expect(find.text('exit'), findsNothing);
     final bounds = t.getRect(find.byKey(frame));
+    expect(bounds, const Rect.fromLTWH(0, 0, 800, 600));
     final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: bounds.center);
     await mouse.moveTo(const Offset(400, 4));
@@ -38,6 +47,7 @@ void main() {
     await t.tap(find.text('exit'));
     await t.pumpAndSettle();
     expect(find.text('enter'), findsOneWidget);
+    expect(t.getRect(find.byKey(frame)), window);
     await mouse.removePointer();
   });
 }

@@ -967,6 +967,14 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   Widget _desktopPanel(_DesktopWindow window) {
     final section = window.section;
     final api = _api;
+    if (section == 'remote-desktop' && api != null) {
+      return _DesktopDialog(
+        api.portMappings.desktop,
+        directMac: window.directMac,
+        closeWindow: () =>
+            _desktopWindows.currentState?.quitSection('remote-desktop'),
+      );
+    }
     if (section == 'system') return _systemPanel();
     if (section == 'music') return _musicPanel();
     if (section == 'image-viewer') {

@@ -1,7 +1,14 @@
 part of 'main.dart';
 
 class _DesktopViewer extends StatefulWidget {
-  const _DesktopViewer(this.session, this.username, this.password, this.en);
+  const _DesktopViewer(
+    this.session,
+    this.username,
+    this.password,
+    this.en, {
+    this.onDisconnect,
+  });
+  final VoidCallback? onDisconnect;
   final RemoteDesktopSession session;
   final String username;
   final String password;
@@ -332,7 +339,8 @@ class _DesktopViewerState extends State<_DesktopViewer>
                   onPressed: toggle,
                 ),
                 TextButton.icon(
-                  onPressed: () => Navigator.pop(context),
+                  onPressed:
+                      widget.onDisconnect ?? () => Navigator.pop(context),
                   icon: const Icon(Icons.close, color: Colors.white),
                   label: Text(
                     en ? 'Disconnect' : '断开',
@@ -399,6 +407,7 @@ class DesktopViewport extends StatefulWidget {
 
 class _DesktopViewportState extends State<DesktopViewport> {
   static const channel = OptionalMethodChannel('xingxun/desktopFullscreen');
+  final portal = OverlayPortalController();
   bool full = false;
   bool visible = false;
 
@@ -407,6 +416,11 @@ class _DesktopViewportState extends State<DesktopViewport> {
       full = !full;
       visible = false;
     });
+    if (full) {
+      portal.show();
+    } else {
+      portal.hide();
+    }
     unawaited(channel.invokeMethod<void>('set', full));
   }
 
@@ -422,6 +436,15 @@ class _DesktopViewportState extends State<DesktopViewport> {
 
   @override
   Widget build(BuildContext context) {
+    return OverlayPortal(
+      controller: portal,
+      overlayLocation: OverlayChildLocation.rootOverlay,
+      overlayChildBuilder: (_) => Positioned.fill(child: viewport()),
+      child: full ? const SizedBox.expand() : viewport(),
+    );
+  }
+
+  Widget viewport() {
     final bar = widget.toolbar(full, toggle);
     return Material(
       color: Colors.black,

@@ -8,14 +8,12 @@ import 'package:xingxun_desktop/main.dart';
 
 import 'support/desktop.dart';
 
-class WindowApi extends Fake implements ServerApi {
-  WindowApi({this.mac = false});
+class WindowApi extends ServerApi {
+  WindowApi(ServerProfile profile, {this.mac = false})
+    : super(profile, '00' * 32);
   final bool mac;
   @override
   Future<bool> checkHealth() async => true;
-
-  @override
-  void close() {}
 
   @override
   Future<dynamic> call(
@@ -89,7 +87,7 @@ Future<void> openDesktopWindow(WidgetTester tester, {bool mac = false}) async {
   });
   FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
   await tester.pumpWidget(
-    XingxunDesktopApp(createApi: (_, _) => WindowApi(mac: mac)),
+    XingxunDesktopApp(createApi: (profile, _) => WindowApi(profile, mac: mac)),
   );
   await tester.pumpAndSettle();
   await openServersFromDesktop(tester);
@@ -107,7 +105,18 @@ Future<void> tapFilesDock(WidgetTester tester) async {
 void main() {
   testWidgets('Mac server adds remote desktop to Dock', (tester) async {
     await openDesktopWindow(tester, mac: true);
-    expect(find.byKey(const ValueKey('dock-remote-desktop')), findsOneWidget);
+    final remote = find.byKey(const ValueKey('dock-remote-desktop'));
+    final before = windowsByKey().evaluate().length;
+    await tester.tap(remote);
+    await tester.pumpAndSettle();
+    expect(windowsByKey(), findsNWidgets(before + 1));
+    expect(find.text('请先通过 HTTPS 连接服务器。'), findsOneWidget);
+    await tapFilesDock(tester);
+    expect(frontDesktopSection.value, 'files');
+    await tester.tap(remote);
+    await tester.pumpAndSettle();
+    expect(frontDesktopSection.value, 'remote-desktop');
+    expect(windowsByKey(), findsNWidgets(before + 1));
   });
   testWidgets('Playground 适应最小桌面窗体，发送按钮仍在窗内', (tester) async {
     await openDesktopWindow(tester);

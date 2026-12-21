@@ -7,6 +7,7 @@ class _DesktopWindow {
     : geometry = ValueNotifier(rect);
   final String id;
   final String section;
+  bool directMac = false;
   GalleryAlbum? gallery;
   String? pageTitle;
   final ValueNotifier<Rect> geometry;
@@ -17,7 +18,9 @@ class _DesktopWindow {
   bool get visible => !minimized && !hiddenByDock;
 
   bool get isCalendar => section == 'calendar';
-  String get title => isCalendar
+  String get title => section == 'remote-desktop'
+      ? '远程桌面'
+      : isCalendar
       ? '日历'
       : _DesktopLayout._apps.firstWhere((a) => a.section == section).title;
 }
@@ -120,6 +123,12 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     }
     windows.addAll(group);
     return group;
+  }
+
+  void openRemoteDesktop({bool directMac = false}) {
+    final existing = windows.any((w) => w.section == 'remote-desktop');
+    open('remote-desktop');
+    if (!existing) windows.last.directMac = directMac;
   }
 
   void open(String section, {bool duplicate = false, GalleryAlbum? gallery}) {
@@ -322,6 +331,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       },
       trailing:
           window.isCalendar ||
+              window.section == 'remote-desktop' ||
               window.section == 'music' ||
               (window.section == 'image-viewer' && widget.api == null)
           ? null
@@ -346,6 +356,7 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
             'nginx',
             'overview',
             'playground',
+            'remote-desktop',
           }.contains(window.section)
           ? panel
           : LayoutBuilder(
