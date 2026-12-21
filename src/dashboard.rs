@@ -3,7 +3,7 @@ use cap_std::fs::{Dir, OpenOptions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs, io,
+    io,
     path::Path,
     process::{Command, Stdio},
 };
@@ -18,8 +18,77 @@ pub(crate) fn output(command: &mut Command) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+fn disk_usage() -> io::Result<(Option<u64>, Option<u64>)> {
+    let disk = output(Command::new("df").args(["-Pk", "/"]))?;
+    let fields: Vec<_> = disk
+        .lines()
+        .last()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
+    let bytes = |i: usize| fields.get(i)?.parse::<u64>().ok()?.checked_mul(1024);
+    Ok((bytes(1), bytes(2)))
+}
+
+#[cfg(target_os = "macos")]
 pub fn status() -> io::Result<Value> {
-    let read = |path| fs::read_to_string(path).map(|v| v.trim().to_owned());
+    let sysctl = |name: &str| output(Command::new("/usr/sbin/sysctl").args(["-n", name]));
+    let boot = sysctl("kern.boottime")?;
+    let started = boot
+        .split_once('=')
+        .and_then(|(_, rest)| rest.split(',').next()?.trim().parse::<u64>().ok())
+        .ok_or_else(|| io::Error::other("invalid kern.boottime"))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs();
+    let load = sysctl("vm.loadavg")?;
+    let mem = sysctl("hw.memsize")?
+        .trim()
+        .parse::<u64>()
+        .map_err(io::Error::other)?;
+    let vm = output(&mut Command::new("/usr/bin/vm_stat"))?;
+    let page_size = vm
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().find_map(|s| s.parse::<u64>().ok()));
+    // Free and inactive pages approximate the Linux MemAvailable field.
+    let pages = |key: &str| {
+        vm.lines().find_map(|line| {
+            line.strip_prefix(key)?
+                .trim()
+                .trim_end_matches('.')
+                .parse::<u64>()
+                .ok()
+        })
+    };
+    let available = pages("Pages free:")
+        .zip(pages("Pages inactive:"))
+        .zip(page_size)
+        .map(|((free, inactive), size)| (free + inactive) * size);
+    let (disk, used) = disk_usage()?;
+    Ok(json!({
+        "serverVersion":env!("CARGO_PKG_VERSION"), "host":sysctl("kern.hostname")?.trim(),
+        "kernel":sysctl("kern.osrelease")?.trim(), "uptime":now.saturating_sub(started).to_string(),
+        "load":load.split_whitespace().filter(|s| s.parse::<f64>().is_ok()).take(3).collect::<Vec<_>>(),
+        "memory":mem, "available":available, "disk":disk, "diskUsed":used
+    }))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn macos_login_status() {
+    let status = status().unwrap();
+    assert!(!status["host"].as_str().unwrap().is_empty());
+    assert_eq!(status["load"].as_array().unwrap().len(), 3);
+    assert!(status["uptime"].as_str().unwrap().parse::<u64>().is_ok());
+    assert!(status["memory"].as_u64().unwrap() >= status["available"].as_u64().unwrap());
+    assert!(status["disk"].as_u64().unwrap() > 0);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn status() -> io::Result<Value> {
+    let read = |path| std::fs::read_to_string(path).map(|v| v.trim().to_owned());
     let mem = read("/proc/meminfo")?;
     let bytes = |key: &str| {
         mem.lines()
@@ -27,20 +96,13 @@ pub fn status() -> io::Result<Value> {
             .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
             .map(|kb| kb * 1024)
     };
-    let disk = output(Command::new("df").args(["-Pk", "/"]))?;
-    let disk_fields: Vec<_> = disk
-        .lines()
-        .last()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect();
-    let disk_bytes = |i: usize| disk_fields.get(i)?.parse::<u64>().ok()?.checked_mul(1024);
+    let (disk, used) = disk_usage()?;
     Ok(
         json!({"serverVersion":env!("CARGO_PKG_VERSION"), "host":read("/proc/sys/kernel/hostname")?, "kernel":read("/proc/sys/kernel/osrelease")?,
         "uptime":read("/proc/uptime")?.split_whitespace().next().unwrap_or("0"),
         "load":read("/proc/loadavg")?.split_whitespace().take(3).collect::<Vec<_>>(),
         "memory":bytes("MemTotal:"),"available":bytes("MemAvailable:"),
-        "disk":disk_bytes(1),"diskUsed":disk_bytes(2)}),
+        "disk":disk,"diskUsed":used}),
     )
 }
 
