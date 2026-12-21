@@ -1,5 +1,6 @@
 import Cocoa
 import Quartz
+import PDFKit
 import FlutterMacOS
 import ObjectiveC.runtime
 import UniformTypeIdentifiers
@@ -255,12 +256,52 @@ class MainFlutterWindow: NSWindow {
     }
     let browserRegistrar = flutterViewController.registrar(forPlugin: "LocalBrowser")
     browserRegistrar.register(LocalBrowserFactory(messenger: flutterViewController.engine.binaryMessenger), withId: "xingxun/local-browser")
+    let pdfRegistrar = flutterViewController.registrar(forPlugin: "XingxunPDF")
+    pdfRegistrar.register(FilePDFFactory(messenger: pdfRegistrar.messenger), withId: "xingxun/pdf")
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
     // FlutterAppDelegate replaces the nib title during applicationWillFinishLaunching.
     DispatchQueue.main.async { [weak self] in self?.updateTitleTime() }
   }
+}
+
+// PDFKit supplies document scrolling, selection and zoom. Flutter owns the
+// frame and its lifetime, so previewing a file never blocks the desktop.
+final class FilePDFFactory: NSObject, FlutterPlatformViewFactory {
+  let messenger: FlutterBinaryMessenger
+  init(messenger: FlutterBinaryMessenger) { self.messenger = messenger }
+  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol)? {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+  func create(withViewIdentifier viewId: Int64, arguments args: Any?) -> NSView {
+    guard let bytes = args as? FlutterStandardTypedData,
+          let document = PDFDocument(data: bytes.data) else {
+      return NSTextField(wrappingLabelWithString: "无法读取 PDF 文档")
+    }
+    let view = FilePDFView(frame: NSRect(x: 0, y: 0, width: 800, height: 580))
+    view.displayMode = .singlePageContinuous
+    view.displayDirection = .vertical
+    view.document = document
+    view.autoScales = true
+    let channel = FlutterMethodChannel(name: "xingxun/pdf/\(viewId)", binaryMessenger: messenger)
+    view.channel = channel
+    channel.setMethodCallHandler { [weak view] call, result in
+      switch call.method {
+      case "zoomIn": view?.zoomIn(nil)
+      case "zoomOut": view?.zoomOut(nil)
+      case "fit": view?.autoScales = true
+      default: result(FlutterMethodNotImplemented); return
+      }
+      result(nil)
+    }
+    return view
+  }
+}
+
+final class FilePDFView: PDFView {
+  var channel: FlutterMethodChannel?
+  deinit { channel?.setMethodCallHandler(nil) }
 }
 
 // Local WebKit rendering with mandatory, per-view authenticated SOCKS forwarding.

@@ -261,6 +261,7 @@ class MacFileWindow extends StatelessWidget {
     this.background,
     this.maxWidth = 960,
     this.maxHeight = 640,
+    this.borderOnForeground = true,
     this.modified = false,
   });
 
@@ -285,6 +286,7 @@ class MacFileWindow extends StatelessWidget {
   final double maxWidth, maxHeight;
 
   /// 有未保存修改时在标题后显示星号。
+  final bool borderOnForeground;
   final bool modified;
 
   static const _darkLine = Color(0xFF34373D);
@@ -329,6 +331,7 @@ class MacFileWindow extends StatelessWidget {
           final compact = width < 600;
           return _MacWindowFrame(
             key: const ValueKey('file-window-frame'),
+            borderOnForeground: borderOnForeground,
             titleKey: const ValueKey('file-window-title'),
             titleInset: compact
                 ? 80

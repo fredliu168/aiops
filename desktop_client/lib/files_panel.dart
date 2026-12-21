@@ -2886,7 +2886,7 @@ class _FilesPanelState extends State<_FilesPanel>
         ),
       );
     } else if (Platform.isMacOS) {
-      await _nativePreview(name, data);
+      await _nativePreview(name, data, join(join(home, path), name));
     } else {
       showFileWindow(
         name,
@@ -2992,7 +2992,7 @@ class _FilesPanelState extends State<_FilesPanel>
       final data = await readWhole(target, 128 * 1024 * 1024);
       if (data == null) throw StateError('文件超过 128 MiB');
       check();
-      await _nativePreview(name, data);
+      await _nativePreview(name, data, join(home, target));
       return;
     }
     showFileWindow(
@@ -3001,7 +3001,13 @@ class _FilesPanelState extends State<_FilesPanel>
     );
   }
 
-  Future<void> _nativePreview(String name, Uint8List data) async {
+  Future<void> _nativePreview(String name, Uint8List data, String path) async {
+    if (extensionOf(name) == 'pdf') {
+      if (mounted) {
+        openPdfFileWindow(context, name: name, path: path, bytes: data);
+      }
+      return;
+    }
     final dir = await Directory.systemTemp.createTemp('xingxun-preview-');
     try {
       final f = await File('${dir.path}/$name').writeAsBytes(data);

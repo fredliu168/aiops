@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 #[cfg(target_os = "macos")]
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    process::{Child, ChildStdin, ChildStdout},
+    process::{Child, ChildStdin},
     sync::{Semaphore, mpsc, watch},
 };
 
@@ -484,7 +484,7 @@ fn error_payload(code: &str, message: &str) -> Vec<u8> {
 
 #[cfg(target_os = "macos")]
 enum HelperEvent {
-    Control(Vec<u8>),
+    Ordered(Vec<u8>),
     Closed,
 }
 
@@ -509,26 +509,20 @@ async fn bridge(
         return;
     };
     let (frame_tx, mut frame_rx) = watch::channel::<Option<Vec<u8>>>(None);
-    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let (event_tx, mut event_rx) = mpsc::channel(4);
     let reader = tokio::spawn(read_helper(stdout, frame_tx, event_tx));
 
     let mut input = InputState::default();
     let expiry = tokio::time::sleep(SESSION_LIMIT);
     tokio::pin!(expiry);
-    let mut pending_frame = false;
+    let mut hello_sent = false;
 
     loop {
         tokio::select! {
-            biased;
-            changed = frame_rx.changed(), if !pending_frame => {
-                if changed.is_err() {
-                    break;
-                }
-                pending_frame = true;
-            }
             event = event_rx.recv() => {
                 match event {
-                    Some(HelperEvent::Control(payload)) => {
+                    Some(HelperEvent::Ordered(payload)) => {
+                        hello_sent = true;
                         if send_payload(&mut socket, outgoing, payload).await.is_err() {
                             break;
                         }
@@ -538,6 +532,13 @@ async fn bridge(
                         let _ = send_payload(&mut socket, outgoing, payload).await;
                         break;
                     }
+                }
+            }
+            changed = frame_rx.changed(), if hello_sent => {
+                if changed.is_err() { break; }
+                let next = frame_rx.borrow_and_update().clone();
+                if let Some(payload) = next {
+                    if send_payload(&mut socket, outgoing, payload).await.is_err() { break; }
                 }
             }
             message = socket.recv() => {
@@ -562,15 +563,6 @@ async fn bridge(
                 }
             }
             _ = &mut expiry => break,
-        }
-        if pending_frame {
-            pending_frame = false;
-            let next = frame_rx.borrow_and_update().clone();
-            if let Some(payload) = next {
-                if send_payload(&mut socket, outgoing, payload).await.is_err() {
-                    break;
-                }
-            }
         }
     }
 
@@ -661,9 +653,9 @@ fn prepare_helper() -> io::Result<PathBuf> {
 
 #[cfg(target_os = "macos")]
 async fn read_helper(
-    mut stdout: ChildStdout,
+    mut stdout: impl tokio::io::AsyncRead + Unpin,
     frames: watch::Sender<Option<Vec<u8>>>,
-    events: mpsc::UnboundedSender<HelperEvent>,
+    events: mpsc::Sender<HelperEvent>,
 ) {
     loop {
         let mut size = [0u8; 4];
@@ -679,8 +671,10 @@ async fn read_helper(
             break;
         }
         match payload.first() {
-            Some(1) => {
-                if events.send(HelperEvent::Control(payload)).is_err() {
+            // H.264 delta frames depend on previous frames. Keep the handshake,
+            // keyframes and deltas in FIFO order. Only JPEG may skip stale frames.
+            Some(1 | 4) => {
+                if events.send(HelperEvent::Ordered(payload)).await.is_err() {
                     return;
                 }
             }
@@ -690,7 +684,7 @@ async fn read_helper(
             _ => {}
         }
     }
-    let _ = events.send(HelperEvent::Closed);
+    let _ = events.send(HelperEvent::Closed).await;
 }
 
 #[cfg(target_os = "macos")]
@@ -714,6 +708,30 @@ async fn send_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn helper_preserves_h264_and_coalesces_only_jpeg() {
+        let mut bytes = vec![];
+        for packet in [[1, 0], [4, 1], [4, 2], [4, 3], [2, 4], [2, 5]] {
+            bytes.extend_from_slice(&2u32.to_be_bytes());
+            bytes.extend_from_slice(&packet);
+        }
+        let (tx, mut rx) = mpsc::channel(1);
+        let (frames, latest) = watch::channel(None);
+        let read = read_helper(&bytes[..], frames, tx);
+        let check = async {
+            for expected in [[1, 0], [4, 1], [4, 2], [4, 3]] {
+                let Some(HelperEvent::Ordered(actual)) = rx.recv().await else {
+                    panic!("missing frame")
+                };
+                assert_eq!(actual, expected);
+            }
+            assert!(matches!(rx.recv().await, Some(HelperEvent::Closed)));
+            assert_eq!(latest.borrow().as_deref(), Some(&[2, 5][..]));
+        };
+        tokio::join!(read, check);
+    }
 
     fn key(state: &mut InputState, usage: u16, down: bool) -> Value {
         let message = json!({"t": "key", "code": usage, "down": down});
@@ -845,13 +863,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn ticket_reports_the_negotiated_codec() {
-        let issued = ticket(
-            Some(1280),
-            Some(720),
-            Some(8),
-            Some("h264".to_string()),
-        )
-        .unwrap();
+        let issued = ticket(Some(1280), Some(720), Some(8), Some("h264".to_string())).unwrap();
         assert_eq!(issued["codec"], "h264");
         assert_eq!(issued["width"], 1280);
         assert!(ticket(None, None, None, Some("av1".to_string())).is_err());

@@ -214,37 +214,52 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
 
   bool? showTree;
   bool large = false, opening = false;
-  bool _canOpenText(_LocalEntry entry) =>
+  bool _canPreviewFile(_LocalEntry entry) =>
       entry.isFile &&
-      !binaryFileExtensions.contains(entry.name.toLowerCase().split('.').last);
+      ((Platform.isMacOS && entry.name.toLowerCase().endsWith('.pdf')) ||
+          !binaryFileExtensions.contains(
+            entry.name.toLowerCase().split('.').last,
+          ));
 
   Future<void> _openSelectedText() async {
     final files = entries
-        .where((e) => selected.contains(e.path) && _canOpenText(e))
+        .where((e) => selected.contains(e.path) && _canPreviewFile(e))
         .toList();
     for (final file in files) {
       if (!mounted || busy) break;
-      await _previewCode(file);
+      await _previewFile(file);
     }
   }
 
-  Future<void> _previewCode(_LocalEntry entry) async {
+  Future<void> _previewFile(_LocalEntry entry) async {
     if (busy) return;
     setState(() {
       opening = true;
       error = null;
     });
     try {
-      const limit = _FilesPanelState.textEditLimit;
-      if (entry.size > limit) throw StateError('文本预览上限为 4 MiB');
+      final pdf = entry.name.toLowerCase().endsWith('.pdf');
+      final limit = pdf ? 128 * 1024 * 1024 : _FilesPanelState.textEditLimit;
+      final limitMessage = pdf ? 'PDF 预览上限为 128 MiB' : '文本预览上限为 4 MiB';
+      if (entry.size > limit) throw StateError(limitMessage);
       final file = await File(entry.path).open();
       final Uint8List bytes;
       try {
-        bytes = await file.read(limit + 1);
+        bytes = await file.read(min(await file.length(), limit + 1));
       } finally {
         await file.close();
       }
-      if (bytes.length > limit) throw StateError('文本预览上限为 4 MiB');
+      if (bytes.length > limit) throw StateError(limitMessage);
+      if (!mounted) return;
+      if (pdf) {
+        openPdfFileWindow(
+          context,
+          name: entry.name,
+          path: entry.path,
+          bytes: bytes,
+        );
+        return;
+      }
       final text = _decodeFileText(bytes);
       if (text == null) throw StateError('无法按 UTF-8 文本预览此文件');
       if (!mounted) return;
@@ -484,9 +499,9 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
         void toggle() => setState(() {
           if (!selected.remove(entry.path)) selected.add(entry.path);
         });
-        final preview = _canOpenText(entry);
+        final preview = _canPreviewFile(entry);
         void open() =>
-            entry.isDirectory ? enter(entry.path) : _previewCode(entry);
+            entry.isDirectory ? enter(entry.path) : _previewFile(entry);
         return finderTile(
           picked: picked,
           active: !busy && !entry.isDirectory,
