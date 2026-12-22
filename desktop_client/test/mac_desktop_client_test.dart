@@ -281,6 +281,7 @@ void main() {
     final client = await MacDesktopClient.connect(api);
     expect(server.lastOperation, {
       'op': 'macdesktop',
+      'local_cursor': true,
       'width': 1440,
       'height': 0,
       'fps': 8,
@@ -288,6 +289,7 @@ void main() {
     expect(client.width, 200);
     expect(client.height, 100);
     expect(client.accessibility, isFalse);
+    expect(client.localCursor, isFalse);
 
     final frames = <Uint8List>[];
     final gotFrame = Completer<void>();
@@ -298,14 +300,18 @@ void main() {
     await gotFrame.future.timeout(const Duration(seconds: 8));
     expect(frames.single, [0xff, 0xd8, 0xff, 0xd9]);
 
+    for (var x = 0; x <= 100; x++) {
+      client.pointer(0, x, 20);
+    }
     client.pointer(1, 50, 25); // left button, VNC mask bit 0
     client.pointer(4, 20, 10); // right button, VNC mask bit 2 → Mac bit 1
     client.pointer(2, 20, 10); // middle button, VNC mask bit 1 → Mac bit 2
     client.key(0x04, true);
     client.key(0x04, false);
     client.scroll(2, 30, 50, 25);
-    await server.waitForMessages(6);
+    await server.waitForMessages(7);
     expect(server.received, [
+      {'t': 'pointer', 'x': 0.5, 'y': 0.2, 'b': 0},
       {'t': 'pointer', 'x': 0.25, 'y': 0.25, 'b': 1},
       {'t': 'pointer', 'x': 0.1, 'y': 0.1, 'b': 2},
       {'t': 'pointer', 'x': 0.1, 'y': 0.1, 'b': 4},
@@ -357,6 +363,7 @@ void main() {
     final client = await MacDesktopClient.connect(api, settings: settings);
     expect(server.lastOperation, {
       'op': 'macdesktop',
+      'local_cursor': true,
       'width': 1920,
       'height': 1080,
       'fps': 15,

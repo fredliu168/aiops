@@ -76,6 +76,9 @@ class MacDesktopClient implements DesktopTransport {
   int height = 0;
   bool accessibility = true;
   bool fileClipboard = false;
+  bool localCursor = false;
+  int _buttons = 0;
+  Map<String, Object?>? _queuedHover;
   int _clipId = 0;
   bool _transferring = false;
   Completer<Map<String, dynamic>>? _clipReply;
@@ -120,6 +123,7 @@ class MacDesktopClient implements DesktopTransport {
         'width': settings.width,
         'height': settings.height,
         'fps': settings.fps,
+        'local_cursor': true,
         if (decoder != null) 'codec': 'h264',
       };
       dynamic result;
@@ -234,6 +238,7 @@ class MacDesktopClient implements DesktopTransport {
     width = w.toInt();
     height = h.toInt();
     accessibility = message['accessibility'] != false;
+    localCursor = message['localCursor'] == true && accessibility;
     fileClipboard = message['fileClipboard'] == true && accessibility;
     if (_decoder != null && message['codec'] != 'h264') {
       // The server could not create its H.264 encoder (or is an older
@@ -248,9 +253,21 @@ class MacDesktopClient implements DesktopTransport {
   /// when pointer and key events are queued back to back.
   void _send(Map<String, Object?> message) {
     if (_closed) return;
+    // Only consecutive unsent hover events can replace one another. A
+    // button transition, drag, key or wheel event freezes the preceding point.
+    final hover =
+        message['t'] == 'pointer' && message['b'] == 0 && _buttons == 0;
+    if (message['t'] == 'pointer') _buttons = message['b'] as int;
+    final previous = _queuedHover;
+    if (hover && previous != null) {
+      previous.addAll(message);
+      return;
+    }
+    _queuedHover = hover ? message : null;
     _sendQueue = _sendQueue
         .then((_) async {
           if (_closed) return;
+          if (identical(_queuedHover, message)) _queuedHover = null;
           final iv = _nonce(_sent++);
           final box = await _cipher.encrypt(
             utf8.encode(jsonEncode(message)),

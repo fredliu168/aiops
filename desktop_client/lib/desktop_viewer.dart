@@ -329,6 +329,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
         if (!active) release();
       },
       child: RemoteDesktopSurface(
+        localCursor: widget.session.native?.localCursor == true,
         onScroll: (position, delta, buttons) {
           final c = client;
           if (c is MacDesktopClient) {
@@ -500,7 +501,13 @@ class _DesktopViewerState extends State<_DesktopViewer>
 /// Keep the cursor region inside the fitted frame so letterboxing, window
 /// controls and the full-screen toolbar retain their normal system cursors.
 class RemoteDesktopSurface extends StatelessWidget {
-  const RemoteDesktopSurface({super.key, required this.child, this.onScroll});
+  const RemoteDesktopSurface({
+    super.key,
+    required this.child,
+    this.onScroll,
+    this.localCursor = false,
+  });
+  final bool localCursor;
   final void Function(Offset position, Offset delta, int buttons)? onScroll;
   final Widget child;
 
@@ -508,7 +515,7 @@ class RemoteDesktopSurface extends StatelessWidget {
   Widget build(BuildContext context) => FittedBox(
     fit: BoxFit.contain,
     child: MouseRegion(
-      cursor: SystemMouseCursors.none,
+      cursor: localCursor ? SystemMouseCursors.basic : SystemMouseCursors.none,
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerSignal: (event) {

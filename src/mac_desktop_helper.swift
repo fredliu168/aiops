@@ -81,6 +81,7 @@ struct Options {
     var maxHeight = 0
     var fps = 8
     var quality = 0.62
+    var localCursor = false
     var codec = VideoCodec.jpeg
 }
 
@@ -110,6 +111,8 @@ func parseOptions() -> Options {
             if let number = Double(value) {
                 options.quality = min(max(number, 0.2), 0.95)
             }
+        case "--local-cursor":
+            options.localCursor = value == "1"
         case "--codec":
             if let codec = VideoCodec(rawValue: value) { options.codec = codec }
         default:
@@ -731,6 +734,8 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     var inputHandler: InputHandler { input }
 
+    private lazy var localCursor = options.localCursor && AXIsProcessTrusted()
+
     var hello: [String: Any] {
         return [
             "t": "hello",
@@ -743,6 +748,7 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             "fps": options.fps,
             "codec": encoder == nil ? "jpeg" : "h264",
             "screenCapture": true,
+            "localCursor": localCursor,
             "fileClipboard": true,
             "accessibility": AXIsProcessTrusted(),
         ]
@@ -755,7 +761,7 @@ final class CaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(options.fps))
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.queueDepth = 4
-        configuration.showsCursor = true
+        configuration.showsCursor = !localCursor
         configuration.capturesAudio = false
         configuration.scalesToFit = true
 

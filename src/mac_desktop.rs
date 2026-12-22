@@ -59,6 +59,7 @@ struct SessionSettings {
     height: u32,
     fps: u32,
     codec: VideoCodec,
+    local_cursor: bool,
 }
 
 impl SessionSettings {
@@ -73,6 +74,7 @@ impl SessionSettings {
             height: height.unwrap_or_else(|| configured("MAC_DESKTOP_MAX_HEIGHT", 0)),
             fps: fps.unwrap_or_else(|| configured("MAC_DESKTOP_FPS", 8)),
             codec: VideoCodec::parse(codec)?,
+            local_cursor: false,
         };
         if (settings.width != 0 && !(320..=7680).contains(&settings.width))
             || (settings.height != 0 && !(240..=4320).contains(&settings.height))
@@ -109,12 +111,14 @@ pub(super) fn ticket(
     height: Option<u32>,
     fps: Option<u32>,
     codec: Option<String>,
+    local_cursor: bool,
 ) -> io::Result<Value> {
     #[cfg(not(target_os = "macos"))]
-    let _ = (width, height, fps, codec);
+    let _ = (width, height, fps, codec, local_cursor);
     #[cfg(target_os = "macos")]
     {
-        let settings = SessionSettings::resolve(width, height, fps, codec.as_deref())?;
+        let mut settings = SessionSettings::resolve(width, height, fps, codec.as_deref())?;
+        settings.local_cursor = local_cursor;
         let mut tickets = TICKETS.lock().unwrap();
         tickets.retain(|_, ticket| ticket.created.elapsed() < TICKET_TTL);
         if tickets.len() >= 64 {
@@ -603,6 +607,9 @@ async fn spawn_helper(settings: SessionSettings) -> io::Result<Helper> {
     ] {
         command.arg(flag).arg(value.to_string());
     }
+    if settings.local_cursor {
+        command.args(["--local-cursor", "1"]);
+    }
     if settings.codec == VideoCodec::H264 {
         command.args(["--codec", "h264"]);
     }
@@ -808,6 +815,7 @@ mod tests {
                 width: 1280,
                 height: 720,
                 fps: 15,
+                local_cursor: false,
                 codec: VideoCodec::H264,
             }
         );
@@ -817,6 +825,7 @@ mod tests {
                 width: 0,
                 height: 0,
                 fps: 30,
+                local_cursor: false,
                 codec: VideoCodec::Jpeg,
             }
         );
@@ -895,9 +904,16 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn ticket_reports_the_negotiated_codec() {
-        let issued = ticket(Some(1280), Some(720), Some(8), Some("h264".to_string())).unwrap();
+        let issued = ticket(
+            Some(1280),
+            Some(720),
+            Some(8),
+            Some("h264".to_string()),
+            true,
+        )
+        .unwrap();
         assert_eq!(issued["codec"], "h264");
         assert_eq!(issued["width"], 1280);
-        assert!(ticket(None, None, None, Some("av1".to_string())).is_err());
+        assert!(ticket(None, None, None, Some("av1".to_string()), false).is_err());
     }
 }

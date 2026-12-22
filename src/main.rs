@@ -143,8 +143,9 @@ async fn call(
                 height,
                 fps,
                 codec,
+                local_cursor,
             }) => {
-                mac_desktop::ticket(width, height, fps, codec)
+                mac_desktop::ticket(width, height, fps, codec, local_cursor)
             }
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path, false).await,
@@ -300,6 +301,8 @@ enum Operation {
         /// 画面编码；缺省为 JPEG，客户端可用 `h264` 请求硬件编码。
         #[serde(default)]
         codec: Option<String>,
+        #[serde(default)]
+        local_cursor: bool,
     },
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },
