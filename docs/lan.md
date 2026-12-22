@@ -25,6 +25,34 @@ ssh -t ubuntu@203.0.113.10 'cd ~/.xingxun-lan && ./xingxun-lan-linux relay relay
 
 启动脚本会显示本机控制码。打开新版星巡的「系统设置 → 异地组网」，输入该设备的控制码绑定。按 Control+C 停止对应的前台进程。可用 `~/.xingxun-lan/xingxun-lan panel-key ~/.xingxun-lan/node.json` 在本机再次查看控制码。控制码只用于操作本机进程，不要把组网配置、星巡运维密钥或 SSH 密码填到该输入框。
 
+## 在 Ubuntu 上常驻运行中转
+
+已部署常驻服务时，继续使用原配对文件，跳过「首次配对」和「启动中转」。重复初始化会生成另一组密钥。启动两台电脑的节点仍需分别授权创建虚拟网卡。
+
+首次安装时，在服务器的私有目录中准备 Linux 版 `xingxun-lan-linux`、同一组配对的 `relay.json` 和 [xingxun-lan.service](../lan/tools/xingxun-lan.service)。不要上传两台电脑的节点配置。以下命令已在 Ubuntu 的 systemd 255 上验证。先停止前台中转，并确认端口及安装路径空闲。
+
+```sh
+set -e
+sudo mkdir -m 700 /etc/xingxun-lan
+sudo install -o root -g root -m 600 relay.json /etc/xingxun-lan/relay.json
+sudo install -o root -g root -m 755 xingxun-lan-linux /usr/local/bin/xingxun-lan
+sudo install -o root -g root -m 644 xingxun-lan.service /etc/systemd/system/xingxun-lan.service
+sudo systemd-analyze verify /etc/systemd/system/xingxun-lan.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now xingxun-lan.service
+```
+
+systemd 使用独立的动态账号运行中转，在 `/run/xingxun-lan` 下创建权限为 0600 的配置副本。进程退出后约 5 秒自动重启。通过 `sudo systemctl stop xingxun-lan` 主动停止时会保持停止，直到手动启动或下次开机。修改服务器上的配置后，用 `sudo systemctl restart xingxun-lan` 重新载入。
+
+```sh
+systemctl is-enabled xingxun-lan
+systemctl is-active xingxun-lan
+sudo ss -lnutp 'sport = :27966'
+sudo journalctl -u xingxun-lan -n 20 --no-pager
+```
+
+正常时前两项分别返回 `enabled` 和 `active`，同一个进程监听 TCP 和 UDP。再按下方「连接路径和验收」在两端运行 `probe` 验证实际通信。
+
 ## 从源码构建及手工配对
 
 [组网程序](../lan/) 有独立的 Cargo 清单和锁文件。分别在各目标平台使用 Rust 2024 工具链构建。Linux 中转可加 `--no-default-features` 省略网卡支持。桌面 UI 按[桌面构建指南](desktop-builds.md)构建。

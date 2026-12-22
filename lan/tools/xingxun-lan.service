@@ -1,0 +1,32 @@
+[Unit]
+Description=Xingxun LAN coordination and encrypted relay
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+LoadCredential=relay.json:/etc/xingxun-lan/relay.json
+# The credential ACL can set group mode bits. The relay requires mode 0600.
+RuntimeDirectory=xingxun-lan
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/bin/install -m 0600 %d/relay.json %t/xingxun-lan/relay.json
+ExecStart=/usr/local/bin/xingxun-lan relay %t/xingxun-lan/relay.json
+Restart=always
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
