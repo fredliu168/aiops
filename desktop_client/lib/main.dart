@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ffi' as ffi;
+import 'package:ffi/ffi.dart' show StringUtf8Pointer, Utf8, using;
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;

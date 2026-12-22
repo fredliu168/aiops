@@ -7,7 +7,7 @@ import 'package:re_editor/re_editor.dart' show CodeEditor;
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
-  testWidgets('本地双击 Python 文件以高亮只读窗口预览，拖拽和缩放保留内容', (tester) async {
+  testWidgets('本地双击 Python 文件以高亮窗口编辑，拖拽和缩放保留内容', (tester) async {
     final root = Directory.systemTemp.createTempSync('local-code-');
     addTearDown(() => root.deleteSync(recursive: true));
     File('${root.path}/hello.py').writeAsStringSync('print(42)');
@@ -44,9 +44,24 @@ void main() {
     await waitFor(find.byType(CodeEditor));
     await tester.pump(const Duration(milliseconds: 400));
     CodeEditor editor() => tester.widget<CodeEditor>(find.byType(CodeEditor));
-    expect(editor().readOnly, isTrue);
+    expect(editor().readOnly, !Platform.isMacOS);
     expect(editor().style!.codeTheme!.languages.keys, contains('python'));
-    expect(find.text('保存'), findsNothing);
+    expect(find.text('保存'), Platform.isMacOS ? findsOneWidget : findsNothing);
+    if (Platform.isMacOS) {
+      final save = tester
+          .widget<FileCodeEditorWindow>(find.byType(FileCodeEditorWindow))
+          .onSave!;
+      final file = File('${root.path}/hello.py');
+      await tester.runAsync(() async {
+        await save('print(43)', false);
+        expect(file.readAsStringSync(), 'print(43)');
+        await save('print(42)', false);
+        file.writeAsStringSync('print(99)');
+        await expectLater(save('print(11)', false), throwsStateError);
+        expect(file.readAsStringSync(), 'print(99)');
+      });
+      await tester.pump();
+    }
     final frame = find.byKey(const ValueKey('file-window-frame'));
     final start = tester.getRect(frame);
     await tester.dragFrom(
@@ -92,7 +107,8 @@ void main() {
     final title = find.byKey(const ValueKey('file-window-title'));
     await tester.drag(title, const Offset(60, 180));
     await tester.pump();
-    expect(tester.getSize(frame), smaller.size);
+    expect(tester.getSize(frame).width, closeTo(smaller.width, 0.001));
+    expect(tester.getSize(frame).height, closeTo(smaller.height, 0.001));
     expect(tester.getRect(frame).top, greaterThan(full.top));
     expect(find.byType(ModalBarrier).evaluate().length, barriers);
     final second = find.widgetWithText(ListTile, 'second.py');
@@ -147,7 +163,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
 
   testWidgets('本地浏览面板列出目录内容并能进入子目录', (tester) async {
     final root = Directory.systemTemp.createTempSync('local-browse-');

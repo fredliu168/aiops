@@ -1,5 +1,20 @@
 part of 'main.dart';
 
+// Query the current process's effective file access, including macOS ACLs.
+final _access = ffi.DynamicLibrary.process()
+    .lookupFunction<
+      ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Int32),
+      int Function(ffi.Pointer<Utf8>, int)
+    >('access');
+
+bool _macWritable(File file) =>
+    Platform.isMacOS &&
+    using(
+      (arena) =>
+          _access(file.path.toNativeUtf8(allocator: arena), 2) == 0 &&
+          _access(file.parent.path.toNativeUtf8(allocator: arena), 2) == 0,
+    );
+
 /// 本地文件浏览面板：把本机目录映射到文件管理里，和远程目录互相拷贝。
 ///
 /// 沙盒应用只能访问「用户选择过的目录」和「下载目录」，所以这里默认打开
@@ -231,6 +246,38 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
     }
   }
 
+  // Stage beside the original so a failed write leaves the document intact.
+  Future<void> _saveExisting(
+    File file,
+    Uint8List original,
+    Uint8List bytes,
+  ) async {
+    const limit = _FilesPanelState.textEditLimit;
+    if (bytes.length > limit) throw StateError('文件超过 4 MiB');
+    Future<void> verify() async {
+      if (!_macWritable(file)) throw StateError('文件或目录不可写');
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+              FileSystemEntityType.file ||
+          await file.length() != original.length ||
+          await sha256.bind(file.openRead(0, original.length)).first !=
+              sha256.convert(original)) {
+        throw StateError('文件已更改，请重新打开');
+      }
+    }
+
+    await verify();
+    final temp = await file.parent.createTemp('.xingxun-save-');
+    try {
+      final staged = await file.copy('${temp.path}/data');
+      await staged.writeAsBytes(bytes, flush: true);
+      await verify();
+      await staged.rename(file.path);
+    } finally {
+      await temp.delete(recursive: true);
+    }
+    if (mounted && file.parent.path == path) await load();
+  }
+
   Future<void> _previewFile(_LocalEntry entry) async {
     if (busy) return;
     setState(() {
@@ -239,7 +286,9 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
     });
     try {
       final document = Platform.isMacOS && _embeddedDocument(entry.name);
-      final limit = document ? 128 * 1024 * 1024 : _FilesPanelState.textEditLimit;
+      final limit = document
+          ? 128 * 1024 * 1024
+          : _FilesPanelState.textEditLimit;
       final limitMessage = document ? '文档预览上限为 128 MiB' : '文本预览上限为 4 MiB';
       if (entry.size > limit) throw StateError(limitMessage);
       final file = await File(entry.path).open();
@@ -251,6 +300,36 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
       }
       if (bytes.length > limit) throw StateError(limitMessage);
       if (!mounted) return;
+      final target = File(entry.path);
+      var saved = bytes;
+      Future<void> save(Uint8List next) async {
+        await _saveExisting(target, saved, next);
+        saved = next;
+      }
+
+      final editable =
+          Platform.isMacOS &&
+          bytes.length <= _FilesPanelState.textEditLimit &&
+          _macWritable(target);
+      if (!mounted) return;
+      if (editable &&
+          _FilesPanelState.excelExtension.contains(
+            entry.name.split('.').last.toLowerCase(),
+          )) {
+        _openFloatingEditor(
+          context,
+          (_, close) => ExcelEditorWindow(
+            name: entry.name,
+            path: entry.path,
+            bytes: bytes,
+            onClose: close,
+            onSave: save,
+          ),
+          title: entry.name,
+          iconAsset: 'assets/macos-icons/excel.png',
+        );
+        return;
+      }
       if (document) {
         openDocumentFileWindow(
           context,
@@ -270,7 +349,9 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
           name: entry.name,
           path: entry.path,
           initialText: text,
-          onSave: null,
+          onSave: editable
+              ? (value, _) => save(_encodeEditedText(value, bytes))
+              : null,
         ),
       );
     } catch (e) {
@@ -594,4 +675,17 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
       ],
     ),
   );
+}
+
+Uint8List _encodeEditedText(String value, Uint8List original) {
+  final bom =
+      original.length >= 3 &&
+      original[0] == 0xef &&
+      original[1] == 0xbb &&
+      original[2] == 0xbf;
+  final firstBreak = original.indexOf(10);
+  if (firstBreak > 0 && original[firstBreak - 1] == 13) {
+    value = value.replaceAll(RegExp(r'\r?\n'), '\r\n');
+  }
+  return utf8.encode(bom ? '\uFEFF$value' : value);
 }
