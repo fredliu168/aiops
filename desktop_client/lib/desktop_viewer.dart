@@ -329,6 +329,19 @@ class _DesktopViewerState extends State<_DesktopViewer>
         if (!active) release();
       },
       child: RemoteDesktopSurface(
+        onScroll: (position, delta, buttons) {
+          final c = client;
+          if (c is MacDesktopClient) {
+            c.scroll(
+              delta.dx,
+              delta.dy,
+              position.dx.floor().clamp(0, width - 1),
+              position.dy.floor().clamp(0, height - 1),
+            );
+          } else if (delta.dy != 0) {
+            send(position, buttons, delta.dy < 0 ? 8 : 16);
+          }
+        },
         child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) {
@@ -339,22 +352,6 @@ class _DesktopViewerState extends State<_DesktopViewer>
           onPointerCancel: (_) => release(),
           onPointerMove: (e) => send(e.localPosition, e.buttons),
           onPointerHover: (e) => send(e.localPosition, e.buttons),
-          onPointerSignal: (e) {
-            if (e is! PointerScrollEvent) return;
-            final c = client;
-            if (c is MacDesktopClient) {
-              if (e.scrollDelta.dx != 0 || e.scrollDelta.dy != 0) {
-                c.scroll(
-                  e.scrollDelta.dx,
-                  e.scrollDelta.dy,
-                  e.localPosition.dx.floor().clamp(0, width - 1),
-                  e.localPosition.dy.floor().clamp(0, height - 1),
-                );
-              }
-            } else if (e.scrollDelta.dy != 0) {
-              send(e.localPosition, e.buttons, e.scrollDelta.dy < 0 ? 8 : 16);
-            }
-          },
           child: SizedBox(
             width: width.toDouble(),
             height: height.toDouble(),
@@ -503,13 +500,37 @@ class _DesktopViewerState extends State<_DesktopViewer>
 /// Keep the cursor region inside the fitted frame so letterboxing, window
 /// controls and the full-screen toolbar retain their normal system cursors.
 class RemoteDesktopSurface extends StatelessWidget {
-  const RemoteDesktopSurface({super.key, required this.child});
+  const RemoteDesktopSurface({super.key, required this.child, this.onScroll});
+  final void Function(Offset position, Offset delta, int buttons)? onScroll;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => FittedBox(
     fit: BoxFit.contain,
-    child: MouseRegion(cursor: SystemMouseCursors.none, child: child),
+    child: MouseRegion(
+      cursor: SystemMouseCursors.none,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerSignal: (event) {
+          if (event is! PointerScrollEvent ||
+              onScroll == null ||
+              event.scrollDelta == Offset.zero) {
+            return;
+          }
+          WidgetsBinding.instance.pointerSignalResolver.register(event, (_) {
+            onScroll!(event.localPosition, event.scrollDelta, event.buttons);
+          });
+        },
+        // macOS reports precision scrolling as a content pan, opposite to
+        // wheel deltas. Only positions need the fitted image transform.
+        onPointerPanZoomUpdate: (event) {
+          if (event.panDelta != Offset.zero) {
+            onScroll?.call(event.localPosition, -event.panDelta, event.buttons);
+          }
+        },
+        child: child,
+      ),
+    ),
   );
 }
 

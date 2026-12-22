@@ -1,11 +1,38 @@
-import 'dart:ui' show PointerDeviceKind;
-
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RendererBinding;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
+  testWidgets('滚轮和触控板各转发一次，使用缩放后的远端坐标和一致的方向', (t) async {
+    final events = <(Offset, Offset)>[];
+    await t.pumpWidget(
+      Center(
+        child: SizedBox(
+          width: 400,
+          height: 300,
+          child: RemoteDesktopSurface(
+            onScroll: (point, delta, _) => events.add((point, delta)),
+            child: const SizedBox(width: 800, height: 600),
+          ),
+        ),
+      ),
+    );
+    const point = Offset(320, 250);
+    t.binding.handlePointerEvent(
+      const PointerScrollEvent(position: point, scrollDelta: Offset(2, 30)),
+    );
+    final trackpad = await t.createGesture(kind: PointerDeviceKind.trackpad);
+    await trackpad.panZoomStart(point);
+    await trackpad.panZoomUpdate(point, pan: const Offset(-2, -30));
+    await trackpad.panZoomEnd();
+    expect(events, [
+      (const Offset(240, 200), const Offset(2, 30)),
+      (const Offset(240, 200), const Offset(2, 30)),
+    ]);
+  });
+
   testWidgets('仅在远程画面内隐藏本机光标，移出、遮挡和关闭时恢复', (t) async {
     final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
     final tracker = RendererBinding.instance.mouseTracker;
