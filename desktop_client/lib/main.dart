@@ -99,6 +99,7 @@ part 'music_panel.dart';
 part 'server_gallery.dart';
 part 'server_list.dart';
 part 'ssh_dialog.dart';
+part 'ssh_profile.dart';
 part 'ssh_workspace.dart';
 part 'server_dialog.dart';
 part 'image_slideshow.dart';
@@ -573,16 +574,17 @@ class DesktopHome extends StatefulWidget {
   State<DesktopHome> createState() => _DesktopHomeState();
 }
 
+const _secureStorage = FlutterSecureStorage(
+  mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+);
+
 class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   static const _profilesKey = 'xingxun.desktop.servers.v1';
-  static const _secureStorage = FlutterSecureStorage(
-    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
-  );
   final _ephemeralKeys = <String, String>{};
   final _pendingKeyReads = <String, Future<String?>>{};
   final _online = <String, bool?>{};
   List<ServerProfile> _servers = [];
-  List<String> _sshProfiles = [];
+  List<SshProfile> _sshProfiles = [];
   ServerProfile? _activeServer;
   ServerApi? _api;
   _AdminSession? _administrator;
@@ -665,7 +667,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         order.insert(first + 1, _dockAppsId);
       }
       _dockOrder = order;
-      _sshProfiles = preferences.getStringList(_SshDialogState.storage) ?? [];
+
       final encoded = preferences.getString(_profilesKey);
       if (encoded != null) {
         final rows = jsonDecode(encoded) as List<dynamic>;
@@ -673,12 +675,17 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
             .map((row) => ServerProfile.fromJson(row as Map<String, dynamic>))
             .toList();
       }
+      _sshProfiles = SshProfile._load(preferences);
     } catch (error) {
       _message('读取本机服务器清单失败：$error');
     }
     if (mounted) setState(() => _loading = false);
     for (final server in _servers) {
       _probe(server);
+    }
+    final startup = _sshProfiles.indexWhere((p) => p.connectOnStartup);
+    if (startup >= 0 && mounted && ModalRoute.of(context)?.isCurrent == true) {
+      await _openSsh(startup);
     }
   }
 
@@ -845,12 +852,14 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _openSsh(int index) async {
+  Future<void> _openSsh(int index, {bool edit = false}) async {
+    if (_connectingId != null) return;
     final api = await showDialog<_SshWorkspace>(
       context: context,
       barrierDismissible: false,
       builder: (_) => SshDialog(
         initialIndex: index,
+        connectOnOpen: !edit && index >= 0 && _sshProfiles[index].hasPassword,
         onSaved: (rows) {
           if (mounted) setState(() => _sshProfiles = rows);
         },
@@ -1431,6 +1440,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     connect: _connect,
     sshProfiles: _sshProfiles,
     sshConnect: _openSsh,
+    sshEdit: (index) => _openSsh(index, edit: true),
     sshDisconnect: _api is _SshWorkspace
         ? () {
             _closeFloatingEditors();

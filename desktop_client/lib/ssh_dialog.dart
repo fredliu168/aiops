@@ -1,21 +1,38 @@
 part of 'main.dart';
 
 class SshDialog extends StatefulWidget {
-  const SshDialog({super.key, this.initialIndex, this.onSaved});
+  const SshDialog({
+    super.key,
+    this.initialIndex,
+    this.onSaved,
+    this.connectOnOpen = false,
+  });
   final int? initialIndex;
-  final ValueChanged<List<String>>? onSaved;
+  final bool connectOnOpen;
+  final ValueChanged<List<SshProfile>>? onSaved;
   @override
   State<SshDialog> createState() => _SshDialogState();
 }
 
 class _SshDialogState extends State<SshDialog> {
-  static const storage = 'ssh.profiles.v1';
   final name = TextEditingController(),
       host = TextEditingController(),
       port = TextEditingController(text: '22'),
       user = TextEditingController(),
       password = TextEditingController();
-  List<String> profiles = [];
+  List<SshProfile> profiles = [];
+  bool remember = true, startup = false;
+  bool missingPassword = false;
+  final errorLabel = GlobalKey();
+  bool get active => mounted && ModalRoute.of(context)?.isCurrent == true;
+  late bool automatic = widget.connectOnOpen;
+  SshProfile? get current => selected < 0 ? null : profiles[selected];
+  int get portNumber => int.tryParse(port.text.trim(), radix: 10) ?? 0;
+  bool get canReuse =>
+      remember &&
+      !missingPassword &&
+      current?.hasPassword == true &&
+      current!.matches(host.text.trim(), portNumber, user.text.trim());
   int selected = -1;
   bool busy = true;
   String? error;
@@ -31,25 +48,77 @@ class _SshDialogState extends State<SshDialog> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
-      profiles = prefs.getStringList(storage) ?? [];
+      profiles = SshProfile._load(prefs);
       final index = widget.initialIndex ?? 0;
       select(index < profiles.length ? index : -1);
-      setState(() => busy = false);
+      if (automatic && canReuse) {
+        final secret = await savedPassword();
+        if (active && secret != null) {
+          await login(current!, secret, prefs);
+        }
+      }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      showError(e);
+    } finally {
+      if (active) {
+        setState(() {
+          busy = false;
+          automatic = false;
+        });
+      }
     }
   }
 
+  Future<String?> savedPassword() async {
+    try {
+      final secret = await current!._readPassword();
+      if (secret != null && secret.isNotEmpty) return secret;
+      if (mounted) {
+        missingPassword = true;
+        showError(
+          tr('找不到已保存的密码，请重新输入。', 'Saved password not found. Enter it again.'),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        showError(
+          tr(
+            '无法读取本机安全存储，请解锁后重试或重新输入密码。',
+            'Cannot read secure storage. Unlock it and retry or enter your password.',
+          ),
+        );
+      }
+    }
+    return null;
+  }
+
+  void showError(Object e) {
+    if (!mounted) return;
+    setState(
+      () => error = e is ssh.SSHAuthFailError
+          ? tr(
+              'SSH 认证失败，请检查用户名和密码。',
+              'SSH authentication failed. Check your username and password.',
+            )
+          : e.toString().replaceFirst('Bad state: ', ''),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final label = errorLabel.currentContext;
+      if (label != null) Scrollable.ensureVisible(label);
+    });
+  }
+
   void select(int index) {
-    final p = index < 0
-        ? <String, dynamic>{}
-        : jsonDecode(profiles[index]) as Map<String, dynamic>;
     setState(() {
       selected = index;
-      name.text = p['name'] ?? '';
-      host.text = p['host'] ?? '';
-      port.text = p['port'] ?? '22';
-      user.text = p['user'] ?? '';
+      final p = current;
+      name.text = p?.name ?? '';
+      host.text = p?.host ?? '';
+      port.text = p?.port.toString() ?? '22';
+      user.text = p?.user ?? '';
+      remember = p?.rememberPassword ?? true;
+      startup = p?.connectOnStartup ?? false;
+      missingPassword = false;
       password.clear();
       error = null;
     });
@@ -65,9 +134,7 @@ class _SshDialogState extends State<SshDialog> {
   }
 
   Future<void> save({bool connect = false, bool remove = false}) async {
-    final h = host.text.trim(),
-        u = user.text.trim(),
-        n = int.tryParse(port.text.trim(), radix: 10) ?? 0;
+    final h = host.text.trim(), u = user.text.trim(), n = portNumber;
     if (!remove) {
       if (h.isEmpty ||
           RegExp(r'[\s/@?#]').hasMatch(h) ||
@@ -75,16 +142,16 @@ class _SshDialogState extends State<SshDialog> {
           u.isEmpty ||
           n < 1 ||
           n > 65535) {
-        setState(
-          () => error = tr(
+        showError(
+          tr(
             '请填写主机名或 IP、用户名和有效端口（1–65535）',
             'Enter a host or IP, username and port (1–65535).',
           ),
         );
         return;
       }
-      if (connect && password.text.isEmpty) {
-        setState(() => error = tr('请输入密码', 'Enter a password.'));
+      if ((connect || startup) && password.text.isEmpty && !canReuse) {
+        showError(tr('请输入密码', 'Enter a password.'));
         return;
       }
     }
@@ -94,6 +161,9 @@ class _SshDialogState extends State<SshDialog> {
     });
     try {
       final next = [...profiles];
+      final previous = current;
+      SshProfile? updated;
+      var secret = password.text;
       var index = selected;
       if (remove) {
         final yes = await showDialog<bool>(
@@ -116,33 +186,67 @@ class _SshDialogState extends State<SshDialog> {
         next.removeAt(index);
         index = -1;
       } else {
-        final record = jsonEncode({
-          'name': name.text.trim(),
-          'host': h,
-          'port': '$n',
-          'user': u,
-        });
+        final reuse = secret.isEmpty && canReuse;
+        if (connect && reuse) {
+          final saved = await savedPassword();
+          if (!mounted || saved == null) return;
+          secret = saved;
+        }
+        if (startup) {
+          for (var i = 0; i < next.length; i++) {
+            if (next[i].connectOnStartup) next[i] = next[i]._withoutStartup();
+          }
+        }
+        updated = SshProfile(
+          name: name.text.trim(),
+          host: h,
+          port: n,
+          user: u,
+          rememberPassword: remember,
+          connectOnStartup: startup,
+          credentialId: reuse
+              ? previous!._credentialId
+              : remember && secret.isNotEmpty
+              ? SshProfile._newId()
+              : null,
+        );
         if (index < 0) {
           index = next.length;
-          next.add(record);
+          next.add(updated);
         } else {
-          next[index] = record;
+          next[index] = updated;
         }
       }
+      final onSaved = widget.onSaved;
       final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setStringList(storage, next)) {
-        throw StateError('SSH profile save failed');
+      try {
+        await SshProfile._persist(
+          prefs,
+          next,
+          previous: previous,
+          updated: updated,
+          password: secret,
+        );
+      } catch (_) {
+        if (mounted) {
+          showError(
+            tr(
+              '无法保存 SSH 配置或更新本机安全存储，请检查权限后重试。',
+              'Could not save the SSH profile or update secure storage. Check permissions and retry.',
+            ),
+          );
+        }
+        return;
       }
+      onSaved?.call(next);
       if (!mounted) return;
       profiles = next;
-      widget.onSaved?.call(next);
-      final secret = password.text;
       select(index);
-      if (connect && mounted) {
-        await login(h, n, u, secret, prefs);
+      if (connect && active) {
+        await login(updated!, secret, prefs);
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      showError(e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -151,16 +255,15 @@ class _SshDialogState extends State<SshDialog> {
   ssh.SSHClient? pending;
 
   Future<void> login(
-    String h,
-    int n,
-    String u,
+    SshProfile target,
     String secret,
     SharedPreferences prefs,
   ) async {
+    final h = target.host, n = target.port, u = target.user;
     final endpoint = '$h:$n';
     String? failure;
     Future<bool> verify(String type, Uint8List bytes) async {
-      if (!mounted) return false;
+      if (!active) return false;
       final fingerprint = utf8.decode(bytes);
       final key = 'ssh.hostkey.$endpoint';
       final known = prefs.getString(key);
@@ -201,7 +304,7 @@ class _SshDialogState extends State<SshDialog> {
       n,
       timeout: const Duration(seconds: 10),
     );
-    if (!mounted) {
+    if (!active) {
       socket.destroy();
       return;
     }
@@ -215,7 +318,7 @@ class _SshDialogState extends State<SshDialog> {
         onPasswordRequest: () {
           final value = passwordOnce;
           passwordOnce = '';
-          return value;
+          return active ? value : null;
         },
         onVerifyHostKey: verify,
       );
@@ -234,7 +337,7 @@ class _SshDialogState extends State<SshDialog> {
       ).toString();
       final profile = ServerProfile(
         id: origin,
-        name: name.text.trim().isEmpty ? '$u@$endpoint' : name.text.trim(),
+        name: target.name.isEmpty ? '$u@$endpoint' : target.name,
         origin: origin,
       );
       pending = null;
@@ -250,11 +353,38 @@ class _SshDialogState extends State<SshDialog> {
 
   @override
   Widget build(BuildContext context) {
+    if (automatic) {
+      return AlertDialog(
+        title: Text(tr('正在连接 SSH…', 'Connecting to SSH…')),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (current != null) Text(current!.label),
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const _UiLabel('取消'),
+          ),
+        ],
+      );
+    }
+
     Widget field(TextEditingController controller, String title) => TextField(
       controller: controller,
       enabled: !busy,
       obscureText: controller == password,
       autocorrect: false,
+      enableSuggestions: controller != password,
+      onChanged: controller == host || controller == port || controller == user
+          ? (_) => setState(() {})
+          : null,
       decoration: InputDecoration(labelText: title),
     );
     return AlertDialog(
@@ -278,7 +408,7 @@ class _SshDialogState extends State<SshDialog> {
                     DropdownMenuItem(
                       value: i,
                       child: Text(
-                        _sshLabel(profiles[i]),
+                        profiles[i].label,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -293,11 +423,51 @@ class _SshDialogState extends State<SshDialog> {
                 ],
               ),
               field(user, tr('用户名', 'Username')),
-              field(password, tr('密码（仅本次连接使用）', 'Password (session only)')),
+              field(
+                password,
+                canReuse
+                    ? tr(
+                        '密码（留空沿用已保存的密码）',
+                        'Password (leave blank to keep saved password)',
+                      )
+                    : tr('密码', 'Password'),
+              ),
+              CheckboxListTile(
+                value: remember,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text(
+                  tr('在本机安全存储中保存密码', 'Save password in secure storage'),
+                ),
+                onChanged: busy
+                    ? null
+                    : (value) => setState(() {
+                        remember = value!;
+                        if (!remember) startup = false;
+                      }),
+              ),
+              if (remember)
+                CheckboxListTile(
+                  value: startup,
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(tr('启动客户端时自动连接', 'Connect on startup')),
+                  onChanged: busy
+                      ? null
+                      : (value) => setState(() => startup = value!),
+                ),
+              if (current?.hasPassword == true && !missingPassword && !canReuse)
+                Text(
+                  tr('保存后将移除原密码。', 'Saving will remove the previous password.'),
+                ),
+
               if (pending != null) const LinearProgressIndicator(),
               if (error != null)
                 Text(
                   error!,
+                  key: errorLabel,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
             ],
@@ -325,9 +495,4 @@ class _SshDialogState extends State<SshDialog> {
       ],
     );
   }
-}
-
-String _sshLabel(String record) {
-  final p = jsonDecode(record);
-  return "${p['name']}  ${p['user']}@${p['host']}:${p['port']}".trim();
 }

@@ -12,6 +12,7 @@ class _ServerList extends StatefulWidget {
     required this.connect,
     required this.sshProfiles,
     required this.sshConnect,
+    required this.sshEdit,
     required this.sshDisconnect,
     required this.refresh,
   });
@@ -21,8 +22,8 @@ class _ServerList extends StatefulWidget {
   final Map<String, bool?> online;
   final String? connecting;
   final VoidCallback add, refresh;
-  final List<String> sshProfiles;
-  final ValueChanged<int> sshConnect;
+  final List<SshProfile> sshProfiles;
+  final ValueChanged<int> sshConnect, sshEdit;
   final VoidCallback? sshDisconnect;
   final ValueChanged<ServerProfile> edit, remove, connect;
 
@@ -46,7 +47,7 @@ class _ServerListState extends State<_ServerList> {
     final chrome = dark ? const Color(0xff29292b) : const Color(0xfff6f6f7);
     final query = search.text.trim().toLowerCase();
     final sshRows = widget.sshProfiles.indexed
-        .where((item) => _sshLabel(item.$2).toLowerCase().contains(query))
+        .where((item) => item.$2.label.toLowerCase().contains(query))
         .toList();
     final rows = widget.servers
         .where(
@@ -345,12 +346,30 @@ class _ServerListState extends State<_ServerList> {
                           return ListTile(
                             leading: const Icon(Icons.terminal),
                             title: Text(
-                              _sshLabel(record),
+                              record.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            subtitle: const Text('SSH'),
-                            trailing: const Icon(Icons.login_rounded),
+                            subtitle: Text(
+                              record.connectOnStartup
+                                  ? (_english(context)
+                                        ? 'SSH · Connect on startup'
+                                        : 'SSH · 启动时自动连接')
+                                  : record.hasPassword
+                                  ? (_english(context)
+                                        ? 'SSH · Password saved'
+                                        : 'SSH · 已保存密码')
+                                  : 'SSH',
+                            ),
+                            trailing: IconButton(
+                              tooltip: _english(context)
+                                  ? 'Edit SSH connection'
+                                  : '编辑 SSH 连接',
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              onPressed: widget.connecting == null
+                                  ? () => widget.sshEdit(index)
+                                  : null,
+                            ),
                             enabled: widget.connecting == null,
                             onTap: () => widget.sshConnect(index),
                           );
