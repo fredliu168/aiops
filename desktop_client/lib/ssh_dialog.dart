@@ -204,6 +204,12 @@ class _SshDialogState extends State<SshDialog> {
           user: u,
           rememberPassword: remember,
           connectOnStartup: startup,
+          profileId:
+              previous != null &&
+                  previous.matches(h, n, u) &&
+                  (reuse || !previous.hasPassword)
+              ? previous._profileId
+              : SshProfile._newId(),
           credentialId: reuse
               ? previous!._credentialId
               : remember && secret.isNotEmpty
@@ -329,19 +335,8 @@ class _SshDialogState extends State<SshDialog> {
         client.close();
         return;
       }
-      final origin = Uri(
-        scheme: 'ssh',
-        userInfo: u,
-        host: h,
-        port: n,
-      ).toString();
-      final profile = ServerProfile(
-        id: origin,
-        name: target.name.isEmpty ? '$u@$endpoint' : target.name,
-        origin: origin,
-      );
       pending = null;
-      Navigator.pop(context, _SshWorkspace(profile, client));
+      Navigator.pop(context, _SshWorkspace(target, client));
     } catch (e) {
       pending?.close();
       pending = null;

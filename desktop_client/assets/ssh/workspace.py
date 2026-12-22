@@ -242,7 +242,10 @@ def handle(req):
         if not p.is_file() or p.is_symlink() or p.stat().st_size > 64 * 1024 * 1024:
             raise ValueError("Expected a regular file up to 64 MiB")
         with p.open("rb" if op == "read" else "r+b") as f:
-            old = f.read()
+            limit = req.get("max_bytes")
+            old = f.read() if limit is None else f.read(limit + 1)
+            if limit is not None and len(old) > limit:
+                raise ValueError("File too large")
             if op == "read":
                 return dict(data=encode(old))
             if hashlib.sha256(old).hexdigest() != req["original"]:

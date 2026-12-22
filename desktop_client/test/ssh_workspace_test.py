@@ -37,6 +37,13 @@ class WorkspaceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ws.handle(dict(op="delete", path=invalid, recursive=True))
 
+    def test_bounded_file_read_rejects_truncation(self):
+        (ws.ROOT / "fixture").write_bytes(b"hello")
+        request = dict(op="read", path="fixture")
+        with self.assertRaisesRegex(ValueError, "File too large"):
+            ws.handle(dict(request, max_bytes=4))
+        self.assertEqual(ws.handle(dict(request, max_bytes=5)), ws.handle(request))
+
     def test_chunk_resume_and_no_clobber(self):
         upload = dict(op="chunk", path="a", id="abc", direction="upload", total=6, offset=0)
         ws.handle(dict(upload, data=ws.encode(b"foo")))

@@ -82,6 +82,7 @@ import 'package:xterm/xterm.dart' as xt;
 import 'archive_tool.dart';
 import 'excel_file.dart';
 import 'load_monitor.dart';
+import 'local_mcp.dart';
 import 'media_stream.dart';
 import 'music_player.dart';
 import 'network_monitor.dart';
@@ -122,6 +123,8 @@ part 'settings.dart';
 part 'about_content.dart';
 part 'account.dart';
 part 'mcp_panel.dart';
+part 'local_mcp_controller.dart';
+part 'local_mcp_panel.dart';
 part 'system_panel.dart';
 part 'desktop_layout.dart';
 part 'dock_apps.dart';
@@ -585,6 +588,10 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   final _online = <String, bool?>{};
   List<ServerProfile> _servers = [];
   List<SshProfile> _sshProfiles = [];
+  late final _localMcp = _LocalMcpController(
+    context: () => mounted ? context : null,
+    active: () => _api is _SshWorkspace ? _api as _SshWorkspace : null,
+  );
   ServerProfile? _activeServer;
   ServerApi? _api;
   _AdminSession? _administrator;
@@ -621,6 +628,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _closeFloatingEditors();
     _releaseConnection();
+    _localMcp.dispose();
     _ephemeralKeys.clear();
     _openSections.dispose();
     super.dispose();
@@ -676,6 +684,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
             .toList();
       }
       _sshProfiles = SshProfile._load(preferences);
+      if (mounted) _localMcp.updateProfiles(_sshProfiles);
     } catch (error) {
       _message('读取本机服务器清单失败：$error');
     }
@@ -861,7 +870,9 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         initialIndex: index,
         connectOnOpen: !edit && index >= 0 && _sshProfiles[index].hasPassword,
         onSaved: (rows) {
-          if (mounted) setState(() => _sshProfiles = rows);
+          if (!mounted) return;
+          _localMcp.updateProfiles(rows);
+          setState(() => _sshProfiles = rows);
         },
       ),
     );
@@ -1139,6 +1150,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
       _SystemPanel(
         key: ObjectKey(_api),
         initial: initial,
+        localMcp: _localMcp,
         active: _activeServer,
         servers: _servers,
         api: _api,

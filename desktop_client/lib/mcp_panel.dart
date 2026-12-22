@@ -424,6 +424,17 @@ class _McpAccessDialogState extends State<McpAccessDialog> {
   }
 }
 
+String _mcpConfig(String name, String endpoint, String authorization) =>
+    const JsonEncoder.withIndent('  ').convert({
+      'mcpServers': {
+        name: {
+          'type': 'http',
+          'url': endpoint,
+          'headers': {'Authorization': authorization},
+        },
+      },
+    });
+
 /// Use only the explicitly issued MCP key. The management secret and key
 /// preview cannot be used for MCP authentication.
 class _McpGuide extends StatefulWidget {
@@ -451,15 +462,7 @@ class _McpGuideState extends State<_McpGuide> {
     final snippet = command
         ? 'claude mcp add --transport http xingxun ${quote(endpoint)} '
               '--header ${quote('Authorization: $bearer')}'
-        : const JsonEncoder.withIndent('  ').convert({
-            'mcpServers': {
-              'xingxun': {
-                'type': 'http',
-                'url': endpoint,
-                'headers': {'Authorization': bearer},
-              },
-            },
-          });
+        : _mcpConfig('xingxun', endpoint, bearer);
     const title = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
     const mono = TextStyle(
       fontFamily: 'monospace',

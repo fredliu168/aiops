@@ -11,13 +11,35 @@ class SshProfile {
     this.rememberPassword = true,
     this.connectOnStartup = false,
     this._credentialId,
+    this._profileId,
   });
 
   static const _storage = 'ssh.profiles.v1';
   final String name, host, user;
   final int port;
   final bool rememberPassword, connectOnStartup;
-  final String? _credentialId;
+  final String? _credentialId, _profileId;
+
+  // Never grant access by list position or alias. Changing the login, endpoint
+  // or saved credential invalidates any previous MCP authorization.
+  String get _mcpId {
+    final identity = jsonEncode([_credentialId, _profileId, host, port, user]);
+    return sha256.convert(utf8.encode(identity)).toString().substring(0, 24);
+  }
+
+  ServerProfile get _server {
+    final origin = Uri(
+      scheme: 'ssh',
+      userInfo: user,
+      host: host,
+      port: port,
+    ).toString();
+    return ServerProfile(
+      id: origin,
+      origin: origin,
+      name: name.isEmpty ? '$user@$host:$port' : name,
+    );
+  }
 
   bool get hasPassword => _credentialId != null;
   String get label => '$name  $user@$host:$port'.trim();
@@ -38,7 +60,7 @@ class SshProfile {
     return key == null ? null : _secureStorage.read(key: key);
   }
 
-  factory SshProfile._decode(String record) {
+  factory SshProfile._decode(String record, int index) {
     final data = jsonDecode(record) as Map<String, dynamic>;
     final remember = data['rememberPassword'] != false;
     final id = remember ? data['credentialId'] as String? : null;
@@ -49,6 +71,9 @@ class SshProfile {
       user: data['user'],
       rememberPassword: remember,
       credentialId: id,
+      // Older passwordless entries have no unique identifier. Give each
+      // a distinct reference, persisted on the next edit of the SSH list.
+      profileId: data['profileId'] ?? (id == null ? 'legacy-$index' : null),
       connectOnStartup: id != null && data['connectOnStartup'] == true,
     );
   }
@@ -60,11 +85,15 @@ class SshProfile {
     'user': user,
     if (!rememberPassword) 'rememberPassword': false,
     if (hasPassword) 'credentialId': _credentialId,
+    if (_profileId != null) 'profileId': _profileId,
     if (connectOnStartup) 'connectOnStartup': true,
   });
 
-  static List<SshProfile> _load(SharedPreferences prefs) =>
-      (prefs.getStringList(_storage) ?? []).map(SshProfile._decode).toList();
+  static List<SshProfile> _load(SharedPreferences prefs) => [
+    for (final (index, record)
+        in (prefs.getStringList(_storage) ?? <String>[]).indexed)
+      SshProfile._decode(record, index),
+  ];
 
   SshProfile _withoutStartup() => SshProfile(
     name: name,
@@ -73,6 +102,7 @@ class SshProfile {
     user: user,
     rememberPassword: rememberPassword,
     credentialId: _credentialId,
+    profileId: _profileId,
   );
 
   static String _newId() {

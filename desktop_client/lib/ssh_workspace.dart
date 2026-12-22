@@ -1,8 +1,10 @@
 part of 'main.dart';
 
 class _SshWorkspace extends ServerApi {
-  _SshWorkspace(ServerProfile profile, this.client)
-    : super._(profile, const []);
+  _SshWorkspace(SshProfile target, this.client)
+    : sourceId = target._mcpId,
+      super._(target._server, const []);
+  final String sourceId;
   final ssh.SSHClient client;
   final history = <String, Map<String, dynamic>>{};
   static final _script = rootBundle.loadString('assets/ssh/workspace.py');
@@ -11,6 +13,7 @@ class _SshWorkspace extends ServerApi {
   Future<dynamic> call(
     Map<String, Object?> operation, {
     String prefix = '',
+    bool Function()? authorized,
   }) async {
     if (prefix == '/history') {
       if (operation['op'] == 'list') {
@@ -23,6 +26,9 @@ class _SshWorkspace extends ServerApi {
     }
     if (prefix.isNotEmpty) throw UnsupportedError('SSH: $prefix');
     final script = await _script;
+    if (authorized != null && !authorized()) {
+      throw const LocalMcpError('Access revoked.');
+    }
     // Only the bundled program goes into the exec command. User data travels
     // over stdin so it never becomes shell syntax or a process argument.
     final encoded = base64Encode(utf8.encode(script));
@@ -30,12 +36,27 @@ class _SshWorkspace extends ServerApi {
       'python3 -I -c "import base64;exec(base64.b64decode(\'$encoded\'))"',
     );
     try {
+      if (authorized != null && !authorized()) {
+        throw const LocalMcpError('Access revoked.');
+      }
+      int received = 0;
+      Stream<Uint8List> limited(Stream<Uint8List> stream) => stream.map((data) {
+        received += data.length;
+        if (received > 4 * 1024 * 1024) {
+          throw const LocalMcpError('SSH result exceeds 4 MiB.');
+        }
+        return data;
+      });
       final output = Future.wait([
         for (final stream in [session.stdout, session.stderr])
-          const Utf8Decoder(allowMalformed: true).bind(stream).join(),
+          const Utf8Decoder(allowMalformed: true)
+              .bind(authorized == null ? stream : limited(stream))
+              .join(),
       ], eagerError: true);
       session.write(utf8.encode('${jsonEncode(operation)}\n'));
-      final streams = await output;
+      final streams = await (authorized == null
+          ? output
+          : output.timeout(const Duration(seconds: 45)));
       await session.done;
       if (session.exitCode != 0) {
         throw StateError(

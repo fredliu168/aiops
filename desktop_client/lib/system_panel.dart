@@ -23,6 +23,7 @@ class _SystemPanel extends StatefulWidget {
   const _SystemPanel({
     super.key,
     required this.initial,
+    required this.localMcp,
     required this.active,
     required this.servers,
     required this.api,
@@ -30,6 +31,7 @@ class _SystemPanel extends StatefulWidget {
   });
 
   final _SettingsPage initial;
+  final _LocalMcpController localMcp;
   final ServerProfile? active;
   final List<ServerProfile> servers;
   final ServerApi? api;
@@ -175,9 +177,58 @@ class _SystemPanelState extends State<_SystemPanel> {
     ),
   };
 
+  late bool local =
+      widget.api is _SshWorkspace ||
+      widget.servers.isEmpty && widget.active == null;
+  late bool localVisited = local;
+
   Widget _mcp() {
+    final en = _english(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: _SettingsSegments<bool>(
+              choices: {
+                true: en ? 'Local SSH' : '本地 SSH',
+                false: en ? 'Xingxun Server' : '星巡服务端',
+              },
+              value: local,
+              onChanged: (value) => setState(() {
+                local = value;
+                if (value) localVisited = true;
+              }),
+            ),
+          ),
+        ),
+        Expanded(
+          child: IndexedStack(
+            sizing: StackFit.expand,
+            index: local ? 0 : 1,
+            children: [
+              if (localVisited)
+                ExcludeFocus(
+                  excluding: !local,
+                  child: _LocalMcpPanel(widget.localMcp),
+                )
+              else
+                const SizedBox.shrink(),
+              ExcludeFocus(excluding: local, child: _remoteMcp()),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _remoteMcp() {
+    final ssh = widget.api is _SshWorkspace;
+    final api = ssh ? null : widget.api;
     final server =
-        widget.active ??
+        (ssh ? null : widget.active) ??
         widget.servers.where((s) => s.id == selectedId).firstOrNull ??
         widget.servers.firstOrNull;
     if (server == null) {
@@ -220,7 +271,7 @@ class _SystemPanelState extends State<_SystemPanel> {
               ),
               const SizedBox(width: 10),
               Flexible(
-                child: widget.api != null
+                child: api != null
                     ? Text(
                         name(server),
                         maxLines: 1,
@@ -254,7 +305,7 @@ class _SystemPanelState extends State<_SystemPanel> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: McpAccessDialog._inline(server: server, api: widget.api),
+              child: McpAccessDialog._inline(server: server, api: api),
             ),
           ),
         ],
