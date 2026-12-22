@@ -44,9 +44,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
     for (final entry in kWindowsToPhysicalKey.entries) entry.value: entry.key,
   };
   ui.Image? image;
-  int? textureId;
-  int textureWidth = 0;
-  int textureHeight = 0;
+  _DesktopStream? stream;
   String? failure;
   final focus = FocusNode();
   final pressed = <int, int>{};
@@ -64,39 +62,33 @@ class _DesktopViewerState extends State<_DesktopViewer>
     }
   }
 
+  void _refreshStream() {
+    if (mounted) setState(() {});
+  }
+
   void _syncNative() {
-    final native = widget.session.native;
-    if (!mounted || native == null || client == native) return;
+    if (!mounted) return;
+    final next = widget.session._stream;
+    if (stream == next) {
+      _refreshStream();
+      return;
+    }
     if (client != null) release();
-    image?.dispose();
+    stream?.onChanged = null;
     setState(() {
-      image = null;
-      failure = null;
-      client = native;
+      stream = next;
+      client = next?.client;
+      if (next == null) return;
+      final native = next.client;
+      next.onChanged = _refreshStream;
       transferStatus = '';
       native._clipStatus = showTransferStatus;
-      textureId = native.textureId;
-      textureWidth = native.width;
-      textureHeight = native.height;
       notice = native.accessibility || windows
           ? null
           : widget.en
           ? 'Allow Accessibility in System Settings → Privacy & Security on the Mac to control the keyboard and mouse, then reconnect.'
           : 'Mac 服务端尚未获得辅助功能权限：可以查看画面，但键鼠操作会被系统忽略。请在「系统设置 → 隐私与安全性 → 辅助功能」中授权后重新连接。';
     });
-    unawaited(_runNative(native));
-  }
-
-  Future<void> _runNative(NativeDesktopClient native) async {
-    try {
-      await native.run((bytes) => renderJpeg(native, bytes));
-    } catch (error) {
-      if (mounted && client == native) {
-        setState(() => failure = error.toString());
-      }
-    } finally {
-      native.close();
-    }
   }
 
   Future<void> open() async {
@@ -190,21 +182,6 @@ class _DesktopViewerState extends State<_DesktopViewer>
     setState(() => image = frame);
   }
 
-  Future<void> renderJpeg(NativeDesktopClient source, Uint8List jpeg) async {
-    final codec = await ui.instantiateImageCodec(jpeg);
-    try {
-      final frame = await codec.getNextFrame();
-      if (!mounted || client != source) {
-        frame.image.dispose();
-        return;
-      }
-      image?.dispose();
-      setState(() => image = frame.image);
-    } finally {
-      codec.dispose();
-    }
-  }
-
   void release() {
     for (final sym in pressed.values) {
       client?.key(sym, false);
@@ -215,7 +192,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && image != null) release();
+    if (state != AppLifecycleState.resumed && client != null) release();
   }
 
   @override
@@ -223,7 +200,8 @@ class _DesktopViewerState extends State<_DesktopViewer>
     statusTimer?.cancel();
     widget.session.removeListener(_syncNative);
     WidgetsBinding.instance.removeObserver(this);
-    client?.close();
+    stream?.onChanged = null;
+    if (stream == null) client?.close();
     focus.dispose();
     image?.dispose();
     super.dispose();
@@ -369,9 +347,16 @@ class _DesktopViewerState extends State<_DesktopViewer>
   @override
   Widget build(BuildContext context) {
     final en = widget.en;
-    final frame = image;
-    final viewWidth = textureId != null ? textureWidth : frame?.width;
-    final viewHeight = textureId != null ? textureHeight : frame?.height;
+    final frame = stream?.image ?? image;
+    final native = stream?.client;
+    final textureId = native?.textureId;
+    final viewWidth = textureId != null ? native!.width : frame?.width;
+    final viewHeight = textureId != null ? native!.height : frame?.height;
+    final failure = stream?.failure?.toString() ?? this.failure;
+    final warming = widget.session._pending?.client.textureId;
+    final status = isNative && widget.session._busy
+        ? (en ? 'Reconnecting…' : '正在重新连接…')
+        : transferStatus;
     return DesktopViewport(
       key: widget.viewportKey,
       toolbar: (full, toggle) => Column(
@@ -460,18 +445,27 @@ class _DesktopViewerState extends State<_DesktopViewer>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          failure != null || viewWidth == null
-              ? Center(
-                  child: Text(
-                    failure ??
-                        (en ? 'Connecting to $protocol…' : '正在连接 $protocol…'),
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                )
-              : textureId != null
-              ? screenTexture(textureId!, viewWidth, viewHeight!)
-              : screen(frame!),
-          if (transferStatus.isNotEmpty)
+          // Keep the new texture in the paint pass while the previous
+          // desktop still covers it. Offstage textures never report frames.
+          if (warming != null)
+            Positioned.fill(
+              child: IgnorePointer(child: Texture(textureId: warming)),
+            ),
+          ColoredBox(
+            color: Colors.black,
+            child: failure != null || viewWidth == null
+                ? Center(
+                    child: Text(
+                      failure ??
+                          (en ? 'Connecting to $protocol…' : '正在连接 $protocol…'),
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  )
+                : textureId != null
+                ? screenTexture(textureId, viewWidth, viewHeight!)
+                : screen(frame!),
+          ),
+          if (status.isNotEmpty)
             Positioned(
               bottom: 16,
               left: 16,
@@ -487,7 +481,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
                         vertical: 9,
                       ),
                       child: Text(
-                        transferStatus,
+                        status,
                         style: const TextStyle(color: Colors.white),
                       ),
                     ),

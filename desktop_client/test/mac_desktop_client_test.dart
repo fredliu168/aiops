@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
 class _Channel {
@@ -88,6 +89,9 @@ class _FakeDesktopServer {
   bool denyScreen = false;
   String codec = 'jpeg';
   String? helloCodec;
+  List<int>? picture = [0xff, 0xd8, 0xff, 0xd9];
+  final operations = <Map<String, dynamic>>[];
+  Completer<void>? helloSent;
   Object? httpError;
   Map<String, dynamic>? lastOperation;
 
@@ -144,6 +148,8 @@ class _FakeDesktopServer {
           fail('unexpected operation $operation');
         }
         lastOperation = Map<String, dynamic>.from(operation);
+        operations.add(lastOperation!);
+        _ticketBytes[0] = operations.length;
         final responseKey = await _derive(
           'api-ssh/v1/response',
           utf8.encode(challenge),
@@ -202,11 +208,13 @@ class _FakeDesktopServer {
             'accessibility': windows,
             'localCursor': windows,
           });
-          await _raw(
-            (helloCodec ?? codec) == 'h264'
-                ? _h264Frame(1, 200, 100, _h264Unit)
-                : _frame(1, 200, 100, [0xff, 0xd8, 0xff, 0xd9]),
-          );
+          if ((helloCodec ?? codec) == 'h264') {
+            await _raw(_h264Frame(1, 200, 100, _h264Unit));
+          } else if (picture != null) {
+            await _raw(_frame(1, 200, 100, picture!));
+          }
+          helloSent?.complete();
+          helloSent = null;
         }
         final channel = _c2s!;
         unawaited(() async {
@@ -255,11 +263,153 @@ class _FakeDesktopServer {
   }
 }
 
+// Test transport uses a local HTTP endpoint in place of the TLS server.
+class _LoopbackSession extends RemoteDesktopSession {
+  _LoopbackSession(super.api);
+
+  @override
+  bool get secure => true;
+}
+
+final _picture = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+);
+
+Future<RemoteDesktopSession> _startSession(_FakeDesktopServer server) async {
+  SharedPreferences.setMockInitialValues({});
+  server.picture = _picture;
+  await server.start();
+  addTearDown(server.close);
+  final api = ServerApi(
+    ServerProfile(
+      id: 'mac',
+      name: 'mac',
+      origin: 'http://127.0.0.1:${server.port}',
+    ),
+    server.keyHex,
+  );
+  addTearDown(api.close);
+  final session = _LoopbackSession(api);
+  addTearDown(session.close);
+  await session.start(DesktopProtocol.mac, 0);
+  return session;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // These tests use a real loopback HTTP server and WebSocket. The widget
   // binding replaces HttpClient globally; undo that for this transport test.
   HttpOverrides.global = null;
+
+  const changed = MacDesktopSettings(width: 1920, height: 1080, fps: 60);
+
+  test('切换分辨率和帧率等首帧解码后才关闭旧连接并保存设置', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    final previous = session.native;
+    final socket = server.socket!;
+    final hello = server.helloSent = Completer<void>();
+    server.picture = null;
+    final changing = session.changeNativeSettings(changed);
+    await hello.future;
+    previous!.pointer(0, 10, 20);
+    await server.waitForMessages(1);
+    expect(session.native, same(previous));
+    expect(socket.readyState, WebSocket.open);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys(), isEmpty);
+    await server._raw(_frame(1, 200, 100, _picture));
+    await changing;
+    expect(session.native, isNot(same(previous)));
+    expect(prefs.getString(prefs.getKeys().single), changed.encode());
+    expect(server.operations, hasLength(2));
+    await socket.done.timeout(const Duration(seconds: 2));
+  });
+
+  test('只调帧率时等 H.264 纹理可用后切换，无需再连 JPEG', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    final previous = session.native;
+    const channel = MethodChannel('simutil/h264');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var painted = false;
+    final checked = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'create') return 42;
+      if (call.method == 'frames') {
+        if (!checked.isCompleted) checked.complete();
+        return painted ? 1 : 0;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    server.codec = 'h264';
+    final changing = session.changeNativeSettings(
+      const MacDesktopSettings(fps: 30),
+    );
+    await checked.future;
+    expect(session.native, same(previous));
+    painted = true;
+    await changing;
+    expect(session.native!.textureId, 42);
+    expect(server.operations, hasLength(2));
+    expect(server.operations.last['fps'], 30);
+  });
+
+  test('H.264 首帧未显示时请求关键帧，超时后用新票据按相同设置重连 JPEG', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    final previous = session.native;
+    const channel = MethodChannel('simutil/h264');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final disposed = <int>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'create') return 71;
+      if (call.method == 'frames') return 0;
+      if (call.method == 'dispose') disposed.add(call.arguments['id'] as int);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    server.codec = 'h264';
+    final changing = session.changeNativeSettings(changed);
+    await server.waitForMessages(1);
+    expect(server.received.single, {'t': 'keyframe'});
+    expect(session.native, same(previous));
+    server.codec = 'jpeg';
+    await changing.timeout(const Duration(seconds: 10));
+    expect(disposed, [71]);
+    expect(session.native, isNot(same(previous)));
+    expect(session.native!.usesH264, isFalse);
+    expect(server.operations, hasLength(3));
+    expect(server.operations[1]['codec'], 'h264');
+    expect(server.operations.last.containsKey('codec'), isFalse);
+    for (final op in server.operations.skip(1)) {
+      expect([op['width'], op['height'], op['fps']], [1920, 1080, 60]);
+    }
+  });
+
+  test('重连连续失败保留原连接和偏好，手动断开取消待切换的画面', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    final previous = session.native;
+    server.picture = [0, 1, 2];
+    await expectLater(session.changeNativeSettings(changed), throwsA(anything));
+    expect(server.operations, hasLength(3));
+    expect(session.native, same(previous));
+    previous!.pointer(0, 20, 25);
+    await server.waitForMessages(1);
+    server.picture = null;
+    final hello = server.helloSent = Completer<void>();
+    final changing = session.changeNativeSettings(changed);
+    await hello.future;
+    await session.stop();
+    await changing;
+    expect(session.connected, isFalse);
+    expect(server.operations, hasLength(4));
+    expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+  });
 
   test('Windows 原生桌面使用独立票据和 JPEG 通道，发送按键扫描码和绝对坐标', () async {
     final server = _FakeDesktopServer(windows: true);
