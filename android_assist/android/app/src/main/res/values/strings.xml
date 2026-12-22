@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">星巡手机协助</string>
+    <string name="access_label">星巡指引与操作</string>
+    <string name="access_description">仅在你同意的本次共享中显示指引圈和结束按钮。选择「允许代操作」后，对方还能点击、滑动、返回和回到桌面。服务不读取控件内容，结束后会自动关闭。只看屏幕无需开启此项。</string>
+    <string name="mode_choice">%1$s\n%2$s</string>
+    <style name="AssistBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#3348BC</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F7F8FD</item>
+        <item name="android:navigationBarColor">#192448</item>
+        <item name="android:statusBarColor">#F7F8FD</item>
+    </style>
+    <style name="AssistTheme" parent="AssistBase" />
+</resources>

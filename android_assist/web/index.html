@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>手机协助 · 星巡</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%233447af'/%3E%3Cpath d='M15 35c-5 6-7 12-3 15 6 5 22-1 34-12 4-4 7-8 8-12' fill='none' stroke='%2379e5dc' stroke-width='4.5'/%3E%3Cpath d='M33 9c2 12 5 16 17 19-12 2-16 6-19 18-2-12-5-16-17-19 12-2 16-6 19-18Z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3.5 5.6V11c0 5 3.6 9.2 8.5 11 4.9-1.8 8.5-6 8.5-11V5.6Z"/><path d="m8.5 12 2.3 2.3 4.7-4.8"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </svg>
+  <header>
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 64 64">
+        <defs><linearGradient id="sky" x2="1" y2="1"><stop stop-color="#233471"/><stop offset="1" stop-color="#394dc0"/></linearGradient></defs>
+        <rect width="64" height="64" rx="16" fill="url(#sky)"/>
+        <path d="M15 35c-5 6-7 12-3 15 6 5 22-1 34-12 4-4 7-8 8-12" fill="none" stroke="#79e5dc" stroke-width="4.5" stroke-linecap="round"/>
+        <path d="M33 9c2 12 5 16 17 19-12 2-16 6-19 18-2-12-5-16-17-19 12-2 16-6 19-18Z" fill="#fff"/>
+      </svg>
+      星巡<span>手机协助</span>
+    </div>
+    <button id="help" class="plain">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.1 1-2 1-2 2.8m0 3v.1"/></svg>
+      使用帮助
+    </button>
+    <div id="session" hidden><span id="elapsed"></span><button id="stop" class="danger">结束协助</button></div>
+  </header>
+
+  <noscript>请开启浏览器的 JavaScript 功能来使用手机协助。</noscript>
+  <main id="setup" hidden>
+    <div class="panel">
+      <div class="illustration" aria-hidden="true">
+        <svg viewBox="0 0 430 460">
+          <defs>
+            <linearGradient id="case" x2=".35" y2="1"><stop stop-color="#435ade"/><stop offset="1" stop-color="#202f88"/></linearGradient>
+            <linearGradient id="photo" x2=".5" y2="1"><stop stop-color="#9ebfff"/><stop offset="1" stop-color="#cdf4fc"/></linearGradient>
+            <linearGradient id="hill" x2=".3" y2="1"><stop stop-color="#36cabe"/><stop offset="1" stop-color="#92e3cd"/></linearGradient>
+            <clipPath id="scene"><rect x="137" y="121" width="145" height="102" rx="14"/></clipPath>
+          </defs>
+          <circle cx="215" cy="230" r="169" fill="#dbe3ff"/>
+          <circle cx="215" cy="230" r="138" fill="#cfd9ff"/>
+          <ellipse cx="213" cy="238" rx="207" ry="100" transform="rotate(-31 213 238)" stroke="#919fe3" stroke-width="2" stroke-dasharray="4 7" fill="none"/>
+          <g fill="#7386e0">
+            <path d="M75 80q1 14 15 15-14 1-15 15-1-14-15-15 14-1 15-15M348 328q1 16 17 17-16 1-17 17-1-16-17-17 16-1 17-17"/>
+            <circle cx="50" cy="270" r="4"/><circle cx="379" cy="187" r="5"/>
+          </g>
+          <g transform="rotate(-8 209 226)" class="shadow">
+            <rect x="116" y="46" width="189" height="366" rx="36" fill="#1b2c74"/>
+            <rect x="112" y="42" width="189" height="366" rx="36" fill="url(#case)"/>
+            <rect x="120" y="50" width="173" height="350" rx="29" fill="#f7faff"/>
+            <circle cx="206" cy="62" r="4" fill="#243b9c"/>
+            <rect x="137" y="89" width="73" height="10" rx="5" fill="#7285d9"/>
+            <g clip-path="url(#scene)">
+              <rect x="137" y="121" width="145" height="102" fill="url(#photo)"/>
+              <circle cx="181" cy="149" r="14" fill="#fff5b5"/>
+              <path d="M137 209q26-23 51-28t42-18q25-16 52-4v64H137Z" fill="#667dd9"/>
+              <path d="M137 170q35-1 69 18t76 12v23H137Z" fill="url(#hill)"/>
+            </g>
+            <rect x="136" y="242" width="145" height="64" rx="14" fill="white" stroke="#e3e8fb"/>
+            <rect x="149" y="263" width="46" height="7" rx="3.5" fill="#8496dc"/>
+            <rect x="149" y="278" width="32" height="6" rx="3" fill="#cdd8f8"/>
+            <rect x="222" y="262" width="43" height="24" rx="12" fill="#4058d4"/>
+            <circle cx="253" cy="274" r="8.5" fill="white"/>
+            <rect x="136" y="319" width="145" height="44" rx="12" fill="#e8edff"/>
+            <rect x="148" y="337" width="69" height="7" rx="3.5" fill="#becbf7"/>
+            <rect x="179" y="386" width="55" height="4" rx="2" fill="#9ba9de"/>
+          </g>
+          <g transform="translate(263 268)">
+            <circle r="49" fill="#4260ee" fill-opacity=".1" stroke="#526de5" stroke-opacity=".48" stroke-width="2"/>
+            <circle r="32" fill="#4260ee" fill-opacity=".22" stroke="#526de5" stroke-width="3"/>
+            <path d="M1 3q-1-5 4-3l76 37q6 4-1 7l-27 5 19 27-18 12-18-27-17 21q-4 4-6-4Z" fill="#314aca" stroke="white" stroke-width="6" stroke-linejoin="round" class="shadow"/>
+          </g>
+          <g transform="translate(269 74) rotate(8)" class="shadow">
+            <path d="M0 19Q0 0 19 0h61q19 0 19 19v30q0 19-19 19H37L15 85V68Q0 65 0 49Z" fill="#fff"/>
+            <circle cx="49" cy="34" r="21" fill="#21b79d"/>
+            <path d="m39 34 7 7 13-14" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </g>
+        </svg>
+      </div>
+      <div class="content">
+        <form id="create" autocomplete="off" hidden>
+          <h1>发起手机协助</h1>
+          <p>邀请对方共享安卓手机屏幕。经对方允许，你可以标出位置，或帮忙操作手机。</p>
+          <label for="name">你的名字<span>对方可见</span></label>
+          <input id="name" placeholder="填写对方认识的称呼" required maxlength="24" autocomplete="off">
+          <label for="key">协助密钥</label>
+          <div class="secret">
+            <input id="key" type="password" placeholder="由协助服务管理员提供" required minlength="32" autocomplete="off" spellcheck="false">
+            <button id="reveal" type="button" class="plain" aria-label="显示密钥" aria-pressed="false">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.4-7 10-7 10 7 10 7-3.4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3.2"/><path class="slash" d="M3 3l18 18"/></svg>
+            </button>
+          </div>
+          <p role="alert" id="error" hidden></p>
+          <button class="primary" id="generate"><span>生成邀请链接</span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+        </form>
+
+        <section id="invite" hidden>
+          <h1>发送邀请</h1>
+          <p>把链接发给对方，请对方在安卓手机上打开。也可以告诉对方以下地址和邀请码。</p>
+          <div class="ticket">
+            <div>一次性邀请码 <span id="expires"></span></div>
+            <strong id="code"></strong>
+            <div>协助地址 <b id="server"></b></div>
+          </div>
+          <input id="link" aria-label="邀请链接" readonly>
+          <button class="primary copy-link"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span>复制邀请链接</span></button>
+          <button class="plain cancel">取消邀请</button>
+        </section>
+
+        <section id="paired" hidden>
+          <div class="loader" aria-hidden="true"></div>
+          <h1>等待对方确认</h1>
+          <p>手机已连接。请和对方核对你的名字，由对方选择协助权限并确认共享屏幕。</p>
+          <button class="secondary cancel">取消协助</button>
+        </section>
+
+        <section id="ended" hidden>
+          <h1>协助已结束</h1>
+          <p id="reason"></p>
+          <button id="reset" class="primary">重新发起协助</button>
+        </section>
+
+        <section id="join" hidden>
+          <h1>接受手机协助</h1>
+          <p>请确认邀请来自你信任的人。打开应用后，点「下一步」核对对方身份，再决定是否共享屏幕。</p>
+          <a id="open" class="primary">打开星巡手机协助 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <details>
+            <summary>没有打开应用？</summary>
+            <p>请先安装星巡手机协助，复制链接后在应用中点「粘贴邀请链接」。也可以手动输入以下内容。</p>
+            <button class="secondary copy-link"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span>复制邀请链接</span></button>
+            <input id="fallback-link" readonly aria-label="邀请链接" hidden>
+            <dl>
+              <dt>协助地址</dt><dd id="address"></dd>
+              <dt>邀请码</dt><dd id="manual-code"></dd>
+            </dl>
+          </details>
+        </section>
+        <section id="invalid" hidden>
+          <h1>无法打开邀请</h1>
+          <p>请确认使用完整的 HTTPS 邀请链接，或联系对方重新发送。</p>
+        </section>
+      </div>
+    </div>
+    <p class="privacy"><svg class="icon" aria-hidden="true"><use href="#shield"/></svg>双方都能随时结束协助，服务端不保存画面</p>
+  </main>
+
+  <main id="live" hidden>
+    <div id="stage">
+      <canvas id="screen" aria-label="对方共享的手机屏幕"></canvas>
+      <span id="marker" hidden></span>
+      <p id="waiting" role="status"></p>
+    </div>
+    <div class="toolbar">
+      <span id="hint" role="status"></span>
+      <div id="tools">
+        <button id="point" aria-pressed="false">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>指引
+        </button>
+        <button id="control" aria-pressed="false">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 3 17 8-8 2-3 8Z"/></svg>操作
+        </button>
+        <button id="back">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18"/></svg>返回
+        </button>
+        <button id="home">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10H3Z"/><path d="M10 20v-6h4v6"/></svg>主页
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="guide" aria-labelledby="guide-title">
+    <form method="dialog"><button aria-label="关闭" class="plain"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
+    <h2 id="guide-title">如何发起协助</h2>
+    <ol>
+      <li>填写名字和管理员提供的协助密钥。请勿发送密钥，也不要使用运维服务器的连接密钥。</li>
+      <li>把邀请链接发给对方。链接只可使用一次，5 分钟内有效。对方须先安装星巡手机协助。</li>
+      <li>等对方确认共享后，你就能看到手机画面。根据授权，你还可以点击指引位置，或直接操作手机。</li>
+    </ol>
+    <p>请通过电话或语音保持联系。遇到密码、验证码或支付页面时，请先结束协助。每次连接最长 30 分钟。</p>
+  </dialog>
+</body>
+</html>
