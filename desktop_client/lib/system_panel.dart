@@ -7,6 +7,7 @@ enum _SettingsPage {
   appearance('外观', Icons.desktop_mac_rounded, Color(0xff258aff)),
   mcp('MCP 接入', Icons.link_rounded, Color(0xff00a992)),
   cinema('影院协同', Icons.movie_filter_rounded, Color(0xffd9741c)),
+  lan('异地组网', Icons.hub_rounded, Color(0xff05877b)),
   ports('SSH 与端口', Icons.terminal_rounded, Color(0xff41414a)),
   mappings('端口映射', Icons.swap_horiz_rounded, Color(0xff087af0)),
   about('关于', Icons.info_outline_rounded, Color(0xff8171dc));
@@ -24,6 +25,7 @@ class _SystemPanel extends StatefulWidget {
     super.key,
     required this.initial,
     required this.localMcp,
+    required this.onLanSsh,
     required this.active,
     required this.servers,
     required this.api,
@@ -32,6 +34,7 @@ class _SystemPanel extends StatefulWidget {
 
   final _SettingsPage initial;
   final _LocalMcpController localMcp;
+  final ValueChanged<String> onLanSsh;
   final ServerProfile? active;
   final List<ServerProfile> servers;
   final ServerApi? api;
@@ -166,6 +169,7 @@ class _SystemPanelState extends State<_SystemPanel> {
     _SettingsPage.about => const _AboutContent(),
     _SettingsPage.mcp => _mcp(),
     _SettingsPage.cinema => _CinemaSettings(api: widget.api),
+    _SettingsPage.lan => _LanPanel(onSsh: widget.onLanSsh),
     _SettingsPage.mappings => _MappingPage(
       widget.api!.portMappings,
       key: ObjectKey(widget.api),
@@ -477,6 +481,7 @@ class _SettingsNavigation extends StatelessWidget {
                 heading('偏好设置'),
                 item(_SettingsPage.general),
                 item(_SettingsPage.appearance),
+                item(_SettingsPage.lan),
                 item(_SettingsPage.about),
                 heading('服务器'),
                 item(_SettingsPage.mcp),

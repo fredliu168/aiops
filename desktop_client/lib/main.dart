@@ -83,6 +83,7 @@ import 'archive_tool.dart';
 import 'excel_file.dart';
 import 'load_monitor.dart';
 import 'local_mcp.dart';
+import 'lan_client.dart';
 import 'media_stream.dart';
 import 'music_player.dart';
 import 'network_monitor.dart';
@@ -125,6 +126,7 @@ part 'account.dart';
 part 'mcp_panel.dart';
 part 'local_mcp_controller.dart';
 part 'local_mcp_panel.dart';
+part 'lan_panel.dart';
 part 'system_panel.dart';
 part 'desktop_layout.dart';
 part 'dock_apps.dart';
@@ -863,13 +865,14 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _openSsh(int index, {bool edit = false}) async {
+  Future<void> _openSsh(int index, {bool edit = false, String? host}) async {
     if (_connectingId != null) return;
     final api = await showDialog<_SshWorkspace>(
       context: context,
       barrierDismissible: false,
       builder: (_) => SshDialog(
         initialIndex: index,
+        initialHost: host,
         connectOnOpen: !edit && index >= 0 && _sshProfiles[index].hasPassword,
         onSaved: (rows) {
           if (!mounted) return;
@@ -1153,6 +1156,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         key: ObjectKey(_api),
         initial: initial,
         localMcp: _localMcp,
+        onLanSsh: (host) => _openSsh(-1, host: host),
         active: _activeServer,
         servers: _servers,
         api: _api,

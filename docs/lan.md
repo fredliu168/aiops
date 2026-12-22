@@ -1,0 +1,75 @@
+# 星巡异地组网（双机测试版）
+
+两台电脑各运行一个星巡组网进程，获得一对虚拟 IPv4。系统应用可按地址使用 SSH、文件共享或远程桌面。桌面端在「系统设置 → 异地组网」中管理本机进程，断开星巡运维服务器或退出桌面界面不会终止组网。关闭网卡进程才会释放虚拟接口。
+
+默认只在两台电脑之间建立一条三层隧道，使用 `10.231.247.0/30`，A 为 `10.231.247.1`，B 为 `10.231.247.2`。不改变默认网关或 DNS，不发布办公室内其他设备的网段，不转发二层广播或自动发现。启用前确认两地现有 LAN、VPN 及静态路由均未占用此段。现阶段每个中转实例仅支持一对设备。
+
+**只配对相互信任的电脑。** 组网进程检查内层源、目的地址和 IPv4 长度，但没有按应用或端口限制访问。使用操作系统防火墙限制虚拟接口可达的服务，并保留 SSH 身份验证、SMB 共享权限和远程桌面登录。请勿将办公服务端口直接开放给公网。该版本尚未经过独立安全审计。
+
+## 预编译工具包
+
+两台 Apple Silicon Mac 与一台 Linux x86_64 主机可使用工具包中的 `prepare-macs.sh`。先核对三台机器、SSH 主机指纹和目标地址，确保两条 SSH 连接已在当前用户下受信任。服务器安全组和防火墙放行 TCP、UDP 27966。UDP 用于获知公网映射，实际直连使用两台电脑各自的 UDP 端口。
+
+在本机解压目录执行以下命令，以实际主机和 Mac 的 SSH 端口替换示例值。
+
+```sh
+bash prepare-macs.sh ubuntu@203.0.113.10 fred@127.0.0.1 51234
+ssh -t ubuntu@203.0.113.10 'cd ~/.xingxun-lan && ./xingxun-lan-linux relay relay.json'
+```
+
+脚本在三台设备的用户主目录下新建 `~/.xingxun-lan`，生成并分发各自的配置和程序。已有目录时停止。脚本不启用常驻服务。第二条命令前台运行中转，请保留窗口。在两台 Mac 上分别执行下列命令，在本机终端完成管理员授权。
+
+```sh
+~/.xingxun-lan/start-mac.command
+```
+
+启动脚本会显示本机控制码。打开新版星巡的「系统设置 → 异地组网」，输入该设备的控制码绑定。按 Control+C 停止对应的前台进程。可用 `~/.xingxun-lan/xingxun-lan panel-key ~/.xingxun-lan/node.json` 在本机再次查看控制码。控制码只用于操作本机进程，不要把组网配置、星巡运维密钥或 SSH 密码填到该输入框。
+
+## 从源码构建及手工配对
+
+[组网程序](../lan/) 有独立的 Cargo 清单和锁文件。分别在各目标平台使用 Rust 2024 工具链构建。Linux 中转可加 `--no-default-features` 省略网卡支持。桌面 UI 按[桌面构建指南](desktop-builds.md)构建。
+
+```sh
+cargo build --release --locked --manifest-path lan/Cargo.toml
+```
+
+将对应平台的 `lan/target/release/xingxun-lan` 放到各自的私有目录，以下命令在该目录执行。只在可信电脑上初始化一次。最后一个参数为可选的 /30 私有网段首个可用地址。
+
+```sh
+./xingxun-lan init 203.0.113.10:27966 "$HOME/office-pair" 10.231.247.1
+```
+
+使用已验证的 SSH 安全分发文件。Unix 下目录权限为 700，配置文件权限为 600。保持密钥和配置在版本库外。
+
+| 设备 | 仅需的文件 | 启动方式 |
+| --- | --- | --- |
+| 公网服务器 | `relay.json` | `./xingxun-lan relay relay.json` |
+| A | `a.json` | `sudo ./xingxun-lan node a.json` |
+| B | `b.json` | `sudo ./xingxun-lan node b.json` |
+
+中转使用普通用户权限，无需网卡或运维密钥。macOS 和 Linux 节点通过 sudo 创建虚拟网卡后切换回原用户。Linux 需要可用的 `/dev/net/tun`。仅在已授权设备上运行。Windows 系统网卡尚未实机验证。
+
+通过 `./xingxun-lan panel-key a.json` 或 `./xingxun-lan panel-key b.json` 获取本机控制码。桌面端验证后写入本机安全存储。控制接口仅监听 `127.0.0.1:27967`，使用一次性随机挑战和 HMAC-SHA256 对请求、响应进行认证。不要转发此端口。遗失设备或配置泄露时应停止中转和旧节点，重新生成整组配置，替换三个角色的密钥，并在桌面端忘记旧控制码。
+
+## 连接路径和验收
+
+1. 需要先排查网络时，在两台电脑的节点均未运行时，将各自命令中的 `node` 换成 `probe`，省略 sudo，在约 30 秒内先后启动。预编译脚本准备的配置名统一为 `node.json`。探测使用 1280 字节随机回显，不创建网卡。两端均可追加 `--relay-only` 进行对照测试。
+2. 查看 `direct_replies` 和 `relay_replies`。前几个包可能先走服务器。仅 `public_candidate` 为真只表示收到了对端映射地址。实际通过 UDP 验证后才显示直连。`same_lan` 为真表示使用了本地子网地址。若始终中转，请检查双方的 UDP 出站及回包策略、已有 VPN 的路由和 NAT 类型。公网服务器端口可达无法保证两端可以互相直连。
+3. 两端启动 `node` 后，在 A 执行 `ping 10.231.247.2`，B 执行 `ping 10.231.247.1`。若系统防火墙禁用 ICMP，可直接连接已授权的 SSH 或 SMB。点击星巡「连接 SSH」会预填对端虚拟地址，仍需验证主机指纹。Finder 中可用 `smb://10.231.247.2` 访问 B 已启用的文件共享。原有 HTTPS 端口映射和内置远程桌面的传输链路保持原状。
+4. 「仅使用服务器中转」会重建连接，可能短暂影响现有传输。「暂停组网」停止互访并保留虚拟网卡。「忘记控制码」仅删除本机界面绑定。暂停和手动选路仅在当前进程内生效。
+
+### 协议边界
+
+星巡实现配对、协调、候选地址交换、UDP 探测和自动切换。通过 [tun-rs](https://docs.rs/tun-rs/latest/tun_rs/) 操作系统虚拟网卡，通过 [snow](https://docs.rs/snow/latest/snow/) 实现 Noise 会话。每台设备使用独立的中转登录密钥，端到端会话使用另一把仅两台电脑共享的随机密钥。两层会话均使用 `Noise_NNpsk0_25519_ChaChaPoly_SHA256`。重连时重新握手。消息使用独立方向的密钥、区分路径的序号及防重放窗口。
+
+TCP 控制连接负责认证、交换单次 UDP 地址登记凭据及转发端到端密文。服务器可获知连接地址、时序和中转流量大小。设备还通过端到端加密通道交换有限的本地地址。节点每秒检查路径，收到有效回包后可转为直连，约 5 秒未获直连确认会回落到 TCP 中转。切换期间可能丢包。直连时控制连接和少量探测仍经过服务器，服务器离线会导致会话重建。本版依赖该协调服务在线。
+
+## 开发验证
+
+```sh
+cargo test --locked --manifest-path lan/Cargo.toml
+cargo clippy --locked --manifest-path lan/Cargo.toml --all-targets -- -D warnings
+(cd desktop_client && flutter test --no-pub test/lan_client_test.dart test/settings_navigation_test.dart test/port_mappings_test.dart)
+```
+
+Linux 上可用 `sudo bash lan/tests/netns.sh lan/target/release/xingxun-lan` 测试虚拟网卡，需要 unshare、nsenter、ip、ping、Python 3 和 TUN。该测试在临时网络命名空间中验证直连、1 MiB TCP 数据、断路自动中转、恢复直连、暂停和强制中转。

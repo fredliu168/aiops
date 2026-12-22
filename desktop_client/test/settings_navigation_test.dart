@@ -117,6 +117,19 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }, variant: platforms);
 
+  testWidgets('无需连接运维服务器即可绑定本机组网进程', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await _launch(tester);
+    await _select(tester, find.byTooltip('桌面与外观'));
+    await _select(tester, find.byKey(const ValueKey('settings-lan')));
+    expect(find.text('本机控制码'), findsOneWidget);
+    await _select(tester, find.text('绑定本机'));
+    expect(find.text('请输入 64 位十六进制控制码'), findsOneWidget);
+    await _select(tester, appearance);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  }, variant: platforms);
+
   testWidgets('独立端口映射页管理多条规则，不触发 SSH 查询', (tester) async {
     final api = _SettingsApi(online: true);
     FlutterSecureStorage.setMockInitialValues({'server-key-local': 'test'});

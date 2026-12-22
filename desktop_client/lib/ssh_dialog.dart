@@ -4,10 +4,12 @@ class SshDialog extends StatefulWidget {
   const SshDialog({
     super.key,
     this.initialIndex,
+    this.initialHost,
     this.onSaved,
     this.connectOnOpen = false,
   });
   final int? initialIndex;
+  final String? initialHost;
   final bool connectOnOpen;
   final ValueChanged<List<SshProfile>>? onSaved;
   @override
@@ -49,8 +51,9 @@ class _SshDialogState extends State<SshDialog> {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       profiles = SshProfile._load(prefs);
-      final index = widget.initialIndex ?? 0;
+      final index = widget.initialHost != null ? -1 : widget.initialIndex ?? 0;
       select(index < profiles.length ? index : -1);
+      if (widget.initialHost != null) host.text = widget.initialHost!;
       if (automatic && canReuse) {
         final secret = await savedPassword();
         if (active && secret != null) {
