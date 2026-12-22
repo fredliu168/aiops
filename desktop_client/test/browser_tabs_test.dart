@@ -97,6 +97,35 @@ TextEditingController _controller(WidgetTester tester) =>
     tester.widget<TextField>(_address).controller!;
 
 void main() {
+  testWidgets('网页下载跨标签显示，区分未知大小、保存完成和失败', (tester) async {
+    await _open(tester, size: const Size(420, 320));
+    Future<void> progress(String id, int bytes, int total, String state) =>
+        _native(tester, 'download', 999, {
+          'id': id,
+          'name': 'archive.zip',
+          'received': bytes,
+          'total': total,
+          'state': state,
+        });
+    await progress('a', 256, 1024, 'running');
+    expect(find.textContaining('25%'), findsOneWidget);
+    await progress('a', 512, 1024, 'running');
+    expect(find.textContaining('50%'), findsOneWidget);
+    await tester.tap(_add);
+    await tester.pump();
+    await progress('b', 128, -1, 'running');
+    expect(find.text('archive.zip'), findsNWidgets(2));
+    expect(find.textContaining('128 B'), findsOneWidget);
+    expect(find.textContaining('50%'), findsOneWidget);
+    await progress('a', 1024, 1024, 'done');
+    await progress('b', 128, -1, 'failed');
+    expect(find.textContaining('已保存'), findsOneWidget);
+    expect(find.text('下载失败'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 7));
+    expect(find.byKey(const Key('browser-downloads')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   final platforms = TargetPlatformVariant({
     TargetPlatform.macOS,
     TargetPlatform.windows,

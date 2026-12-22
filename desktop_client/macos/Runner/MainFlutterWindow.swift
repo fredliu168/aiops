@@ -634,11 +634,11 @@ private final class LocalBrowserTab: NSObject, WKNavigationDelegate, WKUIDelegat
   }
 
   func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-    BrowserDownloads.shared.start(download)
+    BrowserDownloads.shared.start(download, channel: owner?.channel)
   }
 
   func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-    BrowserDownloads.shared.start(download)
+    BrowserDownloads.shared.start(download, channel: owner?.channel)
   }
 
   private static let allowedSchemes = ["http", "https", "about", "data", "blob"]
@@ -663,14 +663,62 @@ private final class BrowserDownloads: NSObject, WKDownloadDelegate {
     let folder: URL
     let target: URL
     let replacing: Bool
+    let expected: Int64
+    var received: Int64 = -1
+    var total: Int64 = -1
     var partial: URL { folder.appendingPathComponent("attachment") }
   }
   private var active = Set<WKDownload>()
   private var transfers = [WKDownload: Transfer]()
 
-  func start(_ download: WKDownload) {
+  private var channels = [WKDownload: FlutterMethodChannel]()
+  private var ticker: Timer?
+
+  func start(_ download: WKDownload, channel: FlutterMethodChannel?) {
+    channels[download] = channel
     active.insert(download)
     download.delegate = self
+  }
+
+  // Sample all transfers together. WebKit can update Progress much faster
+  // than the UI needs, and some responses never report a content length.
+  private func startProgress() {
+    updateProgress()
+    guard ticker == nil else { return }
+    let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+      DispatchQueue.main.async { self?.updateProgress() }
+    }
+    ticker = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private func updateProgress() {
+    for (download, var transfer) in transfers {
+      let progress = download.progress
+      let total = progress.totalUnitCount > 0 ? progress.totalUnitCount : transfer.expected
+      let received = max(0, progress.completedUnitCount)
+      guard received != transfer.received || total != transfer.total else { continue }
+      transfer.received = received
+      transfer.total = total
+      transfers[download] = transfer
+      report(download, transfer, "running")
+    }
+  }
+
+  private func report(_ download: WKDownload, _ transfer: Transfer, _ state: String) {
+    channels[download]?.invokeMethod("download", arguments: [
+      "id": transfer.folder.lastPathComponent, "name": transfer.target.lastPathComponent,
+      "received": transfer.received, "total": transfer.total, "state": state
+    ])
+  }
+
+  private func releaseDownload(_ download: WKDownload) {
+    active.remove(download)
+    channels.removeValue(forKey: download)
+    if transfers.isEmpty {
+      ticker?.invalidate()
+      ticker = nil
+    }
   }
 
   func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
@@ -683,7 +731,7 @@ private final class BrowserDownloads: NSObject, WKDownloadDelegate {
     panel.nameFieldStringValue = ["", ".", "..", "/"].contains(name) ? "附件" : name
     panel.begin { result in
       guard result == .OK, let target = panel.url, self.active.contains(download) else {
-        self.active.remove(download)
+        self.releaseDownload(download)
         completionHandler(nil)
         return
       }
@@ -694,11 +742,13 @@ private final class BrowserDownloads: NSObject, WKDownloadDelegate {
       do {
         try fm.createDirectory(at: folder, withIntermediateDirectories: false,
                                attributes: [.posixPermissions: 0o700])
-        let transfer = Transfer(folder: folder, target: target, replacing: fm.fileExists(atPath: target.path))
+        let transfer = Transfer(folder: folder, target: target, replacing: fm.fileExists(atPath: target.path),
+                                expected: response.expectedContentLength)
         self.transfers[download] = transfer
+        self.startProgress()
         completionHandler(transfer.partial)
       } catch {
-        self.active.remove(download)
+        self.releaseDownload(download)
         completionHandler(nil)
         self.showFailure(error)
       }
@@ -706,22 +756,30 @@ private final class BrowserDownloads: NSObject, WKDownloadDelegate {
   }
 
   func downloadDidFinish(_ download: WKDownload) {
-    active.remove(download)
-    guard let transfer = transfers.removeValue(forKey: download) else { return }
+    defer { releaseDownload(download) }
+    guard var transfer = transfers.removeValue(forKey: download) else { return }
     let fm = FileManager.default
     defer { try? fm.removeItem(at: transfer.folder) }
     do {
+      let size = (try? fm.attributesOfItem(atPath: transfer.partial.path)[.size] as? NSNumber)?.int64Value
+      transfer.received = size ?? download.progress.completedUnitCount
       if transfer.replacing {
         _ = try fm.replaceItemAt(transfer.target, withItemAt: transfer.partial)
       } else {
         try fm.moveItem(at: transfer.partial, to: transfer.target)
       }
-    } catch { showFailure(error) }
+      report(download, transfer, "done")
+    } catch {
+      report(download, transfer, "failed")
+      showFailure(error)
+    }
   }
 
   func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-    guard active.remove(download) != nil else { return }
+    guard active.contains(download) else { return }
+    defer { releaseDownload(download) }
     if let transfer = transfers.removeValue(forKey: download) {
+      report(download, transfer, (error as NSError).code == NSURLErrorCancelled ? "cancelled" : "failed")
       try? FileManager.default.removeItem(at: transfer.folder)
     }
     if (error as NSError).code != NSURLErrorCancelled { showFailure(error) }

@@ -643,6 +643,7 @@ class BrowserPanel extends StatefulWidget {
 }
 
 class _BrowserPanelState extends State<BrowserPanel> {
+  final downloads = _BrowserDownloads();
   final tabs = [_BrowserTab(0)];
   late _BrowserTab current = tabs.first;
   int nextId = 1;
@@ -706,6 +707,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
 
   @override
   void dispose() {
+    downloads.dispose();
     channel?.setMethodCallHandler(null);
     unawaited(windows?.close());
     unawaited(proxy?.close());
@@ -819,6 +821,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
   Future<dynamic> _receive(MethodCall call) async {
     if (!mounted || call.arguments is! Map) return null;
     final event = call.arguments as Map;
+    if (call.method == 'download') {
+      downloads.update(event);
+      return null;
+    }
     final id = event['tabId'];
     if (id is! int) return null;
     final tab = tabs.where((item) => item.id == id).firstOrNull;
@@ -1219,11 +1225,172 @@ class _BrowserPanelState extends State<BrowserPanel> {
             onNew: _newTab,
           ),
           Expanded(child: _viewport()),
+          ListenableBuilder(
+            listenable: downloads,
+            builder: (context, _) => downloads.buildShelf(context),
+          ),
           _statusBar(),
         ],
       ),
     ),
   );
+}
+
+typedef _WebDownload = ({String name, int received, int total, String state});
+
+/// Download identity belongs to the browser window, independent of its tabs.
+class _BrowserDownloads extends ChangeNotifier {
+  final _items = <String, _WebDownload>{};
+  final _expiry = <String, Timer>{};
+
+  void update(Map event) {
+    final id = event['id'];
+    final name = event['name'];
+    final state = event['state'];
+    final received = event['received'];
+    final total = event['total'];
+    if (id is! String ||
+        name is! String ||
+        state is! String ||
+        received is! int ||
+        total is! int) {
+      return;
+    }
+    _expiry.remove(id)?.cancel();
+    _items[id] = (
+      name: name,
+      received: max(0, received),
+      total: total,
+      state: state,
+    );
+    if (state != 'running') {
+      _expiry[id] = Timer(const Duration(seconds: 6), () {
+        _items.remove(id);
+        _expiry.remove(id);
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    for (final timer in _expiry.values) {
+      timer.cancel();
+    }
+    super.dispose();
+  }
+
+  Widget buildShelf(BuildContext context) {
+    if (_items.isEmpty) return const SizedBox.shrink();
+    final en = _english(context);
+    final theme = Theme.of(context);
+    final items = _items.entries.toList().reversed.toList();
+    return Container(
+      key: const Key('browser-downloads'),
+      height: 52.0 * min(2, items.length),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(top: BorderSide(color: theme.dividerColor)),
+      ),
+      child: ListView.builder(
+        primary: false,
+        itemExtent: 51,
+        itemCount: items.length,
+        itemBuilder: (context, index) {
+          final entry = items[index];
+          final item = entry.value;
+          final done = item.state == 'done';
+          final running = item.state == 'running';
+          final fraction = item.total > 0
+              ? (item.received / item.total).clamp(0.0, 1.0)
+              : null;
+          final amount = _formatSize(item.received);
+          final detail = switch (item.state) {
+            'done' => en ? 'Saved · $amount' : '已保存 · $amount',
+            'failed' => en ? 'Download failed' : '下载失败',
+            'cancelled' => en ? 'Cancelled' : '已取消',
+            _ =>
+              fraction == null
+                  ? (en ? 'Downloaded $amount' : '已下载 $amount')
+                  : '$amount / ${_formatSize(item.total)}   ${min(99, (fraction * 100).floor())}%',
+          };
+          final color = running
+              ? theme.colorScheme.primary
+              : done
+              ? Colors.teal
+              : theme.colorScheme.error;
+          return Padding(
+            key: ValueKey('web-download-${entry.key}'),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                Icon(
+                  running
+                      ? Icons.download_rounded
+                      : done
+                      ? Icons.check_circle_outline
+                      : Icons.info_outline,
+                  color: color,
+                  size: 19,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  detail,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      LinearProgressIndicator(
+                        value: running
+                            ? fraction
+                            : done
+                            ? 1
+                            : 0,
+                        minHeight: 3,
+                        color: color,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 String browserUrlFrom(String value) {
