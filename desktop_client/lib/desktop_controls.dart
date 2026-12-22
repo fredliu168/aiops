@@ -8,7 +8,7 @@ Widget _desktopControls(
   bool onDark = false,
 }) => DesktopControls(
   settings: session.protocol.native ? session._settings : null,
-  onApply: session.changeMacSettings,
+  onApply: session.changeNativeSettings,
   onFiles: session.native?.fileClipboard == true
       ? (upload) => session.native?.transferFiles(upload: upload)
       : null,
@@ -30,8 +30,8 @@ class DesktopControls extends StatelessWidget {
     this.onDark = false,
   });
   final ValueChanged<bool>? onFiles;
-  final MacDesktopSettings? settings;
-  final Future<void> Function(MacDesktopSettings) onApply;
+  final NativeDesktopSettings? settings;
+  final Future<void> Function(NativeDesktopSettings) onApply;
   final bool fullscreen, onDark;
   final VoidCallback onToggle, onExit;
 
@@ -39,7 +39,7 @@ class DesktopControls extends StatelessWidget {
     final box = context.findRenderObject() as RenderBox;
     final anchor = box.localToGlobal(box.size.bottomRight(Offset.zero));
     final initial = settings;
-    var resolution = _macDesktopResolutions.indexWhere(
+    var resolution = _nativeDesktopResolutions.indexWhere(
       (r) => r.width == initial?.width && r.height == initial?.height,
     );
     var fps = initial?.fps;
@@ -63,10 +63,10 @@ class DesktopControls extends StatelessWidget {
           final compact = !right && left < subWidth + 8;
           final preset = resolution < 0
               ? null
-              : _macDesktopResolutions[resolution];
+              : _nativeDesktopResolutions[resolution];
           final selected = preset == null || fps == null
               ? null
-              : MacDesktopSettings(
+              : NativeDesktopSettings(
                   width: preset.width,
                   height: preset.height,
                   fps: fps!,
@@ -361,10 +361,10 @@ class DesktopControls extends StatelessWidget {
                       divider,
                     ],
                     if (page == res)
-                      for (final (i, r) in _macDesktopResolutions.indexed)
+                      for (final (i, r) in _nativeDesktopResolutions.indexed)
                         row(
                           null,
-                          _macResolutionLabel(r, en),
+                          _resolutionLabel(r, en),
                           () => update(() {
                             resolution = i;
                             page = null;
@@ -372,7 +372,7 @@ class DesktopControls extends StatelessWidget {
                           checked: i == resolution,
                         ),
                     if (page == rate)
-                      for (final value in _macDesktopFpsOptions.reversed)
+                      for (final value in _nativeDesktopFpsOptions.reversed)
                         row(
                           null,
                           '$value FPS',

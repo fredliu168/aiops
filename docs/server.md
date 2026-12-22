@@ -88,6 +88,10 @@ instance="$HOME/.local/share/xingxun"
 
 长期运行时，把上述环境变量和可执行文件的绝对路径交给服务管理器。仓库中的 [deploy/start.sh](../deploy/start.sh) 使用特定机器的主目录、端口和安装布局，复用前先核对这些设置。
 
+### 在 Windows 上运行远程桌面服务
+
+Windows 构建提供原生桌面控制和本机 RDP 转发。请按 [Windows 部署指南](windows-desktop.md) 在已登录的用户桌面运行。下文的文件工作区、数据库和 Linux 运维功能不适用于该构建。
+
 ### 在 macOS 上运行并原生控制系统桌面
 
 要使用客户端的「MAC」远程桌面，需要把星巡服务端直接运行在要控制的 Mac 上（macOS 14 及以上），不能使用 Linux 容器。在 Mac 上安装 Rust 工具链和 Xcode Command Line Tools（提供 `swiftc`），然后在仓库根目录按上文直接运行二进制的方式启动服务。首次构建会用 `swiftc` 编译并内嵌一个原生桌面辅助程序，不需要另外安装桌面客户端或开启「屏幕共享」、VNC、RDP。
@@ -129,7 +133,7 @@ instance="$HOME/.local/share/xingxun"
 | `POST /v1/challenge`、`POST /v1/call` | 原样转发 JSON 请求与响应 |
 | `POST /history/v1/challenge`、`POST /history/v1/call` | 保留历史记录接口 |
 | `POST /v1/data` | 保留 `Authorization`、`X-Offset`、`X-Probe`、视频相关请求头和二进制响应 |
-| `GET /v1/term`、`GET /v1/browser-proxy`、`GET /v1/mac-desktop` | 透传 WebSocket Upgrade、原始查询参数、Host 和 Origin，允许长连接 |
+| `GET /v1/term`、`GET /v1/browser-proxy`、`GET /v1/mac-desktop`、`GET /v1/windows-desktop` | 透传 WebSocket Upgrade、原始查询参数、Host 和 Origin，允许长连接 |
 | `POST /v1/playground` | 关闭代理响应缓冲，让客户端逐段显示回复 |
 | `/mcp` | 使用 MCP 时开放，保留认证头，避免把密钥写入日志 |
 

@@ -14,6 +14,11 @@ const TTL: Duration = Duration::from_secs(30);
 const PROTOCOL: &str = "tcp.aesgcm.v1";
 
 fn validate_target(host: &str, port: u16) -> io::Result<()> {
+    // The Windows desktop host only offers the local RDP service. Both
+    // legacy tickets and v2 first frames must pass the same restriction.
+    if cfg!(windows) && (host != "127.0.0.1" || port != 3389) {
+        return Err(io::Error::other("Windows 桌面服务仅允许转发本机 RDP 端口 3389"));
+    }
     if host.is_empty()
         || host.len() > 253
         || port == 0
@@ -109,8 +114,8 @@ pub(super) async fn connect(
     };
     let mut salt = [0; 32];
     hex::decode_to_slice(ticket, &mut salt).expect("issued ticket");
-    let mut outgoing = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/proxy/s2c");
-    let mut incoming = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/proxy/c2s");
+    let mut outgoing = channel::Channel::new(&app.secret, &salt, b"api-ssh/v1/proxy/s2c");
+    let mut incoming = channel::Channel::new(&app.secret, &salt, b"api-ssh/v1/proxy/c2s");
     ws.protocols([protocol]).max_message_size(1024*1024).on_upgrade(move |mut ws| async move {
         let _slot = slot;
         // A batch ticket has no destination until its authenticated first frame.
@@ -169,6 +174,12 @@ mod tests {
     use super::*;
     #[test]
     fn validates_targets() {
+        assert!(ticket("127.0.0.1".into(), 3389).is_ok());
+        if cfg!(windows) {
+            assert!(ticket("127.0.0.1".into(), 22).is_err());
+            assert!(ticket("example.com".into(), 3389).is_err());
+            return;
+        }
         assert!(ticket("example.com".into(), 443).is_ok());
         assert!(ticket("::1".into(), 80).is_ok());
         for host in ["", "host/path", "host@evil", "host\r\n"] {

@@ -7,214 +7,16 @@
 
 use super::*;
 
-#[cfg(target_os = "macos")]
-use std::sync::LazyLock;
-
+use crate::native_desktop::*;
 #[cfg(target_os = "macos")]
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdin},
-    sync::{Semaphore, mpsc, watch},
+    sync::{mpsc, watch},
 };
 
 #[cfg(target_os = "macos")]
-const PROTOCOL: &str = "macdesktop.aesgcm.v1";
-#[cfg(target_os = "macos")]
-const TICKET_TTL: Duration = Duration::from_secs(30);
-#[cfg(target_os = "macos")]
-const SESSION_LIMIT: Duration = Duration::from_secs(3600);
-#[cfg(target_os = "macos")]
 const MAX_HELPER_FRAME: usize = 16 * 1024 * 1024;
-
-/// Capture size and frame pacing requested by one client session.
-///
-/// A zero width or height means "do not cap this axis": the helper then uses
-/// the display's native pixel dimensions while preserving its aspect ratio.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VideoCodec {
-    Jpeg,
-    H264,
-}
-
-impl VideoCodec {
-    fn parse(value: Option<&str>) -> io::Result<Self> {
-        match value.unwrap_or("jpeg") {
-            "jpeg" => Ok(Self::Jpeg),
-            "h264" => Ok(Self::H264),
-            _ => Err(io::Error::other("不支持的画面编码")),
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Jpeg => "jpeg",
-            Self::H264 => "h264",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SessionSettings {
-    width: u32,
-    height: u32,
-    fps: u32,
-    codec: VideoCodec,
-    local_cursor: bool,
-}
-
-impl SessionSettings {
-    fn resolve(
-        width: Option<u32>,
-        height: Option<u32>,
-        fps: Option<u32>,
-        codec: Option<&str>,
-    ) -> io::Result<Self> {
-        let settings = Self {
-            width: width.unwrap_or_else(|| configured("MAC_DESKTOP_MAX_WIDTH", 1440)),
-            height: height.unwrap_or_else(|| configured("MAC_DESKTOP_MAX_HEIGHT", 0)),
-            fps: fps.unwrap_or_else(|| configured("MAC_DESKTOP_FPS", 8)),
-            codec: VideoCodec::parse(codec)?,
-            local_cursor: false,
-        };
-        if (settings.width != 0 && !(320..=7680).contains(&settings.width))
-            || (settings.height != 0 && !(240..=4320).contains(&settings.height))
-            || !(1..=144).contains(&settings.fps)
-        {
-            return Err(io::Error::other("分辨率或刷新率超出范围"));
-        }
-        Ok(settings)
-    }
-}
-
-fn configured(name: &str, default: u32) -> u32 {
-    env::var(name)
-        .ok()
-        .and_then(|value| value.trim().parse().ok())
-        .unwrap_or(default)
-}
-
-#[cfg(target_os = "macos")]
-struct Ticket {
-    created: Instant,
-    settings: SessionSettings,
-}
-
-#[cfg(target_os = "macos")]
-static TICKETS: LazyLock<Mutex<HashMap<String, Ticket>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-#[cfg(target_os = "macos")]
-static SLOTS: Semaphore = Semaphore::const_new(4);
-
-/// Issue a one-time WebSocket ticket for a native Mac desktop session.
-pub(super) fn ticket(
-    width: Option<u32>,
-    height: Option<u32>,
-    fps: Option<u32>,
-    codec: Option<String>,
-    local_cursor: bool,
-) -> io::Result<Value> {
-    #[cfg(not(target_os = "macos"))]
-    let _ = (width, height, fps, codec, local_cursor);
-    #[cfg(target_os = "macos")]
-    {
-        let mut settings = SessionSettings::resolve(width, height, fps, codec.as_deref())?;
-        settings.local_cursor = local_cursor;
-        let mut tickets = TICKETS.lock().unwrap();
-        tickets.retain(|_, ticket| ticket.created.elapsed() < TICKET_TTL);
-        if tickets.len() >= 64 {
-            return Err(io::Error::other("原生 Mac 桌面连接请求过多，请稍后再试"));
-        }
-        let id = random_id();
-        tickets.insert(
-            id.clone(),
-            Ticket {
-                created: Instant::now(),
-                settings,
-            },
-        );
-        Ok(json!({
-            "session": id,
-            "ttl_seconds": TICKET_TTL.as_secs(),
-            "protocol": PROTOCOL,
-            "width": settings.width,
-            "height": settings.height,
-            "fps": settings.fps,
-            "codec": settings.codec.as_str(),
-        }))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err(io::Error::other(
-            "原生 Mac 桌面仅支持在 macOS 上运行的服务端；其他系统请使用 RDP 或 VNC",
-        ))
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(super) async fn connect(
-    State(_app): State<Shared>,
-    Query(_params): Query<HashMap<String, String>>,
-    _headers: HeaderMap,
-    _ws: WebSocketUpgrade,
-) -> Response {
-    StatusCode::NOT_IMPLEMENTED.into_response()
-}
-
-#[cfg(target_os = "macos")]
-pub(super) async fn connect(
-    State(app): State<Shared>,
-    Query(params): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-    ws: WebSocketUpgrade,
-) -> Response {
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let origin = headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if origin != format!("https://{host}") && origin != format!("http://{host}") {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let offered = headers
-        .get(header::SEC_WEBSOCKET_PROTOCOL)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if !offered.split(',').any(|item| item.trim() == PROTOCOL) {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-    let Some(ticket) = params.get("s") else {
-        return StatusCode::GONE.into_response();
-    };
-    let Some(entry) = ({
-        let mut tickets = TICKETS.lock().unwrap();
-        tickets.remove(ticket)
-    }) else {
-        return StatusCode::GONE.into_response();
-    };
-    if entry.created.elapsed() >= TICKET_TTL {
-        return StatusCode::GONE.into_response();
-    }
-    let settings = entry.settings;
-    let Ok(salt) = hex::decode(ticket).and_then(|bytes| {
-        <[u8; 32]>::try_from(bytes).map_err(|_| hex::FromHexError::InvalidStringLength)
-    }) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let Ok(slot) = SLOTS.try_acquire() else {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    };
-    let mut outgoing = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/mac-desktop/s2c");
-    let mut incoming = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/mac-desktop/c2s");
-    ws.protocols([PROTOCOL])
-        .max_message_size(1024 * 1024)
-        .on_upgrade(move |socket| async move {
-            let _slot = slot;
-            bridge(socket, &mut outgoing, &mut incoming, settings).await;
-        })
-}
 
 // ---------------------------------------------------------------------------
 // Input translation (pure logic, unit-tested below)
@@ -485,16 +287,6 @@ impl InputState {
     }
 }
 
-fn error_payload(code: &str, message: &str) -> Vec<u8> {
-    let mut payload = vec![1];
-    payload.extend_from_slice(
-        json!({"t": "error", "code": code, "message": message})
-            .to_string()
-            .as_bytes(),
-    );
-    payload
-}
-
 #[cfg(target_os = "macos")]
 enum HelperEvent {
     Ordered(Vec<u8>),
@@ -502,10 +294,10 @@ enum HelperEvent {
 }
 
 #[cfg(target_os = "macos")]
-async fn bridge(
+pub(super) async fn bridge(
     mut socket: WebSocket,
-    outgoing: &mut terminal::Channel,
-    incoming: &mut terminal::Channel,
+    outgoing: &mut channel::Channel,
+    incoming: &mut channel::Channel,
     settings: SessionSettings,
 ) {
     let mut helper = match spawn_helper(settings).await {
@@ -701,24 +493,6 @@ async fn read_helper(
         }
     }
     let _ = events.send(HelperEvent::Closed).await;
-}
-
-#[cfg(target_os = "macos")]
-async fn send_payload(
-    socket: &mut WebSocket,
-    channel: &mut terminal::Channel,
-    payload: Vec<u8>,
-) -> Result<(), ()> {
-    let sealed = channel.seal(&payload);
-    match tokio::time::timeout(
-        Duration::from_secs(10),
-        socket.send(Message::Binary(sealed.into())),
-    )
-    .await
-    {
-        Ok(Ok(())) => Ok(()),
-        _ => Err(()),
-    }
 }
 
 #[cfg(test)]

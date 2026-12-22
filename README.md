@@ -1,6 +1,6 @@
 # 星巡 AI 智能运维
 
-**测试版** · [桌面安装包](https://github.com/fredliu168/aiops/releases) · [本机快速上手](#本机快速上手) · [Linux 部署](docs/server.md) · [MCP 接入](docs/mcp.md)
+**测试版** · [桌面安装包](https://github.com/fredliu168/aiops/releases) · [本机快速上手](#本机快速上手) · [Linux 部署](docs/server.md) · [Windows 远程桌面](docs/windows-desktop.md) · [MCP 接入](docs/mcp.md)
 
 星巡是一套自托管的服务器运维工具。在 Linux 主机上运行 Rust 服务后，可以从电脑或 iPad 查看负载和网络流量、传输文件、管理 Docker 容器、打开交互终端，也可以让 AI 协助诊断。Apple TV 还能把同一服务上的影片目录变成可浏览的片库。
 
@@ -90,6 +90,10 @@ curl -fsS http://127.0.0.1:8010/health
 4. 点击「连接」后直接在星巡窗口操作远程桌面，顶部可发送 Ctrl + Alt + Del。点击「断开」会关闭会话并释放本机临时端口。星巡不保存桌面密码。
 
 两种协议均内置，无需另装远程桌面程序。每个服务器连接可开启一条临时桌面隧道。本机其他程序也能访问临时端口，请保留桌面服务的登录验证。VNC 支持 RFB 3.3、3.7、3.8 的经典密码认证和无认证模式，使用原始像素传输，高分辨率下带宽占用较大。RDP 支持 TLS 和 NLA，使用星巡地址的主机名校验证书。
+
+### 控制 Windows 桌面
+
+在目标电脑已登录的 Windows 桌面中运行 `xingxun-aiops.exe`，通过 HTTPS 反向代理接入。使用新版星巡桌面客户端添加服务器，登录后直接选择 **Windows** 控制当前主屏幕，或选择 **RDP** 连接本机 3389。原生模式无需开启系统远程桌面，支持键鼠、滚动、全屏和调整画面。Windows 版服务端仅提供远程桌面。密钥、证书和运行步骤见 [Windows 部署与使用指南](docs/windows-desktop.md)。
 
 ### 原生控制 macOS 桌面
 

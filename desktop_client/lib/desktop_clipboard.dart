@@ -123,7 +123,7 @@ class DesktopFileClipboard {
   }
 }
 
-extension _MacClipboard on MacDesktopClient {
+extension _MacClipboard on NativeDesktopClient {
   Future<Map<String, dynamic>> _clipRequest(Map<String, Object> message) async {
     if (_closed || !fileClipboard) throw StateError('远程剪贴板不可用');
     final pending = Completer<Map<String, dynamic>>();

@@ -21,6 +21,10 @@ Pull Request 也执行相同检查。Flutter 固定为已在本机验证的 3.50
 Windows ZIP 包含 EXE、Flutter DLL、插件 DLL、Visual C++ 运行库及 data 目录，须完整解压。
 Windows ARM64 原生构建尚未配置。
 
+### Windows 桌面服务端
+
+[Windows desktop server 工作流](../.github/workflows/windows-desktop.yml) 在 Windows x64 上独立运行 Rust 测试、构建和启动检查。下载 Actions 产物 `xingxun-server-windows-x64-<SHA>`，解压后按 [Windows 远程桌面指南](windows-desktop.md) 配置。包内含 `xingxun-aiops.exe`、校验文件、Caddy 配置和指南。Caddy 程序需另行下载，也可使用已有的 HTTPS 代理。
+
 ### Windows 客户端
 
 完整解压 ZIP，运行 `xingxun_desktop.exe`。从源码启动时，安装 Flutter 和 Visual Studio 的「使用 C++ 的桌面开发」工作负载后，双击仓库根目录的 `start-pc-client.bat`。

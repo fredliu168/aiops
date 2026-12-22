@@ -1,0 +1,63 @@
+name: Windows desktop server
+
+on:
+  push:
+    branches: [main, v1.1, codex/image-browser]
+    paths:
+      - '.github/workflows/windows-desktop.yml'
+      - 'Cargo.*'
+      - 'build.rs'
+      - 'src/**'
+      - 'deploy/windows/**'
+      - 'docs/windows-desktop.md'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-server:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Run Windows server tests
+        run: cargo test --locked
+      - name: Build Windows x64 host
+        run: cargo build --locked --release
+      - name: Check startup and package the desktop host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'desktop-key-test'
+          $env:LISTEN = '127.0.0.1:18010'
+          $exe = 'target/release/xingxun-aiops.exe'
+          $hostProcess = Start-Process -FilePath $exe -PassThru -NoNewWindow
+          try {
+            for ($i = 0; $i -lt 20; $i++) {
+              if ($hostProcess.HasExited) { throw 'Server exited during startup' }
+              try {
+                $health = Invoke-RestMethod 'http://127.0.0.1:18010/health'
+                break
+              } catch {
+                Start-Sleep -Milliseconds 250
+              }
+            }
+            if ($health -ne 'ok') { throw 'Unexpected health response' }
+            $key = Get-Content (Join-Path $env:LOCALAPPDATA 'Xingxun/desktop.key') -Raw
+            if ($key -notmatch '^[a-f0-9]{64}$') { throw 'Missing desktop key' }
+          } finally {
+            if (!$hostProcess.HasExited) { $hostProcess.Kill(); $hostProcess.WaitForExit() }
+          }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item -Path @($exe, 'deploy/windows/Caddyfile', 'docs/windows-desktop.md') -Destination dist
+          Set-Location dist
+          $hash = (Get-FileHash xingxun-aiops.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  xingxun-aiops.exe" | Set-Content -Encoding ascii xingxun-aiops.exe.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: xingxun-server-windows-x64-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

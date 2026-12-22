@@ -70,7 +70,12 @@ Uint8List _h264Frame(int sequence, int width, int height, List<int> unit) {
 
 const _h264Unit = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e];
 
-class _FakeMacServer {
+class _FakeDesktopServer {
+  _FakeDesktopServer({this.windows = false});
+  final bool windows;
+  String get protocol =>
+      windows ? 'windowsdesktop.aesgcm.v1' : 'macdesktop.aesgcm.v1';
+  String get route => windows ? 'windows-desktop' : 'mac-desktop';
   late HttpServer _server;
   final _secret = List<int>.generate(32, (i) => (i * 7 + 3) & 255);
   final _ticketBytes = List<int>.generate(32, (i) => (i * 13 + 9) & 255);
@@ -135,7 +140,7 @@ class _FakeMacServer {
           secretKey: requestKey,
         );
         final operation = jsonDecode(utf8.decode(plain)) as Map;
-        if (operation['op'] != 'macdesktop') {
+        if (operation['op'] != (windows ? 'windowsdesktop' : 'macdesktop')) {
           fail('unexpected operation $operation');
         }
         lastOperation = Map<String, dynamic>.from(operation);
@@ -150,7 +155,7 @@ class _FakeMacServer {
               'ok': {
                 'session': ticket,
                 'ttl_seconds': 30,
-                'protocol': 'macdesktop.aesgcm.v1',
+                'protocol': protocol,
                 'codec': codec,
               },
             }),
@@ -169,27 +174,18 @@ class _FakeMacServer {
         await request.response.close();
         return;
       }
-      if (request.uri.path == '/v1/mac-desktop') {
+      if (request.uri.path == '/v1/$route') {
         expect(request.uri.queryParameters['s'], ticket);
         expect(request.headers.value('origin'), 'http://127.0.0.1:$port');
-        expect(
-          request.headers.value('sec-websocket-protocol'),
-          'macdesktop.aesgcm.v1',
-        );
+        expect(request.headers.value('sec-websocket-protocol'), protocol);
         final ws = await WebSocketTransformer.upgrade(
           request,
           protocolSelector: (protocols) =>
-              protocols.contains('macdesktop.aesgcm.v1')
-              ? 'macdesktop.aesgcm.v1'
-              : null,
+              protocols.contains(protocol) ? protocol : null,
         );
         socket = ws;
-        _c2s = _Channel(
-          await _derive('api-ssh/v1/mac-desktop/c2s', _ticketBytes),
-        );
-        _s2c = _Channel(
-          await _derive('api-ssh/v1/mac-desktop/s2c', _ticketBytes),
-        );
+        _c2s = _Channel(await _derive('api-ssh/v1/$route/c2s', _ticketBytes));
+        _s2c = _Channel(await _derive('api-ssh/v1/$route/s2c', _ticketBytes));
         if (denyScreen) {
           await sendControl({
             't': 'error',
@@ -199,11 +195,12 @@ class _FakeMacServer {
         } else {
           await sendControl({
             't': 'hello',
-            'platform': 'macos',
+            'platform': windows ? 'windows' : 'macos',
             'width': 200,
             'height': 100,
             'codec': helloCodec ?? codec,
-            'accessibility': false,
+            'accessibility': windows,
+            'localCursor': windows,
           });
           await _raw(
             (helloCodec ?? codec) == 'h264'
@@ -264,8 +261,71 @@ void main() {
   // binding replaces HttpClient globally; undo that for this transport test.
   HttpOverrides.global = null;
 
+  test('Windows 原生桌面使用独立票据和 JPEG 通道，发送按键扫描码和绝对坐标', () async {
+    final server = _FakeDesktopServer(windows: true);
+    await server.start();
+    addTearDown(server.close);
+    final api = ServerApi(
+      ServerProfile(
+        id: 'win',
+        name: 'win',
+        origin: 'http://127.0.0.1:${server.port}',
+      ),
+      server.keyHex,
+    );
+    addTearDown(api.close);
+    final client = await NativeDesktopClient.connect(
+      api,
+      platform: DesktopProtocol.windows,
+      settings: const NativeDesktopSettings(width: 1280, height: 720, fps: 15),
+    );
+    addTearDown(client.close);
+    expect(server.lastOperation, {
+      'op': 'windowsdesktop',
+      'width': 1280,
+      'height': 720,
+      'fps': 15,
+      'local_cursor': true,
+    });
+    expect(client.localCursor, isTrue);
+    expect(client.usesH264, isFalse);
+    expect(client.fileClipboard, isFalse);
+    final gotFrame = Completer<Uint8List>();
+    final running = client.run((frame) async => gotFrame.complete(frame));
+    expect(await gotFrame.future.timeout(const Duration(seconds: 5)), [
+      0xff,
+      0xd8,
+      0xff,
+      0xd9,
+    ]);
+    client.pointer(4, 199, 99);
+    client.pointer(0, 0, 0);
+    client.key(0xe01d, true);
+    client.key(0xe01d, false);
+    client.scroll(20, -120, 199, 0);
+    await server.waitForMessages(5);
+    expect(server.received, [
+      {'t': 'pointer', 'x': 1.0, 'y': 1.0, 'b': 2},
+      {'t': 'pointer', 'x': 0.0, 'y': 0.0, 'b': 0},
+      {'t': 'key', 'code': 0xe01d, 'down': true},
+      {'t': 'key', 'code': 0xe01d, 'down': false},
+      {'t': 'scroll', 'x': 1.0, 'y': 0.0, 'dx': -20.0, 'dy': 120.0},
+    ]);
+    await server.sendControl({'t': 'error', 'message': 'Windows 桌面已锁定'});
+    await expectLater(
+      running,
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('Windows 桌面已锁定'),
+        ),
+      ),
+    );
+  });
+
   test('原生 Mac 桌面完成握手、JPEG 帧和键鼠事件的双向加密传输', () async {
-    final server = _FakeMacServer();
+    final server = _FakeDesktopServer();
     await server.start();
     addTearDown(server.close);
     final api = ServerApi(
@@ -347,7 +407,7 @@ void main() {
     }
     expect(const MacDesktopSettings(fps: 145).valid, isFalse);
 
-    final server = _FakeMacServer();
+    final server = _FakeDesktopServer();
     await server.start();
     addTearDown(server.close);
     final api = ServerApi(
@@ -397,7 +457,7 @@ void main() {
       messenger.setMockMessageHandler('simutil/h264/decode', null);
     });
 
-    final server = _FakeMacServer()..codec = 'h264';
+    final server = _FakeDesktopServer()..codec = 'h264';
     await server.start();
     addTearDown(server.close);
     final api = ServerApi(
@@ -451,7 +511,7 @@ void main() {
       messenger.setMockMethodCallHandler(channel, null);
     });
 
-    final server = _FakeMacServer();
+    final server = _FakeDesktopServer();
     await server.start();
     addTearDown(server.close);
     final api = ServerApi(
@@ -496,7 +556,7 @@ void main() {
       messenger.setMockMethodCallHandler(channel, null);
     });
 
-    final server = _FakeMacServer()
+    final server = _FakeDesktopServer()
       ..codec = 'h264'
       ..helloCodec = 'jpeg';
     await server.start();
@@ -529,7 +589,7 @@ void main() {
   });
 
   test('缺少屏幕录制权限时握手错误直接反馈给调用方', () async {
-    final server = _FakeMacServer()..denyScreen = true;
+    final server = _FakeDesktopServer()..denyScreen = true;
     await server.start();
     addTearDown(server.close);
     final api = ServerApi(

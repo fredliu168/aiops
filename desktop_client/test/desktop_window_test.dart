@@ -9,9 +9,9 @@ import 'package:xingxun_desktop/main.dart';
 import 'support/desktop.dart';
 
 class WindowApi extends ServerApi {
-  WindowApi(ServerProfile profile, {this.mac = false})
+  WindowApi(ServerProfile profile, {this.mac = false, this.windows = false})
     : super(profile, '00' * 32);
-  final bool mac;
+  final bool mac, windows;
   @override
   Future<bool> checkHealth() async => true;
 
@@ -24,6 +24,7 @@ class WindowApi extends ServerApi {
       'serverstatus' => <String, dynamic>{
         'host': 'demo',
         if (mac) 'platform': 'macos',
+        if (windows) ...{'platform': 'windows', 'desktopOnly': true},
         'kernel': '6.1',
         'uptime': 60,
         'load': ['0.1', '0.1', '0.1'],
@@ -90,15 +91,19 @@ List<String> visibleDockOrder(WidgetTester tester) {
   return ids;
 }
 
-Future<void> openDesktopWindow(WidgetTester tester, {bool mac = false}) async {
+Future<void> openDesktopWindow(
+  WidgetTester tester, {
+  bool mac = false,
+  bool windows = false,
+}) async {
   tester.view.physicalSize = const Size(1440, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  const profile = ServerProfile(
+  final profile = ServerProfile(
     id: 'test',
     name: '测试服务器',
-    origin: 'http://localhost',
+    origin: windows ? 'https://localhost' : 'http://localhost',
     rememberSecret: true,
   );
   SharedPreferences.setMockInitialValues({
@@ -107,7 +112,9 @@ Future<void> openDesktopWindow(WidgetTester tester, {bool mac = false}) async {
   });
   FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
   await tester.pumpWidget(
-    XingxunDesktopApp(createApi: (profile, _) => WindowApi(profile, mac: mac)),
+    XingxunDesktopApp(
+      createApi: (profile, _) => WindowApi(profile, mac: mac, windows: windows),
+    ),
   );
   await tester.pumpAndSettle();
   await openServersFromDesktop(tester);
@@ -282,6 +289,29 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+  testWidgets('Windows 专用服务端直接打开远程桌面，原生与 RDP 分别显示参数', (tester) async {
+    await openDesktopWindow(tester, windows: true);
+    await tester.pumpAndSettle();
+    expect(frontDesktopSection.value, 'remote-desktop');
+    expect(find.byKey(const Key('dock-remote-desktop')), findsOneWidget);
+    expect(find.byKey(const Key('dock-files')), findsNothing);
+    expect(find.byKey(const Key('dock-shell')), findsNothing);
+    expect(find.text('Windows'), findsOneWidget);
+    expect(find.text('分辨率'), findsOneWidget);
+    expect(find.text('服务器端口'), findsNothing);
+    expect(find.text('VNC'), findsNothing);
+    await tester.tap(find.text('RDP'));
+    await tester.pumpAndSettle();
+    expect(find.text('3389'), findsOneWidget);
+    expect(find.text('RDP 登录密码'), findsOneWidget);
+    await tester.tap(find.text('Windows'));
+    await tester.pumpAndSettle();
+    expect(find.text('RDP 登录密码'), findsNothing);
+    expect(find.text('刷新率'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   testWidgets('Mac server adds remote desktop to Dock', (tester) async {
     await openDesktopWindow(tester, mac: true);
     final remote = find.byKey(const ValueKey('dock-remote-desktop'));

@@ -10,6 +10,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[cfg(unix)]
 use cap_std::fs::{Dir, OpenOptions};
 use hkdf::Hkdf;
 use rand::{RngCore, rngs::OsRng};
@@ -19,37 +20,70 @@ use sha2::Sha256;
 use std::{
     collections::HashMap,
     env, fs,
-    io::{self, Read, Write},
-    path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    io,
     sync::{Arc, Mutex},
-    thread,
     time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::{
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+};
 
-mod authorization;
-mod cinema;
-mod dashboard;
 mod browser_proxy;
+mod channel;
+mod native_desktop;
+#[cfg(any(windows, test))]
+mod windows_desktop;
+
+#[cfg(windows)]
+pub(crate) struct App {
+    secret: [u8; 32],
+    challenges: Mutex<HashMap<String, Instant>>,
+}
+
+#[cfg(unix)]
+mod authorization;
+#[cfg(unix)]
+mod cinema;
+#[cfg(unix)]
+mod dashboard;
+#[cfg(unix)]
 mod external;
+#[cfg(unix)]
 mod mac_desktop;
+#[cfg(unix)]
 mod mcp;
+#[cfg(unix)]
 mod playground;
+#[cfg(unix)]
 mod terminal;
+#[cfg(unix)]
 mod thumbnail;
+#[cfg(unix)]
 mod video;
 
+#[cfg(unix)]
 const MAX_TOTAL: u64 = 10 * 1024 * 1024 * 1024;
+#[cfg(unix)]
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
 /// A single command session is killed after this long.
+#[cfg(unix)]
 const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How much stdout/stderr a single command may return.
+#[cfg(unix)]
 const SHELL_OUTPUT_LIMIT: usize = 1024 * 1024;
 /// How long a browser may take to attach to a freshly opened terminal.
+#[cfg(unix)]
 const TERMINAL_GRACE: Duration = Duration::from_secs(60);
+#[cfg(unix)]
 const TERMINAL_MAX_PENDING: usize = 16;
+#[cfg(unix)]
 const TERMINAL_MAX_LIVE: usize = 4;
 
+#[cfg(unix)]
 pub(crate) struct App {
     pub(crate) db: sqlx::SqlitePool,
     secret: [u8; 32],
@@ -104,7 +138,7 @@ pub(crate) fn cipher(secret: &[u8], challenge: &str, direction: &[u8]) -> Aes256
 }
 
 async fn call(
-    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    axum::extract::OriginalUri(_uri): axum::extract::OriginalUri,
     State(app): State<Shared>,
     Json(msg): Json<Envelope>,
 ) -> Result<Json<Envelope>, StatusCode> {
@@ -127,7 +161,10 @@ async fn call(
     let plain = cipher(&app.secret, &msg.challenge, b"api-ssh/v1/request")
         .decrypt((&iv).into(), data.as_slice())
         .map_err(|_| unauthorized)?;
-    let result: io::Result<Value> = if uri.path() == "/history/v1/call" {
+    #[cfg(windows)]
+    let result = windows_desktop::operate(&plain);
+    #[cfg(unix)]
+    let result: io::Result<Value> = if _uri.path() == "/history/v1/call" {
         journal(&app.db, &plain).await
     } else {
         match serde_json::from_slice::<Operation>(&plain) {
@@ -145,7 +182,7 @@ async fn call(
                 codec,
                 local_cursor,
             }) => {
-                mac_desktop::ticket(width, height, fps, codec, local_cursor)
+                native_desktop::ticket(width, height, fps, codec, local_cursor)
             }
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path, false).await,
@@ -230,6 +267,7 @@ async fn call(
     }))
 }
 
+#[cfg(unix)]
 #[derive(Deserialize, Serialize)]
 struct JournalRecord {
     rid: String,
@@ -242,6 +280,7 @@ struct JournalRecord {
     id: String,
 }
 
+#[cfg(unix)]
 async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
     #[derive(Deserialize)]
     #[serde(tag = "op", rename_all = "lowercase")]
@@ -281,6 +320,7 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
     }
 }
 
+#[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Operation {
@@ -452,6 +492,7 @@ enum Operation {
     McpKeyDelete,
 }
 
+#[cfg(unix)]
 impl Operation {
     /// MCP key administration runs asynchronously against SQLite.
     fn is_mcp_key(&self) -> bool {
@@ -480,6 +521,7 @@ impl Operation {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn validate_path(path: &Path) -> io::Result<()> {
     if path
         .components()
@@ -495,6 +537,7 @@ pub(crate) fn validate_path(path: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+#[cfg(unix)]
 fn write_part(
     root: &Dir,
     path: &Path,
@@ -548,6 +591,7 @@ fn write_part(
     }
     Ok(next)
 }
+#[cfg(unix)]
 #[derive(Clone, Deserialize)]
 #[serde(tag = "direction", rename_all = "lowercase")]
 enum Transfer {
@@ -565,6 +609,7 @@ enum Transfer {
     },
 }
 
+#[cfg(unix)]
 fn validate_home_stream(app: &App, path: &Path) -> io::Result<()> {
     if !app.home_preview || !video::is_media(path) {
         return Err(io::Error::other("需要启用主目录预览并选择支持的媒体文件"));
@@ -573,6 +618,7 @@ fn validate_home_stream(app: &App, path: &Path) -> io::Result<()> {
     thumbnail::check_preview_path(path)
 }
 
+#[cfg(unix)]
 async fn binary(
     State(app): State<Shared>,
     headers: axum::http::HeaderMap,
@@ -712,6 +758,7 @@ async fn binary(
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value> {
     let path = match &op {
         Operation::Browse { url } => {
@@ -1191,13 +1238,16 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
     }
 }
 
+#[cfg(unix)]
 enum TermEvent {
     Data(Vec<u8>),
     Exit(Option<i32>),
 }
 
+#[cfg(unix)]
 struct LiveGuard(Shared);
 
+#[cfg(unix)]
 impl Drop for LiveGuard {
     fn drop(&mut self) {
         let mut live = self.0.live_terminals.lock().unwrap();
@@ -1205,6 +1255,7 @@ impl Drop for LiveGuard {
     }
 }
 
+#[cfg(unix)]
 fn open_terminal(app: &App) -> io::Result<Value> {
     let mut tickets = app.tickets.lock().unwrap();
     tickets.retain(|_, (_, created)| created.elapsed() < TERMINAL_GRACE);
@@ -1218,6 +1269,7 @@ fn open_terminal(app: &App) -> io::Result<Value> {
     Ok(json!({"session": id, "salt": hex::encode(salt)}))
 }
 
+#[cfg(unix)]
 async fn terminal_handler(
     State(app): State<Shared>,
     Query(params): Query<HashMap<String, String>>,
@@ -1258,6 +1310,7 @@ async fn terminal_handler(
         })
 }
 
+#[cfg(unix)]
 fn terminal_shell(configured: Option<&str>, bash_available: bool) -> String {
     configured
         .filter(|path| path.starts_with('/'))
@@ -1272,9 +1325,10 @@ fn terminal_shell(configured: Option<&str>, bash_available: bool) -> String {
         })
 }
 
+#[cfg(unix)]
 async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
-    let mut c2s = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/term/c2s");
-    let mut s2c = terminal::Channel::new(&app.secret, &salt, b"api-ssh/v1/term/s2c");
+    let mut c2s = channel::Channel::new(&app.secret, &salt, b"api-ssh/v1/term/c2s");
+    let mut s2c = channel::Channel::new(&app.secret, &salt, b"api-ssh/v1/term/s2c");
 
     // The first frame must be the encrypted hello; nothing happens before it.
     let hello = match tokio::time::timeout(Duration::from_secs(15), socket.recv()).await {
@@ -1411,6 +1465,7 @@ async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
     let _ = socket.send(Message::Close(None)).await;
 }
 
+#[cfg(unix)]
 fn write_all(fd: i32, data: &[u8]) {
     let mut offset = 0;
     while offset < data.len() {
@@ -1426,6 +1481,7 @@ fn write_all(fd: i32, data: &[u8]) {
     }
 }
 
+#[cfg(unix)]
 fn drain<R: Read + Send + 'static>(
     mut reader: R,
     limit: usize,
@@ -1453,6 +1509,7 @@ fn drain<R: Read + Send + 'static>(
 }
 
 /// Collect streamed chunks, stopping once the reader thread ends or it goes idle.
+#[cfg(unix)]
 fn collect(receiver: std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
     let grace = Duration::from_millis(400);
     let mut kept = Vec::new();
@@ -1471,6 +1528,7 @@ fn collect(receiver: std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
 }
 
 /// Programs that need a real terminal; the single-command runner has none.
+#[cfg(unix)]
 fn interactive_program(command: &str) -> Option<String> {
     let first = command.split_whitespace().next()?;
     let name = Path::new(first).file_name()?.to_str()?;
@@ -1488,6 +1546,7 @@ fn interactive_program(command: &str) -> Option<String> {
 }
 
 /// Resolve the working directory a request asked for.
+#[cfg(unix)]
 fn resolve_dir(home: &Path, requested: Option<&str>) -> io::Result<PathBuf> {
     match requested {
         Some(raw) if !raw.trim().is_empty() => {
@@ -1507,6 +1566,7 @@ fn resolve_dir(home: &Path, requested: Option<&str>) -> io::Result<PathBuf> {
 }
 
 /// Split a completion token into (directory to scan, display prefix, name prefix).
+#[cfg(unix)]
 fn path_parts(home: &Path, dir: &Path, token: &str) -> (PathBuf, String, String) {
     if let Some(rest) = token.strip_prefix("~/") {
         let cut = rest.rfind('/').map(|index| index + 1).unwrap_or(0);
@@ -1534,6 +1594,7 @@ fn path_parts(home: &Path, dir: &Path, token: &str) -> (PathBuf, String, String)
 }
 
 /// Tab completion for the stateless command box: commands from PATH or file paths.
+#[cfg(unix)]
 fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Value> {
     let dir = resolve_dir(&app.home_path, requested)?;
     let token = line
@@ -1621,11 +1682,13 @@ fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Va
 ///
 /// The final `$PWD` is reported back over an extra pipe, so the web client can
 /// pass it as `cwd` on the next command and `cd` behaves like a shell session.
+#[cfg(unix)]
 fn run_shell(cwd: &Path, command: &str, requested: Option<&str>) -> io::Result<Value> {
     run_shell_timeout(cwd, command, requested, SHELL_TIMEOUT)
 }
 
 /// Like [`run_shell`], but with an explicit timeout for other callers.
+#[cfg(unix)]
 pub(crate) fn run_shell_timeout(
     cwd: &Path,
     command: &str,
@@ -1739,10 +1802,53 @@ async fn security_headers(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(unix)]
     let secret = fs::read_to_string(env::var("KEY_FILE")?)?;
+    #[cfg(windows)]
+    let secret = windows_desktop::read_key()?;
     let secret: [u8; 32] = hex::decode(secret.trim())?
         .try_into()
         .map_err(|_| "需要 64 个十六进制字符")?;
+    #[cfg(unix)]
+    let app = unix_app(secret).await?;
+    #[cfg(windows)]
+    let app = Arc::new(App {
+        secret,
+        challenges: Mutex::default(),
+    });
+    let api = Router::new()
+        .route("/health", get(async || "ok"))
+        .route("/v1/challenge", post(challenge))
+        .route("/v1/call", post(call))
+        .route("/v1/browser-proxy", get(browser_proxy::connect));
+    #[cfg(windows)]
+    let api = api.route("/v1/windows-desktop", get(native_desktop::connect));
+    #[cfg(unix)]
+    let api = api
+        .route("/v1/data", post(binary))
+        .route("/history/v1/challenge", post(challenge))
+        .route("/history/v1/call", post(call))
+        .route("/v1/playground", post(playground::chat))
+        .route("/v1/mac-desktop", get(native_desktop::connect))
+        .route("/v1/term", get(terminal_handler))
+        .route("/mcp", post(mcp::endpoint).get(mcp::get_endpoint))
+        .route(
+            "/mcp/{key}",
+            post(mcp::endpoint_with_key).get(mcp::get_endpoint),
+        );
+    let api = api
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+        .layer(axum::middleware::from_fn(security_headers))
+        .with_state(app);
+    let address = env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:8010".into());
+    let listener = tokio::net::TcpListener::bind(&address).await?;
+    eprintln!("Client API listening on {}", listener.local_addr()?);
+    axum::serve(listener, api).await?;
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn unix_app(secret: [u8; 32]) -> Result<Shared, Box<dyn std::error::Error>> {
     let home_path = fs::canonicalize(
         env::var("BROWSE_HOME")
             .or_else(|_| env::var("HOME"))
@@ -1797,34 +1903,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tickets: Mutex::default(),
         live_terminals: Mutex::default(),
     });
-    let api = Router::new()
-        .route("/health", get(async || "ok"))
-        .route("/v1/data", post(binary))
-        .route("/history/v1/challenge", post(challenge))
-        .route("/history/v1/call", post(call))
-        .route("/v1/challenge", post(challenge))
-        .route("/v1/call", post(call))
-        .route("/v1/playground", post(playground::chat))
-        .route("/v1/browser-proxy", get(browser_proxy::connect))
-        .route("/v1/mac-desktop", get(mac_desktop::connect))
-        .route("/v1/term", get(terminal_handler))
-        .route("/mcp", post(mcp::endpoint).get(mcp::get_endpoint))
-        .route(
-            "/mcp/{key}",
-            post(mcp::endpoint_with_key).get(mcp::get_endpoint),
-        );
-    let api = api
-        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
-        .layer(axum::middleware::from_fn(security_headers))
-        .with_state(app);
-    let address = env::var("LISTEN").unwrap_or_else(|_| "127.0.0.1:8010".into());
-    let listener = tokio::net::TcpListener::bind(&address).await?;
-    eprintln!("Client API listening on {}", listener.local_addr()?);
-    axum::serve(listener, api).await?;
-    Ok(())
+    Ok(app)
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 #[test]
 fn terminal_uses_configured_shell_and_falls_back_to_bash() {
     assert_eq!(terminal_shell(Some("/bin/zsh"), true), "/bin/zsh");
@@ -1833,7 +1915,7 @@ fn terminal_uses_configured_shell_and_falls_back_to_bash() {
     assert_eq!(terminal_shell(None, false), "/bin/sh");
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 fn directory_test_app() -> App {
     let home_path = env::temp_dir().join(format!("directory-pages-{}", random_id()));
     fs::create_dir(&home_path).unwrap();
@@ -1854,7 +1936,7 @@ fn directory_test_app() -> App {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 #[tokio::test]
 async fn directory_pages_are_ordered_exclusive_and_match_list_metadata() {
     let app = directory_test_app();
@@ -1911,7 +1993,7 @@ async fn directory_pages_are_ordered_exclusive_and_match_list_metadata() {
     app.root.remove_open_dir_all().unwrap();
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 #[tokio::test]
 async fn first_page_previews_later_folders_without_changing_the_file_cursor() {
     let app = directory_test_app();

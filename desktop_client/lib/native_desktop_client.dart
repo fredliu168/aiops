@@ -1,13 +1,21 @@
 part of 'main.dart';
 
-/// Client-selected capture geometry for one native Mac desktop session.
+// Keep the original public names usable by existing Mac clients.
+typedef MacDesktopClient = NativeDesktopClient;
+typedef MacDesktopSettings = NativeDesktopSettings;
+
+/// Client-selected capture geometry for one native desktop session.
 ///
 /// [width] and [height] are maximum pixel limits; the server scales the display
 /// to fit inside them while preserving its aspect ratio. Zero means no limit on
-/// that axis, so `MacDesktopSettings(width: 0, height: 0)` requests the display's
+/// that axis, so `NativeDesktopSettings(width: 0, height: 0)` requests the display's
 /// native resolution. [fps] is the maximum number of frames per second.
-class MacDesktopSettings {
-  const MacDesktopSettings({this.width = 1440, this.height = 0, this.fps = 8});
+class NativeDesktopSettings {
+  const NativeDesktopSettings({
+    this.width = 1440,
+    this.height = 0,
+    this.fps = 8,
+  });
 
   final int width;
   final int height;
@@ -21,7 +29,7 @@ class MacDesktopSettings {
 
   String encode() => '$width:$height:$fps';
 
-  static MacDesktopSettings? decode(String? value) {
+  static NativeDesktopSettings? decode(String? value) {
     if (value == null) return null;
     final parts = value.split(':');
     if (parts.length != 3) return null;
@@ -29,13 +37,17 @@ class MacDesktopSettings {
     final height = int.tryParse(parts[1]);
     final fps = int.tryParse(parts[2]);
     if (width == null || height == null || fps == null) return null;
-    final settings = MacDesktopSettings(width: width, height: height, fps: fps);
+    final settings = NativeDesktopSettings(
+      width: width,
+      height: height,
+      fps: fps,
+    );
     return settings.valid ? settings : null;
   }
 
   @override
   bool operator ==(Object other) =>
-      other is MacDesktopSettings &&
+      other is NativeDesktopSettings &&
       other.width == width &&
       other.height == height &&
       other.fps == fps;
@@ -44,13 +56,11 @@ class MacDesktopSettings {
   int get hashCode => Object.hash(width, height, fps);
 }
 
-/// Native macOS desktop streamed by the Xingxun server.
-///
-/// The server captures the Mac display and injects input itself (ScreenCaptureKit
-/// plus CGEvent), so no Screen Sharing, VNC or RDP service is needed. Frames
-/// arrive as JPEG or H.264 over the authenticated `/v1/mac-desktop` WebSocket.
-class MacDesktopClient implements DesktopTransport {
-  MacDesktopClient._(
+/// Native JPEG stream shared by Windows and macOS. Only Mac servers can
+/// negotiate VideoToolbox frames and the Finder file clipboard.
+class NativeDesktopClient implements DesktopTransport {
+  NativeDesktopClient._(
+    this._platform,
     this._socket,
     this._frames,
     this._sendKey,
@@ -58,7 +68,8 @@ class MacDesktopClient implements DesktopTransport {
     this._decoder,
   );
 
-  static const protocol = 'macdesktop.aesgcm.v1';
+  final DesktopProtocol _platform;
+  bool get _windows => _platform == DesktopProtocol.windows;
   final WebSocket _socket;
   final StreamIterator<dynamic> _frames;
   final SecretKey _sendKey;
@@ -100,15 +111,21 @@ class MacDesktopClient implements DesktopTransport {
   /// Connect through the server and wait for the capture helper's hello.
   ///
   /// Throws [StateError] carrying the server's permission guidance when the
-  /// Mac does not allow screen recording.
-  static Future<MacDesktopClient> connect(
+  /// desktop is locked or capture permission is unavailable.
+  static Future<NativeDesktopClient> connect(
     ServerApi api, {
-    MacDesktopSettings settings = const MacDesktopSettings(),
+    NativeDesktopSettings settings = const NativeDesktopSettings(),
     bool allowH264 = true,
+    DesktopProtocol platform = DesktopProtocol.mac,
   }) async {
     if (!settings.valid) throw StateError('分辨率或刷新率超出范围');
     H264Decoder? decoder;
-    if (allowH264) {
+    if (!platform.native) throw ArgumentError.value(platform);
+    final windows = platform == DesktopProtocol.windows;
+    final operation = '${platform.name}desktop';
+    final protocol = '$operation.aesgcm.v1';
+    final route = '${platform.name}-desktop';
+    if (allowH264 && !windows) {
       try {
         decoder = await H264Decoder.create();
       } catch (_) {
@@ -119,7 +136,7 @@ class MacDesktopClient implements DesktopTransport {
     }
     try {
       final request = {
-        'op': 'macdesktop',
+        'op': operation,
         'width': settings.width,
         'height': settings.height,
         'fps': settings.fps,
@@ -134,10 +151,15 @@ class MacDesktopClient implements DesktopTransport {
         // fields with the generic operation error. Fall back to its default
         // capture size (and its JPEG-only transport).
         if (error.message != '请求格式无效') rethrow;
+        if (windows) throw StateError('请连接支持原生 Windows 桌面的星巡服务端');
         result = await api.call({'op': 'macdesktop'});
       }
       if (result is! Map || result['session'] is! String) {
-        throw StateError('服务器返回了无效的 Mac 桌面票据');
+        throw StateError('服务器返回了无效的远程桌面票据');
+      }
+      if (windows &&
+          (result['protocol'] != protocol || result['codec'] != 'jpeg')) {
+        throw StateError('Windows 桌面票据协议无效');
       }
       // A server that does not know the codec field silently ignores it and
       // keeps sending JPEG; only claim H.264 when the ticket confirms it.
@@ -151,10 +173,10 @@ class MacDesktopClient implements DesktopTransport {
           Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
             secretKey: SecretKey(api._secret),
             nonce: salt,
-            info: utf8.encode('api-ssh/v1/mac-desktop/$direction'),
+            info: utf8.encode('api-ssh/v1/$route/$direction'),
           );
       final keys = await Future.wait([derive('c2s'), derive('s2c')]);
-      final endpoint = api._endpoint('/v1/mac-desktop');
+      final endpoint = api._endpoint('/v1/$route');
       final ws = await WebSocket.connect(
         endpoint
             .replace(
@@ -166,7 +188,13 @@ class MacDesktopClient implements DesktopTransport {
         headers: {'Origin': endpoint.origin},
         customClient: api._http,
       ).timeout(const Duration(seconds: 20));
-      final client = MacDesktopClient._(
+      if (windows && ws.protocol != protocol) {
+        await ws.close();
+        throw StateError('Windows 桌面连接协议无效');
+      }
+      if (windows) ws.pingInterval = const Duration(seconds: 15);
+      final client = NativeDesktopClient._(
+        platform,
         ws,
         StreamIterator<dynamic>(ws),
         keys[0],
@@ -191,12 +219,12 @@ class MacDesktopClient implements DesktopTransport {
 
   Future<Uint8List> _open(dynamic frame) async {
     if (frame is! List<int> || frame.length < 28) {
-      throw const FormatException('Mac 桌面帧格式无效');
+      throw const FormatException('远程桌面帧格式无效');
     }
     final data = frame is Uint8List ? frame : Uint8List.fromList(frame);
     final iv = _nonce(_received++);
     for (var i = 0; i < 12; i++) {
-      if (data[i] != iv[i]) throw const FormatException('Mac 桌面帧序号无效');
+      if (data[i] != iv[i]) throw const FormatException('远程桌面帧序号无效');
     }
     final plain = await _cipher.decrypt(
       SecretBox(
@@ -212,34 +240,39 @@ class MacDesktopClient implements DesktopTransport {
   Map<String, dynamic> _control(Uint8List payload) {
     final value = jsonDecode(utf8.decode(payload.sublist(1)));
     if (value is! Map<String, dynamic>) {
-      throw const FormatException('Mac 桌面控制消息无效');
+      throw const FormatException('远程桌面控制消息无效');
     }
     return value;
   }
 
   Future<void> _readHello() async {
-    if (!await _frames.moveNext()) throw StateError('Mac 桌面连接已关闭');
+    if (!await _frames.moveNext()) throw StateError('远程桌面连接已关闭');
     final payload = await _open(_frames.current);
     if (payload.isEmpty || payload[0] != 1) {
-      throw const FormatException('Mac 桌面握手格式无效');
+      throw const FormatException('远程桌面握手格式无效');
     }
     final message = _control(payload);
     if (message['t'] == 'error') {
-      throw StateError('${message['message'] ?? '无法连接 Mac 桌面'}');
+      throw StateError('${message['message'] ?? '无法连接远程桌面'}');
     }
     if (message['t'] != 'hello') {
-      throw const FormatException('Mac 桌面握手消息无效');
+      throw const FormatException('远程桌面握手消息无效');
+    }
+    if (_windows &&
+        (message['platform'] != 'windows' || message['codec'] != 'jpeg')) {
+      throw const FormatException('Windows 桌面握手协议无效');
     }
     final w = message['width'];
     final h = message['height'];
     if (w is! num || h is! num || w <= 0 || h <= 0) {
-      throw const FormatException('Mac 桌面尺寸无效');
+      throw const FormatException('远程桌面尺寸无效');
     }
     width = w.toInt();
     height = h.toInt();
     accessibility = message['accessibility'] != false;
     localCursor = message['localCursor'] == true && accessibility;
-    fileClipboard = message['fileClipboard'] == true && accessibility;
+    fileClipboard =
+        !_windows && message['fileClipboard'] == true && accessibility;
     if (_decoder != null && message['codec'] != 'h264') {
       // The server could not create its H.264 encoder (or is an older
       // helper) and is about to send JPEG. Release the texture decoder.
@@ -307,26 +340,26 @@ class MacDesktopClient implements DesktopTransport {
             }
           }
           if (message['t'] == 'error') {
-            throw StateError('${message['message'] ?? 'Mac 桌面错误'}');
+            throw StateError('${message['message'] ?? '远程桌面错误'}');
           }
           continue;
         }
         if (payload[0] != 2 && payload[0] != 4) continue;
         if (payload.length <= 13) {
-          throw const FormatException('Mac 桌面画面数据无效');
+          throw const FormatException('远程桌面画面数据无效');
         }
         final view = ByteData.sublistView(payload);
         final frameWidth = view.getUint32(5);
         final frameHeight = view.getUint32(9);
         if (frameWidth == 0 || frameHeight == 0) {
-          throw const FormatException('Mac 桌面画面尺寸无效');
+          throw const FormatException('远程桌面画面尺寸无效');
         }
         width = frameWidth;
         height = frameHeight;
         if (payload[0] == 4) {
           final decoder = _decoder;
           if (decoder == null) {
-            throw const FormatException('Mac 桌面画面编码不一致');
+            throw const FormatException('远程桌面画面编码不一致');
           }
           decoder.decode(
             Uint8List.sublistView(payload, 13),
@@ -342,7 +375,7 @@ class MacDesktopClient implements DesktopTransport {
     }
     if (_pumpFailure != null) failure ??= _pumpFailure;
     if (failure != null) throw failure;
-    if (!_closed) throw StateError('Mac 桌面连接已断开');
+    if (!_closed) throw StateError('远程桌面连接已断开');
   }
 
   /// Ask the server for an IDR frame after the decoder dropped delta frames.
@@ -369,28 +402,34 @@ class MacDesktopClient implements DesktopTransport {
     }
   }
 
+  double _position(int pixel, int size) {
+    // Win32 absolute coordinates include both endpoints.
+    final span = _windows ? max(1, size - 1) : size;
+    return (pixel / span).clamp(0.0, 1.0);
+  }
+
   @override
   void pointer(int mask, int x, int y) {
     if (_closed || width == 0 || height == 0) return;
     // Flutter uses VNC's button bit layout (left, middle, right); the wire
-    // protocol uses left, right, middle so the helper's CGEvent order is clear.
+    // protocol uses left, right, middle on both platforms.
     final buttons = (mask & 1) | ((mask & 4) >> 1) | ((mask & 2) << 1);
     _send({
       't': 'pointer',
-      'x': (x / width).clamp(0.0, 1.0),
-      'y': (y / height).clamp(0.0, 1.0),
+      'x': _position(x, width),
+      'y': _position(y, height),
       'b': buttons,
     });
   }
 
   /// Wheel deltas use Flutter's sign (positive scrolls toward the content's
-  /// end); the wire protocol flips them to CGEvent's wheel direction.
+  /// end); the wire protocol flips them to left/up positive.
   void scroll(double dx, double dy, int x, int y) {
     if (_closed || width == 0 || height == 0) return;
     _send({
       't': 'scroll',
-      'x': (x / width).clamp(0.0, 1.0),
-      'y': (y / height).clamp(0.0, 1.0),
+      'x': _position(x, width),
+      'y': _position(y, height),
       'dx': -dx,
       'dy': -dy,
     });

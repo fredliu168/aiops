@@ -3,31 +3,45 @@ part of 'main.dart';
 enum DesktopProtocol {
   rdp(3389),
   vnc(5900),
-  mac(0);
+  mac(0),
+  windows(0);
 
   const DesktopProtocol(this.port);
   final int port;
-  bool get native => this == mac;
+  bool get native => this == mac || this == windows;
+  String get label => this == windows ? 'Windows' : name.toUpperCase();
 }
 
 class RemoteDesktopSession extends ChangeNotifier {
   RemoteDesktopSession(this.api);
   final ServerApi api;
   BrowserProxyServer? _proxy;
-  MacDesktopClient? _native;
-  MacDesktopSettings _settings = const MacDesktopSettings();
-  String get _settingsKey =>
-      'macDesktop.${api.profile.id}.${api.profile.origin}';
+  NativeDesktopClient? _native;
+  NativeDesktopSettings _settings = const NativeDesktopSettings();
+  bool _windowsHost = false;
+
+  void _useWindowsHost() {
+    _windowsHost = true;
+    protocol = DesktopProtocol.windows;
+    remote = 0;
+  }
+
+  String _settingsKey(DesktopProtocol type) =>
+      '${type.name}Desktop.${api.profile.id}.${api.profile.origin}';
 
   // Capture settings belong to a ticket. Keep the old stream alive until
   // the replacement has completed its handshake.
-  Future<void> changeMacSettings(MacDesktopSettings value) async {
+  Future<void> changeNativeSettings(NativeDesktopSettings value) async {
     final previous = _native;
     if (previous == null || _closed || _busy || value == _settings) return;
     if (previous._transferring) throw StateError('请等待文件传输完成');
     _busy = true;
     try {
-      final next = await MacDesktopClient.connect(api, settings: value);
+      final next = await NativeDesktopClient.connect(
+        api,
+        platform: protocol,
+        settings: value,
+      );
       if (_closed || _native != previous) {
         next.close();
         return;
@@ -37,7 +51,7 @@ class RemoteDesktopSession extends ChangeNotifier {
       notifyListeners();
       previous.close();
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_settingsKey, value.encode());
+      await prefs.setString(_settingsKey(protocol), value.encode());
     } finally {
       _busy = false;
     }
@@ -50,16 +64,21 @@ class RemoteDesktopSession extends ChangeNotifier {
   int remote = DesktopProtocol.vnc.port;
   bool get secure => api._origin.scheme == 'https';
   String? get address => _proxy == null ? null : '127.0.0.1:${_proxy!.port}';
-  MacDesktopClient? get native => _native;
+  NativeDesktopClient? get native => _native;
   bool get connected => _proxy != null || _native != null;
 
   Future<void> start(
     DesktopProtocol type,
     int port, {
-    MacDesktopSettings settings = const MacDesktopSettings(),
+    NativeDesktopSettings settings = const NativeDesktopSettings(),
   }) async {
     if (_closed || _busy || !secure || connected) {
       throw StateError('Invalid remote desktop session or port');
+    }
+    if (_windowsHost &&
+        type != DesktopProtocol.windows &&
+        (type != DesktopProtocol.rdp || port != type.port)) {
+      throw StateError('此服务端仅支持 Windows 原生桌面和本机 RDP 3389');
     }
     if (!type.native && (port < 1 || port > 65535)) {
       throw StateError('Invalid remote desktop session or port');
@@ -69,7 +88,11 @@ class RemoteDesktopSession extends ChangeNotifier {
     notifyListeners();
     if (type.native) {
       try {
-        final client = await MacDesktopClient.connect(api, settings: settings);
+        final client = await NativeDesktopClient.connect(
+          api,
+          platform: type,
+          settings: settings,
+        );
         if (_closed) {
           client.close();
           return;
@@ -128,24 +151,24 @@ class RemoteDesktopSession extends ChangeNotifier {
   }
 }
 
-class _MacDesktopResolution {
-  const _MacDesktopResolution(this.width, this.height);
+class _DesktopResolution {
+  const _DesktopResolution(this.width, this.height);
   final int width;
   final int height;
 }
 
-const _macDesktopResolutions = <_MacDesktopResolution>[
-  _MacDesktopResolution(0, 0),
-  _MacDesktopResolution(2560, 1440),
-  _MacDesktopResolution(1920, 1080),
-  _MacDesktopResolution(1440, 0),
-  _MacDesktopResolution(1280, 720),
-  _MacDesktopResolution(960, 540),
-  _MacDesktopResolution(640, 360),
+const _nativeDesktopResolutions = <_DesktopResolution>[
+  _DesktopResolution(0, 0),
+  _DesktopResolution(2560, 1440),
+  _DesktopResolution(1920, 1080),
+  _DesktopResolution(1440, 0),
+  _DesktopResolution(1280, 720),
+  _DesktopResolution(960, 540),
+  _DesktopResolution(640, 360),
 ];
-const _macDesktopFpsOptions = <int>[5, 8, 10, 15, 20, 30, 60, 90, 144];
+const _nativeDesktopFpsOptions = <int>[5, 8, 10, 15, 20, 30, 60, 90, 144];
 
-String _macResolutionLabel(_MacDesktopResolution resolution, bool en) {
+String _resolutionLabel(_DesktopResolution resolution, bool en) {
   if (resolution.width == 0) return en ? 'Display native' : '显示器原始分辨率';
   if (resolution.height == 0) {
     return en
@@ -158,22 +181,24 @@ String _macResolutionLabel(_MacDesktopResolution resolution, bool en) {
 class _DesktopDialog extends StatefulWidget {
   const _DesktopDialog(
     this.session, {
-    this.directMac = false,
+    super.key,
+    this.direct,
+    this.showToolbar = false,
     this.closeWindow,
     this.viewportKey,
   });
   final GlobalKey<_DesktopViewportState>? viewportKey;
   final VoidCallback? closeWindow;
-  final bool directMac;
+  final DesktopProtocol? direct;
+  final bool showToolbar;
   final RemoteDesktopSession session;
   @override
   State<_DesktopDialog> createState() => _DesktopDialogState();
 }
 
 class _DesktopDialogState extends State<_DesktopDialog> {
-  late DesktopProtocol type = widget.directMac
-      ? DesktopProtocol.mac
-      : widget.session.protocol;
+  late DesktopProtocol type = widget.direct ?? widget.session.protocol;
+  late bool _autoConnecting = widget.direct != null;
   late final port = TextEditingController(
     text: widget.session.remote.toString(),
   );
@@ -181,9 +206,9 @@ class _DesktopDialogState extends State<_DesktopDialog> {
   final password = TextEditingController();
   Widget? viewer;
   String? message;
-  MacDesktopSettings _macSettings = const MacDesktopSettings();
+  NativeDesktopSettings _settings = const NativeDesktopSettings();
 
-  String get _macSettingsKey => widget.session._settingsKey;
+  String get _settingsKey => widget.session._settingsKey(type);
 
   @override
   void initState() {
@@ -192,21 +217,22 @@ class _DesktopDialogState extends State<_DesktopDialog> {
   }
 
   Future<void> _initialize() async {
-    await _loadMacSettings();
+    await _loadSettings();
     if (!mounted ||
-        !widget.directMac ||
+        widget.direct == null ||
         !widget.session.secure ||
         widget.session._closed) {
       return;
     }
     if (widget.session._busy || widget.session.connected) {
-      setState(
-        () =>
-            message = _english(context) ? 'Desktop already active' : '已有远程桌面连接',
-      );
+      setState(() {
+        _autoConnecting = false;
+        message = _english(context) ? 'Desktop already active' : '已有远程桌面连接';
+      });
       return;
     }
     await connect(_english(context));
+    if (mounted) setState(() => _autoConnecting = false);
   }
 
   @override
@@ -218,21 +244,28 @@ class _DesktopDialogState extends State<_DesktopDialog> {
     super.dispose();
   }
 
-  Future<void> _loadMacSettings() async {
+  Future<void> _loadSettings() async {
+    if (!type.native) return;
+    final key = _settingsKey;
     final prefs = await SharedPreferences.getInstance();
-    final saved = MacDesktopSettings.decode(prefs.getString(_macSettingsKey));
-    if (saved == null || !mounted) return;
-    final knownResolution = _macDesktopResolutions.any(
+    if (!mounted || _settingsKey != key) return;
+    final saved = NativeDesktopSettings.decode(prefs.getString(key));
+    if (saved == null) return;
+    final knownResolution = _nativeDesktopResolutions.any(
       (resolution) =>
           resolution.width == saved.width && resolution.height == saved.height,
     );
-    if (!knownResolution || !_macDesktopFpsOptions.contains(saved.fps)) return;
-    setState(() => _macSettings = saved);
+    if (!knownResolution || !_nativeDesktopFpsOptions.contains(saved.fps)) {
+      return;
+    }
+    setState(() => _settings = saved);
   }
 
-  Future<void> _saveMacSettings() async {
+  Future<void> _saveSettings() async {
+    final key = _settingsKey;
+    final value = _settings.encode();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_macSettingsKey, _macSettings.encode());
+    await prefs.setString(key, value);
   }
 
   Future<void> connect(bool en) async {
@@ -254,7 +287,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
     setState(() => message = null);
     try {
       final user = username.text.trim();
-      await session.start(type, number, settings: _macSettings);
+      await session.start(type, number, settings: _settings);
       try {
         if (!mounted || !session.connected) return;
         final secret = type.native ? '' : password.text;
@@ -267,6 +300,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
               secret,
               en,
               onDisconnect: widget.closeWindow,
+              showToolbar: widget.showToolbar,
               viewportKey: widget.viewportKey,
             ),
           );
@@ -278,7 +312,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
           builder: (_) => _DesktopViewer(session, user, secret, en),
         );
         if (mounted && type.native) {
-          setState(() => _macSettings = session._settings);
+          setState(() => _settings = session._settings);
         }
       } finally {
         if (viewer == null) await session.stop();
@@ -293,8 +327,9 @@ class _DesktopDialogState extends State<_DesktopDialog> {
     final en = _english(context);
     final s = widget.session;
     if (viewer != null) return viewer!;
-    if (widget.directMac && s.secure && !s._closed && message == null) {
-      return Center(child: Text(en ? 'Connecting to Mac…' : '正在连接 Mac…'));
+    if (_autoConnecting && s.secure && !s._closed && message == null) {
+      final name = type == DesktopProtocol.mac ? 'Mac' : type.label;
+      return Center(child: Text(en ? 'Connecting to $name…' : '正在连接 $name…'));
     }
     final content = ListenableBuilder(
       listenable: s,
@@ -303,20 +338,27 @@ class _DesktopDialogState extends State<_DesktopDialog> {
           return Text(en ? 'Connect via HTTPS first.' : '请先通过 HTTPS 连接服务器。');
         }
         final busy = s._busy || s.connected;
-        final selectedResolution = _macDesktopResolutions.indexWhere(
+        final protocols = s._windowsHost
+            ? const [DesktopProtocol.windows, DesktopProtocol.rdp]
+            : DesktopProtocol.values;
+        final selectedResolution = _nativeDesktopResolutions.indexWhere(
           (resolution) =>
-              resolution.width == _macSettings.width &&
-              resolution.height == _macSettings.height,
+              resolution.width == _settings.width &&
+              resolution.height == _settings.height,
         );
         final resolutionIndex = selectedResolution < 0 ? 3 : selectedResolution;
-        final fpsValue = _macDesktopFpsOptions.contains(_macSettings.fps)
-            ? _macSettings.fps
+        final fpsValue = _nativeDesktopFpsOptions.contains(_settings.fps)
+            ? _settings.fps
             : 8;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              type.native
+              type == DesktopProtocol.windows
+                  ? (en
+                        ? 'Control the primary display of the signed-in Windows user. Keep the desktop unlocked and Xingxun running in that session. No RDP service is required.'
+                        : '控制 Windows 当前用户的主显示器。请在已登录的桌面中运行星巡服务端并保持解锁，无需开启 RDP。')
+                  : type == DesktopProtocol.mac
                   ? (en
                         ? 'Uses native macOS screen capture and input on the server. Screen Sharing, VNC and RDP are not required.'
                         : '由 macOS 服务端直接采集屏幕并注入键鼠事件，无需开启「屏幕共享」、VNC 或 RDP。')
@@ -324,7 +366,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                         ? 'Enable the selected service on the server. Passwords are not saved.'
                         : '请先在服务器启用对应的桌面服务。密码仅用于本次连接。'),
             ),
-            if (type.native)
+            if (type == DesktopProtocol.mac)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
@@ -337,20 +379,22 @@ class _DesktopDialogState extends State<_DesktopDialog> {
             Wrap(
               spacing: 8,
               children: [
-                for (final p in DesktopProtocol.values)
+                for (final p in protocols)
                   ChoiceChip(
-                    label: Text(p.name.toUpperCase()),
+                    label: Text(p.label),
                     selected: type == p,
                     onSelected: busy
                         ? null
                         : (selected) {
-                            if (selected) {
+                            if (selected && p != type) {
                               setState(() {
                                 type = p;
+                                _settings = const NativeDesktopSettings();
                                 password.clear();
                                 message = null;
                                 port.text = p.native ? '' : p.port.toString();
                               });
+                              unawaited(_loadSettings());
                             }
                           },
                   ),
@@ -367,8 +411,8 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                         labelText: en ? 'Resolution' : '分辨率',
                         contentPadding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
                         helperText: en
-                            ? 'Fit to this size; height follows the Mac display'
-                            : '按 Mac 显示器比例缩放到所选范围内',
+                            ? 'Fit to the display aspect ratio'
+                            : '按显示器比例缩放到所选范围内',
                         helperMaxLines: 2,
                       ),
                       child: DropdownButtonHideUnderline(
@@ -379,14 +423,14 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                           items: [
                             for (
                               var i = 0;
-                              i < _macDesktopResolutions.length;
+                              i < _nativeDesktopResolutions.length;
                               i++
                             )
                               DropdownMenuItem<int>(
                                 value: i,
                                 child: Text(
-                                  _macResolutionLabel(
-                                    _macDesktopResolutions[i],
+                                  _resolutionLabel(
+                                    _nativeDesktopResolutions[i],
                                     en,
                                   ),
                                 ),
@@ -396,15 +440,16 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                               ? null
                               : (value) {
                                   if (value == null) return;
-                                  final preset = _macDesktopResolutions[value];
+                                  final preset =
+                                      _nativeDesktopResolutions[value];
                                   setState(
-                                    () => _macSettings = MacDesktopSettings(
+                                    () => _settings = NativeDesktopSettings(
                                       width: preset.width,
                                       height: preset.height,
-                                      fps: _macSettings.fps,
+                                      fps: _settings.fps,
                                     ),
                                   );
-                                  unawaited(_saveMacSettings());
+                                  unawaited(_saveSettings());
                                 },
                         ),
                       ),
@@ -424,7 +469,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                           isExpanded: true,
                           isDense: true,
                           items: [
-                            for (final value in _macDesktopFpsOptions)
+                            for (final value in _nativeDesktopFpsOptions)
                               DropdownMenuItem<int>(
                                 value: value,
                                 child: Text('$value FPS'),
@@ -435,13 +480,13 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                               : (value) {
                                   if (value == null) return;
                                   setState(
-                                    () => _macSettings = MacDesktopSettings(
-                                      width: _macSettings.width,
-                                      height: _macSettings.height,
+                                    () => _settings = NativeDesktopSettings(
+                                      width: _settings.width,
+                                      height: _settings.height,
                                       fps: value,
                                     ),
                                   );
-                                  unawaited(_saveMacSettings());
+                                  unawaited(_saveSettings());
                                 },
                         ),
                       ),
@@ -453,7 +498,7 @@ class _DesktopDialogState extends State<_DesktopDialog> {
             if (!type.native)
               TextField(
                 controller: port,
-                enabled: !busy,
+                enabled: !busy && !s._windowsHost,
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(
                   labelText: en ? 'Server port' : '服务器端口',

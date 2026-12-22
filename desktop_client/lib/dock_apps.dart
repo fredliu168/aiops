@@ -6,11 +6,26 @@ class _DockDrag {
 }
 
 extension _DockApps on _DesktopHomeState {
-  bool _available(String id) =>
-      id != 'remote-desktop' ||
-      (_api != null &&
-          (_status?['platform'] == 'macos' ||
-              _openSections.value.contains(id)));
+  DesktopProtocol? get _nativeDesktop => switch (_status?['platform']) {
+    'macos' => DesktopProtocol.mac,
+    'windows' => DesktopProtocol.windows,
+    _ => null,
+  };
+
+  bool _available(String id) {
+    if (_windowsHost) {
+      return const {
+        'apps',
+        'servers',
+        'remote-desktop',
+        'music',
+        'system',
+      }.contains(id);
+    }
+    return id != 'remote-desktop' ||
+        (_api != null &&
+            (_nativeDesktop != null || _openSections.value.contains(id)));
+  }
 
   List<String> get _pinned => _dockOrder
       .where(
@@ -207,9 +222,7 @@ extension _DockApps on _DesktopHomeState {
     void launch() {
       if (_appsVisible) _updateDesktop(() => _appsVisible = false);
       if (id == 'remote-desktop') {
-        _desktopWindows.currentState?.openRemoteDesktop(
-          directMac: _status?['platform'] == 'macos',
-        );
+        _desktopWindows.currentState?.openRemoteDesktop(direct: _nativeDesktop);
       } else {
         _openSection(id);
       }

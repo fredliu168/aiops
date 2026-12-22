@@ -7,7 +7,7 @@ class _DesktopWindow {
     : geometry = ValueNotifier(rect);
   final String id;
   final String section;
-  bool directMac = false;
+  DesktopProtocol? direct;
   late final remoteViewport = GlobalKey<_DesktopViewportState>();
   GalleryAlbum? gallery;
   String? pageTitle;
@@ -126,10 +126,10 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     return group;
   }
 
-  void openRemoteDesktop({bool directMac = false}) {
+  void openRemoteDesktop({DesktopProtocol? direct}) {
     final existing = windows.any((w) => w.section == 'remote-desktop');
     open('remote-desktop');
-    if (!existing) windows.last.directMac = directMac;
+    if (!existing) windows.last.direct = direct;
   }
 
   void open(String section, {bool duplicate = false, GalleryAlbum? gallery}) {
@@ -138,7 +138,10 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
     setState(() {
       final existing = windows.where((w) => w.section == section).lastOrNull;
       if (existing != null &&
-          (!duplicate || existing.isCalendar || section == 'music')) {
+          (!duplicate ||
+              existing.isCalendar ||
+              section == 'music' ||
+              section == 'remote-desktop')) {
         existing.minimized = false;
         windows.remove(existing);
         windows.add(existing);

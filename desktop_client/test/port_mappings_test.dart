@@ -77,6 +77,10 @@ void main() {
       throwsStateError,
     );
     await expectLater(insecure.start(DesktopProtocol.mac, 0), throwsStateError);
+    await expectLater(
+      insecure.start(DesktopProtocol.windows, 0),
+      throwsStateError,
+    );
     final m = await open('https://localhost');
     final session = m.desktop;
     await expectLater(

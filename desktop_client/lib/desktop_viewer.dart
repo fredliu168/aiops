@@ -7,10 +7,12 @@ class _DesktopViewer extends StatefulWidget {
     this.password,
     this.en, {
     this.onDisconnect,
+    this.showToolbar = false,
     this.viewportKey,
   });
   final GlobalKey<_DesktopViewportState>? viewportKey;
   final VoidCallback? onDisconnect;
+  final bool showToolbar;
   final RemoteDesktopSession session;
   final String username;
   final String password;
@@ -23,8 +25,9 @@ class _DesktopViewerState extends State<_DesktopViewer>
     with WidgetsBindingObserver {
   DesktopTransport? client;
   bool get rdp => widget.session.protocol == DesktopProtocol.rdp;
-  bool get mac => widget.session.protocol == DesktopProtocol.mac;
-  String get protocol => widget.session.protocol.name.toUpperCase();
+  bool get isNative => widget.session.protocol.native;
+  bool get windows => widget.session.protocol == DesktopProtocol.windows;
+  String get protocol => widget.session.protocol.label;
   String? notice;
   String transferStatus = '';
   Timer? statusTimer;
@@ -53,15 +56,15 @@ class _DesktopViewerState extends State<_DesktopViewer>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (mac) {
-      widget.session.addListener(_syncMac);
-      _syncMac();
+    if (isNative) {
+      widget.session.addListener(_syncNative);
+      _syncNative();
     } else {
       unawaited(open());
     }
   }
 
-  void _syncMac() {
+  void _syncNative() {
     final native = widget.session.native;
     if (!mounted || native == null || client == native) return;
     if (client != null) release();
@@ -75,16 +78,16 @@ class _DesktopViewerState extends State<_DesktopViewer>
       textureId = native.textureId;
       textureWidth = native.width;
       textureHeight = native.height;
-      notice = native.accessibility
+      notice = native.accessibility || windows
           ? null
           : widget.en
           ? 'Allow Accessibility in System Settings → Privacy & Security on the Mac to control the keyboard and mouse, then reconnect.'
           : 'Mac 服务端尚未获得辅助功能权限：可以查看画面，但键鼠操作会被系统忽略。请在「系统设置 → 隐私与安全性 → 辅助功能」中授权后重新连接。';
     });
-    unawaited(_runMac(native));
+    unawaited(_runNative(native));
   }
 
-  Future<void> _runMac(MacDesktopClient native) async {
+  Future<void> _runNative(NativeDesktopClient native) async {
     try {
       await native.run((bytes) => renderJpeg(native, bytes));
     } catch (error) {
@@ -187,7 +190,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
     setState(() => image = frame);
   }
 
-  Future<void> renderJpeg(MacDesktopClient source, Uint8List jpeg) async {
+  Future<void> renderJpeg(NativeDesktopClient source, Uint8List jpeg) async {
     final codec = await ui.instantiateImageCodec(jpeg);
     try {
       final frame = await codec.getNextFrame();
@@ -218,7 +221,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
   @override
   void dispose() {
     statusTimer?.cancel();
-    widget.session.removeListener(_syncMac);
+    widget.session.removeListener(_syncNative);
     WidgetsBinding.instance.removeObserver(this);
     client?.close();
     focus.dispose();
@@ -284,9 +287,9 @@ class _DesktopViewerState extends State<_DesktopViewer>
     } else {
       final code = e.character?.runes.firstOrNull;
       final value = code != null && code >= 32 ? code : e.logicalKey.keyId;
-      final sym = rdp
+      final sym = rdp || windows
           ? scanCodes[e.physicalKey]
-          : mac
+          : isNative
           ? (((id >> 16) == 0x07) ? id & 0xffff : null)
           : special[e.logicalKey] ??
                 (value >= 32 && value <= 0x10ffff
@@ -332,7 +335,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
         localCursor: widget.session.native?.localCursor == true,
         onScroll: (position, delta, buttons) {
           final c = client;
-          if (c is MacDesktopClient) {
+          if (c is NativeDesktopClient) {
             c.scroll(
               delta.dx,
               delta.dy,
@@ -374,7 +377,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
       toolbar: (full, toggle) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (full || widget.onDisconnect == null)
+          if (full || widget.showToolbar || widget.onDisconnect == null)
             ColoredBox(
               color: const Color(0xff20242a),
               child: Row(
@@ -387,7 +390,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
                       style: const TextStyle(color: Colors.white),
                     ),
                   ),
-                  if (viewWidth != null && failure == null && !mac)
+                  if (viewWidth != null && failure == null && !isNative)
                     TextButton(
                       onPressed: () {
                         release();

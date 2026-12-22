@@ -115,7 +115,7 @@ part 'file_toolbar.dart';
 part 'docker_panel.dart';
 part 'ports_panel.dart';
 part 'port_mappings.dart';
-part 'mac_desktop_client.dart';
+part 'native_desktop_client.dart';
 part 'remote_desktop.dart';
 part 'desktop_viewer.dart';
 part 'desktop_controls.dart';
@@ -844,6 +844,9 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     await _saveServers();
   }
 
+  bool get _windowsHost =>
+      _status?['platform'] == 'windows' && _status?['desktopOnly'] == true;
+
   void _activate(
     ServerProfile server,
     ServerApi api,
@@ -857,7 +860,8 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
       _shellKey = GlobalKey<_ShellPanelState>();
       _activeServer = server;
       _status = result;
-      _section = section;
+      if (_windowsHost) api.portMappings.desktop._useWindowsHost();
+      _section = _windowsHost ? 'remote-desktop' : section;
     });
   }
 
@@ -1092,7 +1096,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     if (section == 'remote-desktop' && api != null) {
       return _DesktopDialog(
         api.portMappings.desktop,
-        directMac: window.directMac,
+        direct: window.direct,
         viewportKey: window.remoteViewport,
         closeWindow: () =>
             _desktopWindows.currentState?.quitSection('remote-desktop'),
@@ -1150,12 +1154,14 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   Widget _systemPanel({_SettingsPage initial = _SettingsPage.mcp}) =>
       _SystemPanel(
         key: ObjectKey(_api),
-        initial: initial,
+        initial: _windowsHost && initial == _SettingsPage.mcp
+            ? _SettingsPage.general
+            : initial,
         localMcp: _localMcp,
         onLanSsh: (host) => _openSsh(-1, host: host),
         active: _activeServer,
         servers: _servers,
-        api: _api,
+        api: _windowsHost ? null : _api,
         version: _status?['serverVersion']?.toString(),
       );
 
@@ -1205,8 +1211,10 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
           onSelected: () => _openSection('servers'),
         ),
         MacMenuEntry.item(_ui(context, '系统设置'), onSelected: _openSettings),
-        const MacMenuEntry.divider(),
-        ..._accountMenuEntries(),
+        if (!_windowsHost) ...[
+          const MacMenuEntry.divider(),
+          ..._accountMenuEntries(),
+        ],
         const MacMenuEntry.divider(),
         MacMenuEntry.item(
           _ui(context, '关于'),
@@ -1260,7 +1268,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         const SizedBox(width: 18),
         const _SidebarCalendarClock(),
         const SizedBox(width: 20),
-        if (_api != null) _accountButton(),
+        if (_api != null && !_windowsHost) _accountButton(),
       ],
     ),
   );
@@ -1321,55 +1329,60 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
             padding: EdgeInsets.zero,
             children: [
               _sideButton('我的服务器', Icons.dns_outlined, 'servers'),
-              _sideButton(
-                'Monitor',
-                Icons.dashboard_outlined,
-                'overview',
-                enabled: _activeServer != null,
-              ),
-              _sideButton(
-                'Playground',
-                Icons.forum_outlined,
-                'playground',
-                enabled: _activeServer != null,
-              ),
-              _sideButton(
-                'Nginx 配置',
-                Icons.settings_ethernet,
-                'nginx',
-                enabled: _activeServer != null,
-              ),
-              _sideButton(
-                '文件管理',
-                Icons.folder_open_outlined,
-                'files',
-                enabled: _activeServer != null,
-              ),
-              _sideButton(
-                '图片浏览',
-                Icons.photo_library_outlined,
-                'image-viewer',
-                enabled: _activeServer != null,
-              ),
-              _sideButton('音乐播放器', Icons.music_note_rounded, 'music'),
-              _sideButton(
-                'Terminal',
-                Icons.terminal,
-                'shell',
-                enabled: _activeServer != null,
-              ),
-              _sideButton(
-                '容器与镜像',
-                Icons.widgets_outlined,
-                'docker',
-                enabled: _activeServer != null,
-              ),
-              _sideButton(
-                '浏览器',
-                Icons.language,
-                'browser',
-                enabled: _activeServer != null,
-              ),
+              if (_windowsHost) ...[
+                _sideButton('远程桌面', Icons.desktop_windows, 'remote-desktop'),
+                _sideButton('音乐播放器', Icons.music_note_rounded, 'music'),
+              ] else ...[
+                _sideButton(
+                  'Monitor',
+                  Icons.dashboard_outlined,
+                  'overview',
+                  enabled: _activeServer != null,
+                ),
+                _sideButton(
+                  'Playground',
+                  Icons.forum_outlined,
+                  'playground',
+                  enabled: _activeServer != null,
+                ),
+                _sideButton(
+                  'Nginx 配置',
+                  Icons.settings_ethernet,
+                  'nginx',
+                  enabled: _activeServer != null,
+                ),
+                _sideButton(
+                  '文件管理',
+                  Icons.folder_open_outlined,
+                  'files',
+                  enabled: _activeServer != null,
+                ),
+                _sideButton(
+                  '图片浏览',
+                  Icons.photo_library_outlined,
+                  'image-viewer',
+                  enabled: _activeServer != null,
+                ),
+                _sideButton('音乐播放器', Icons.music_note_rounded, 'music'),
+                _sideButton(
+                  'Terminal',
+                  Icons.terminal,
+                  'shell',
+                  enabled: _activeServer != null,
+                ),
+                _sideButton(
+                  '容器与镜像',
+                  Icons.widgets_outlined,
+                  'docker',
+                  enabled: _activeServer != null,
+                ),
+                _sideButton(
+                  '浏览器',
+                  Icons.language,
+                  'browser',
+                  enabled: _activeServer != null,
+                ),
+              ],
               _sideButton(
                 '系统配置',
                 Icons.tune,
@@ -1469,6 +1482,14 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   );
 
   Widget _workspace() {
+    if (_section == 'remote-desktop') {
+      return _DesktopDialog(
+        _api!.portMappings.desktop,
+        key: ObjectKey(_api),
+        closeWindow: () => setState(() => _section = 'servers'),
+        showToolbar: true,
+      );
+    }
     // 只有服务器概览保留页面横幅，其余工作区页面把纵向空间留给内容。
     final banner = _section == 'overview';
     return Padding(
