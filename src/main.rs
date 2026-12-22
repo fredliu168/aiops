@@ -93,6 +93,7 @@ pub(crate) struct App {
     root: Dir,
     home: Dir,
     home_path: PathBuf,
+    terminal_home: PathBuf,
     workspace: Option<String>,
     home_label: String,
     home_preview: bool,
@@ -767,7 +768,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         Operation::ServerStatus => return dashboard::status(),
         Operation::Docker { action, id, path } => return dashboard::docker(root, action, id, path),
         Operation::Shell { command, cwd } => {
-            return run_shell(&app.home_path, command, cwd.as_deref());
+            return run_shell(&app.terminal_home, command, cwd.as_deref());
         }
         Operation::Complete { line, cwd } => {
             return run_complete(app, line, cwd.as_deref());
@@ -1331,7 +1332,8 @@ async fn run_terminal(app: Shared, mut socket: WebSocket, salt: [u8; 32]) {
         env::var("SHELL").ok().as_deref(),
         Path::new("/bin/bash").is_file(),
     );
-    let pty = match terminal::spawn(cols, rows, &app.home_path, &app.home_path, &shell) {
+    let home = &app.terminal_home;
+    let pty = match terminal::spawn(cols, rows, home, home, &shell) {
         Ok(pty) => pty,
         Err(error) => {
             let mut plain = vec![3u8];
@@ -1576,7 +1578,7 @@ fn path_parts(home: &Path, dir: &Path, token: &str) -> (PathBuf, String, String)
 /// Tab completion for the stateless command box: commands from PATH or file paths.
 #[cfg(unix)]
 fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Value> {
-    let dir = resolve_dir(&app.home_path, requested)?;
+    let dir = resolve_dir(&app.terminal_home, requested)?;
     let token = line
         .rsplit(|c: char| c.is_whitespace())
         .next()
@@ -1598,7 +1600,7 @@ fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Va
         || token.starts_with('.')
         || token.starts_with('~')
     {
-        let (base, shown, prefix) = path_parts(&app.home_path, &dir, &token);
+        let (base, shown, prefix) = path_parts(&app.terminal_home, &dir, &token);
         if let Ok(entries) = fs::read_dir(&base) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
@@ -1663,14 +1665,14 @@ fn run_complete(app: &App, line: &str, requested: Option<&str>) -> io::Result<Va
 /// The final `$PWD` is reported back over an extra pipe, so the web client can
 /// pass it as `cwd` on the next command and `cd` behaves like a shell session.
 #[cfg(unix)]
-fn run_shell(cwd: &Path, command: &str, requested: Option<&str>) -> io::Result<Value> {
-    run_shell_timeout(cwd, command, requested, SHELL_TIMEOUT)
+fn run_shell(home: &Path, command: &str, requested: Option<&str>) -> io::Result<Value> {
+    run_shell_timeout(home, command, requested, SHELL_TIMEOUT)
 }
 
 /// Like [`run_shell`], but with an explicit timeout for other callers.
 #[cfg(unix)]
 pub(crate) fn run_shell_timeout(
-    cwd: &Path,
+    home: &Path,
     command: &str,
     requested: Option<&str>,
     limit: Duration,
@@ -1684,7 +1686,7 @@ pub(crate) fn run_shell_timeout(
             "{name} 是交互式程序，单次命令没有终端；请点「连接终端」在 PTY 中运行"
         )));
     }
-    let dir = resolve_dir(cwd, requested)?;
+    let dir = resolve_dir(home, requested)?;
     let mut fds = [0i32; 2];
     if unsafe { nix::libc::pipe(fds.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
@@ -1700,7 +1702,7 @@ pub(crate) fn run_shell_timeout(
         .current_dir(&dir)
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("HOME", &dir)
+        .env("HOME", home)
         .env("TERM", "dumb")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1837,6 +1839,18 @@ async fn unix_app(secret: [u8; 32]) -> Result<Shared, Box<dyn std::error::Error>
             .or_else(|_| env::var("HOME"))
             .or_else(|_| env::var("FILE_ROOT"))?,
     )?;
+    // A container may expose the host filesystem in the browser while
+    // interactive shells need the signed-in user's own home directory.
+    let terminal_home = match env::var_os("TERMINAL_HOME") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            if !path.is_absolute() || !path.is_dir() {
+                return Err("TERMINAL_HOME 必须是存在的绝对目录路径".into());
+            }
+            fs::canonicalize(path)?
+        }
+        None => home_path.clone(),
+    };
     let root_path = fs::canonicalize(env::var("FILE_ROOT")?)?;
     // Keep state next to the managed files so a read-only root filesystem and a
     // writable data mount work without extra configuration. An explicitly
@@ -1874,6 +1888,7 @@ async fn unix_app(secret: [u8; 32]) -> Result<Shared, Box<dyn std::error::Error>
         home_label: home_path.display().to_string(),
         home_preview: env::var("HOME_PREVIEW").as_deref() == Ok("1"),
         home_path: home_path.clone(),
+        terminal_home,
         workspace: root_path
             .strip_prefix(&home_path)
             .ok()
@@ -1908,6 +1923,7 @@ fn directory_test_app() -> App {
         secret: [0; 32],
         transfers: Mutex::default(),
         home: root.try_clone().unwrap(),
+        terminal_home: home_path.clone(),
         home_path,
         workspace: None,
         home_label: String::new(),

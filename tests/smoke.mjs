@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {createHash,randomBytes} from "node:crypto";
-import {mkdtemp,mkdir,writeFile,truncate,rm,symlink} from "node:fs/promises";
+import {mkdtemp,mkdir,realpath,writeFile,truncate,rm,symlink} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {once} from "node:events";
@@ -18,9 +18,15 @@ const secret = randomBytes(32).toString("hex");
 let child;
 try {
   await mkdir(join(dir,"data"));
+  await mkdir(join(dir,"terminal","Documents"),{recursive:true});
+  const terminalHome = await realpath(join(dir,"terminal"));
+  const browseHome = await realpath(join(dir,"data"));
   await writeFile(join(dir,"key"),secret,{mode:0o600});
   await symlink(join(dir,"key"),join(dir,"data/outside"));
-  child = spawn("target/debug/xingxun-aiops",[],{env:{...process.env,LISTEN:"127.0.0.1:"+port,KEY_FILE:join(dir,"key"),FILE_ROOT:join(dir,"data")}});
+  child = spawn("target/debug/xingxun-aiops",[],{env:{
+    ...process.env,LISTEN:"127.0.0.1:"+port,KEY_FILE:join(dir,"key"),
+    FILE_ROOT:browseHome,BROWSE_HOME:browseHome,TERMINAL_HOME:terminalHome,
+  }});
   const fetchReal = globalThis.fetch;
   let ready = false;
   for(let i=0;i<100;i++) {
@@ -31,6 +37,8 @@ try {
   assert.ok(ready);
   assert.equal((await fetch(base)).status,404);
   const key = await importSecret(secret);
+  assert.equal((await call(key,{op:"home",path:"."},base)).home_label,browseHome);
+  assert.equal((await call(key,{op:"shell",command:"pwd"},base)).stdout.trim(),terminalHome);
   for (const command of ["date", "uname", "whoami"]) {
     const result = await call(key, {op:"shell", command}, base);
     assert.equal(result.code, 0);
@@ -47,6 +55,10 @@ try {
   assert.ok(changed.cwd);
   const pwd = await call(key, {op:"shell", command:"pwd", cwd: changed.cwd}, base);
   assert.match(pwd.stdout.trim(), /(^|\/)tmp$/);
+  const home = await call(key,{op:"shell",command:"cd ~ && pwd",cwd:changed.cwd},base);
+  assert.equal(home.stdout.trim(),terminalHome);
+  const tilde = await call(key,{op:"complete",line:"cd ~/Doc",cwd:changed.cwd},base);
+  assert.deepEqual(tilde.matches,["~/Documents/"]);
   await assert.rejects(call(key, {op:"shell", command:"pwd", cwd:"relative/path"}, base), /绝对路径/);
   await assert.rejects(call(key, {op:"shell", command:"vim /tmp/not-opened.txt"}, base), /连接终端/);
   const paths = await call(key, {op:"complete", line:"cd /tm"}, base);
@@ -105,10 +117,12 @@ try {
   new DataView(hello.buffer).setUint16(1, 80);
   new DataView(hello.buffer).setUint16(3, 24);
   terminal.send(await seal(hello));
-  terminal.send(await seal(new Uint8Array([1, ...new TextEncoder().encode("echo PTY_OK\n")])));
-  for (let i = 0; i < 100 && !output.includes("PTY_OK") && !failure; i++) await new Promise(r => setTimeout(r, 50));
+  const checkHome = 'printf "PTY_HOME=%s|%s|%s\\n" "$PWD" "$HOME" ~\n';
+  const expectedHome = "PTY_HOME=" + [terminalHome,terminalHome,terminalHome].join("|");
+  terminal.send(await seal(new Uint8Array([1, ...new TextEncoder().encode(checkHome)])));
+  for (let i = 0; i < 100 && !output.includes(expectedHome) && !failure; i++) await new Promise(r => setTimeout(r, 50));
   assert.ifError(failure);
-  assert.ok(output.includes("PTY_OK"), "terminal output should contain the echo result");
+  assert.ok(output.includes(expectedHome), "PTY must start in the configured shell home");
   terminal.close();
   const request = body => call(key,body,base);
   let captured, tamper = false;
