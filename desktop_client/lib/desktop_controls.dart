@@ -38,12 +38,8 @@ class DesktopControls extends StatelessWidget {
   Future<void> _show(BuildContext context, bool en) async {
     final box = context.findRenderObject() as RenderBox;
     final anchor = box.localToGlobal(box.size.bottomRight(Offset.zero));
-    final initial = settings;
-    var resolution = _nativeDesktopResolutions.indexWhere(
-      (r) => r.width == initial?.width && r.height == initial?.height,
-    );
-    var fps = initial?.fps;
-    var busy = false;
+    var applied = settings;
+    NativeDesktopSettings? pending;
     String? page;
     String? error;
     // Keep the menu on the root navigator when the full-screen bar auto-hides.
@@ -61,16 +57,9 @@ class DesktopControls extends StatelessWidget {
           const subWidth = 218.0;
           final right = left + width + subWidth <= size.width - 8;
           final compact = !right && left < subWidth + 8;
-          final preset = resolution < 0
-              ? null
-              : _nativeDesktopResolutions[resolution];
-          final selected = preset == null || fps == null
-              ? null
-              : NativeDesktopSettings(
-                  width: preset.width,
-                  height: preset.height,
-                  fps: fps!,
-                );
+          final busy = pending != null && error == null;
+          final current = busy ? pending : applied;
+          final retry = error == null ? null : pending;
           final theme = Theme.of(ctx);
           final dark = theme.brightness == Brightness.dark;
           final ink = dark ? Colors.white : const Color(0xff202124);
@@ -83,6 +72,29 @@ class DesktopControls extends StatelessWidget {
           );
           void show(String? value) {
             if (!busy && page != value) update(() => page = value);
+          }
+
+          Future<void> apply(NativeDesktopSettings next) async {
+            if (pending != null && error == null) return;
+            update(() {
+              page = null;
+              error = null;
+              pending = next == applied ? null : next;
+            });
+            if (pending == null) return;
+            try {
+              await onApply(next);
+              if (!ctx.mounted) return;
+              update(() {
+                applied = next;
+                pending = null;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              update(
+                () => error = e.toString().replaceFirst('Bad state: ', ''),
+              );
+            }
           }
 
           Widget row(
@@ -104,7 +116,7 @@ class DesktopControls extends StatelessWidget {
               onEnter: compact || (icon == null) ? null : (_) => show(branch),
               child: TextButton(
                 key: branch == null ? null : ValueKey(branch),
-                onPressed: busy ? null : tap,
+                onPressed: busy && branch != null ? null : tap,
                 style:
                     TextButton.styleFrom(
                       backgroundColor: active
@@ -235,8 +247,8 @@ class DesktopControls extends StatelessWidget {
             top +
                 (page == rate
                     ? 27.0
-                    : page == files && initial != null
-                    ? 90.0
+                    : page == files && current != null
+                    ? 63.0
                     : 0.0),
             max(8.0, size.height - 288),
           );
@@ -244,28 +256,35 @@ class DesktopControls extends StatelessWidget {
             children: [
               if (!compact || page == null)
                 panel(left, top, width, [
-                  if (initial != null) ...[
+                  if (current != null) ...[
                     row(
                       Icons.desktop_mac_outlined,
                       en ? 'Resolution' : '分辨率',
                       () => show(res),
                       branch: res,
-                      detail: preset == null
-                          ? null
-                          : preset.width == 0
+                      detail: current.width == 0
                           ? (en ? 'Native' : '原始')
-                          : preset.height == 0
-                          ? '${preset.width} px'
-                          : '${preset.width} × ${preset.height}',
+                          : current.height == 0
+                          ? '${current.width} px'
+                          : '${current.width} × ${current.height}',
                     ),
                     row(
                       Icons.speed,
                       en ? 'Frame rate' : '帧率',
                       () => show(rate),
                       branch: rate,
-                      detail: '$fps FPS',
+                      detail: '${current.fps} FPS',
                     ),
-                    if (error != null)
+                    if (busy)
+                      Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Text(
+                          en ? 'Reconnecting…' : '正在重新连接…',
+                          style: TextStyle(color: ink, fontSize: 12),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    if (retry != null) ...[
                       Padding(
                         padding: const EdgeInsets.all(6),
                         child: Text(
@@ -276,46 +295,12 @@ class DesktopControls extends StatelessWidget {
                           ),
                         ),
                       ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 28),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(6),
-                        ),
+                      row(
+                        Icons.refresh,
+                        en ? 'Retry' : '重试',
+                        () => apply(retry),
                       ),
-                      onPressed: busy || selected == null || selected == initial
-                          ? null
-                          : () async {
-                              update(() {
-                                busy = true;
-                                error = null;
-                                page = null;
-                              });
-                              try {
-                                await onApply(selected);
-                                if (ctx.mounted &&
-                                    ModalRoute.of(ctx)?.isCurrent == true) {
-                                  Navigator.pop(ctx);
-                                }
-                              } catch (e) {
-                                if (ctx.mounted) {
-                                  update(() {
-                                    busy = false;
-                                    error = e.toString().replaceFirst(
-                                      'Bad state: ',
-                                      '',
-                                    );
-                                  });
-                                }
-                              }
-                            },
-                      child: Text(
-                        busy
-                            ? (en ? 'Switching…' : '切换中…')
-                            : (en ? 'Apply' : '应用'),
-                      ),
-                    ),
+                    ],
                     divider,
                   ],
                   if (onFiles != null) ...[
@@ -360,27 +345,35 @@ class DesktopControls extends StatelessWidget {
                       ),
                       divider,
                     ],
-                    if (page == res)
-                      for (final (i, r) in _nativeDesktopResolutions.indexed)
+                    if (current != null && page == res)
+                      for (final r in _nativeDesktopResolutions)
                         row(
                           null,
                           _resolutionLabel(r, en),
-                          () => update(() {
-                            resolution = i;
-                            page = null;
-                          }),
-                          checked: i == resolution,
+                          () => apply(
+                            NativeDesktopSettings(
+                              width: r.width,
+                              height: r.height,
+                              fps: current.fps,
+                            ),
+                          ),
+                          checked:
+                              r.width == current.width &&
+                              r.height == current.height,
                         ),
-                    if (page == rate)
+                    if (current != null && page == rate)
                       for (final value in _nativeDesktopFpsOptions.reversed)
                         row(
                           null,
                           '$value FPS',
-                          () => update(() {
-                            fps = value;
-                            page = null;
-                          }),
-                          checked: value == fps,
+                          () => apply(
+                            NativeDesktopSettings(
+                              width: current.width,
+                              height: current.height,
+                              fps: value,
+                            ),
+                          ),
+                          checked: value == current.fps,
                         ),
                     if (page == files) ...[
                       row(

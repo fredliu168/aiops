@@ -275,9 +275,12 @@ final _picture = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
 );
 
-Future<RemoteDesktopSession> _startSession(_FakeDesktopServer server) async {
+Future<RemoteDesktopSession> _startSession(
+  _FakeDesktopServer server, {
+  bool silent = false,
+}) async {
   SharedPreferences.setMockInitialValues({});
-  server.picture = _picture;
+  server.picture = silent ? null : _picture;
   await server.start();
   addTearDown(server.close);
   final api = ServerApi(
@@ -302,6 +305,72 @@ void main() {
   HttpOverrides.global = null;
 
   const changed = MacDesktopSettings(width: 1920, height: 1080, fps: 60);
+
+  Future<void> nextConnection(RemoteDesktopSession session) async {
+    final previous = session.native;
+    final ready = Completer<void>();
+    void check() {
+      if (session.native != null &&
+          session.native != previous &&
+          !ready.isCompleted) {
+        ready.complete();
+      }
+    }
+
+    session.addListener(check);
+    try {
+      await ready.future.timeout(const Duration(seconds: 10));
+    } finally {
+      session.removeListener(check);
+    }
+  }
+
+  test('应用新设置并显示首帧后断流，自动按新参数重连，恢复输入', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    await session.changeNativeSettings(changed);
+    final recovered = nextConnection(session);
+    await server.socket!.close();
+    await recovered;
+    expect(server.operations, hasLength(3));
+    final op = server.operations.last;
+    expect([op['width'], op['height'], op['fps']], [1920, 1080, 60]);
+    session.native!.pointer(0, 10, 20);
+    await server.waitForMessages(1);
+    expect(server.received.single['t'], 'pointer');
+  });
+
+  test('进入桌面时只有握手没有画面也会自动申请新票据', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server, silent: true);
+    server.picture = _picture;
+    await nextConnection(session);
+    expect(server.operations, hasLength(2));
+    expect(session.native!.usesH264, isFalse);
+  });
+
+  test('断线后重试失败会退避再连，用户退出会取消后续恢复', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    final recovered = nextConnection(session);
+    final hello = server.helloSent = Completer<void>();
+    server.picture = [1, 2, 3];
+    await server.socket!.close();
+    await hello.future.timeout(const Duration(seconds: 3));
+    server.picture = _picture;
+    await recovered;
+    expect(server.operations, hasLength(3));
+    final disconnected = Completer<void>();
+    session.addListener(() {
+      if (!disconnected.isCompleted) disconnected.complete();
+    });
+    await server.socket!.close();
+    await disconnected.future.timeout(const Duration(seconds: 2));
+    await session.stop();
+    await Future<void>.delayed(const Duration(milliseconds: 3200));
+    expect(session.connected, isFalse);
+    expect(server.operations, hasLength(3));
+  });
 
   test('切换分辨率和帧率等首帧解码后才关闭旧连接并保存设置', () async {
     final server = _FakeDesktopServer();

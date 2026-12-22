@@ -192,7 +192,9 @@ class NativeDesktopClient implements DesktopTransport {
         await ws.close();
         throw StateError('Windows 桌面连接协议无效');
       }
-      if (windows) ws.pingInterval = const Duration(seconds: 15);
+      // A static desktop may send no new pictures. Use WebSocket liveness
+      // rather than frame frequency to detect a lost network connection.
+      ws.pingInterval = const Duration(seconds: 15);
       final client = NativeDesktopClient._(
         platform,
         ws,

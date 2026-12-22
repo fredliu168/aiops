@@ -24,6 +24,8 @@ class _DesktopStream {
   ui.Image? image;
   Object? failure;
   VoidCallback? onChanged;
+  VoidCallback? onEnded;
+  bool pictureReady = false;
 
   Future<void> _run() async {
     try {
@@ -33,6 +35,7 @@ class _DesktopStream {
     } finally {
       client.close();
       if (!_firstImage.isCompleted) _firstImage.complete();
+      onEnded?.call();
       onChanged?.call();
     }
   }
@@ -54,7 +57,12 @@ class _DesktopStream {
     }
   }
 
-  Future<void> waitForPicture() async {
+  Future<void> waitForPicture() => _waitForPicture().timeout(
+    const Duration(seconds: 6),
+    onTimeout: () => throw StateError('等待远程桌面画面超时'),
+  );
+
+  Future<void> _waitForPicture() async {
     final decoder = client._decoder;
     if (decoder == null) {
       await _firstImage.future;
@@ -69,10 +77,12 @@ class _DesktopStream {
       }
     }
     if (client._closed) throw failure ?? StateError('远程桌面连接已断开');
+    pictureReady = true;
   }
 
   void close() {
     onChanged = null;
+    onEnded = null;
     client.close();
     if (!_firstImage.isCompleted) _firstImage.complete();
     image?.dispose();
@@ -98,17 +108,95 @@ class RemoteDesktopSession extends ChangeNotifier {
   String _settingsKey(DesktopProtocol type) =>
       '${type.name}Desktop.${api.profile.id}.${api.profile.origin}';
 
+  Timer? _retryTimer;
+  int _retries = 0;
+  bool get _reconnecting => _busy || _retryTimer != null;
+
+  void _activate(_DesktopStream stream) {
+    _stream = stream;
+    final uptime = Stopwatch()..start();
+    stream.onEnded = () {
+      if (_stream != stream) return;
+      // Cap rapid disconnect/reconnect loops, but give a stable session a
+      // fresh retry budget when a later network outage occurs.
+      if (uptime.elapsed >= const Duration(seconds: 30)) _retries = 0;
+      _scheduleRecovery();
+    };
+    if (!stream.pictureReady) unawaited(_checkFirstPicture(stream));
+  }
+
+  Future<void> _checkFirstPicture(_DesktopStream stream) async {
+    try {
+      await stream.waitForPicture();
+    } catch (e) {
+      if (_stream != stream || stream.client._closed) return;
+      stream.failure = e;
+      stream.client.close();
+      _scheduleRecovery();
+    }
+  }
+
+  void _scheduleRecovery() {
+    final source = _stream;
+    if (source == null || !source.client._closed || _closed || _reconnecting) {
+      return;
+    }
+    const delays = [400, 1200, 3000];
+    if (_retries >= delays.length) return;
+    _retryTimer = Timer(Duration(milliseconds: delays[_retries++]), () {
+      _retryTimer = null;
+      if (_stream == source) unawaited(_recover());
+    });
+    notifyListeners();
+  }
+
+  Future<void> _recover() async {
+    try {
+      await _replaceNative(_settings, recovering: true);
+    } catch (e) {
+      // The replacement's finally block schedules another bounded attempt.
+      if (_stream?.client._closed == true) {
+        _stream?.failure = e;
+        notifyListeners();
+      }
+    }
+  }
+
+  void _retryNow() {
+    if (_reconnecting || _stream?.client._closed != true) return;
+    _retries = 0;
+    unawaited(_recover());
+  }
+
+  Future<void> changeNativeSettings(NativeDesktopSettings value) =>
+      _replaceNative(value, recovering: false);
+
   // A new ticket is required for each attempt. Keep the current picture
   // and input route live until the replacement produces a usable frame.
-  Future<void> changeNativeSettings(NativeDesktopSettings value) async {
+  Future<void> _replaceNative(
+    NativeDesktopSettings value, {
+    required bool recovering,
+  }) async {
     final previous = _stream;
-    if (previous == null || _closed || value == _settings) return;
+    if (previous == null || _closed) return;
+    final offline = previous.client._closed;
+    if (!offline && value == _settings) return;
     if (_busy) throw StateError('正在重新连接远程桌面');
-    if (previous.client._transferring) throw StateError('请等待文件传输完成');
+    if (!offline && previous.client._transferring) {
+      throw StateError('请等待文件传输完成');
+    }
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (!recovering) _retries = 0;
     _busy = true;
     notifyListeners();
     try {
-      for (final allowH264 in [true, false]) {
+      // Drop straight to JPEG after an empty initial stream. For a live
+      // settings change, keep the immediate second attempt as a fallback.
+      final codecs = recovering
+          ? [previous.pictureReady && _retries <= 1]
+          : [true, false];
+      for (final (index, allowH264) in codecs.indexed) {
         try {
           final connecting = NativeDesktopClient.connect(
             api,
@@ -132,32 +220,33 @@ class RemoteDesktopSession extends ChangeNotifier {
           }
           final next = _pending = _DesktopStream(client);
           notifyListeners();
-          await next.waitForPicture().timeout(
-            const Duration(seconds: 6),
-            onTimeout: () => throw StateError('等待远程桌面画面超时'),
-          );
+          await next.waitForPicture();
           if (_stream != previous) return;
           break;
         } catch (_) {
           if (_stream != previous) return;
           _pending?.close();
           _pending = null;
-          if (!allowH264) rethrow;
+          if (index == codecs.length - 1) rethrow;
           notifyListeners();
         }
       }
-      if (previous.client._transferring) throw StateError('请等待文件传输完成');
-      _stream = _pending!;
+      if (!previous.client._closed && previous.client._transferring) {
+        throw StateError('请等待文件传输完成');
+      }
+      _activate(_pending!);
       _pending = null;
       _settings = value;
       notifyListeners();
       previous.close();
+      if (recovering) return;
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_settingsKey(protocol), value.encode());
     } finally {
       _pending?.close();
       _pending = null;
       _busy = false;
+      _scheduleRecovery();
       notifyListeners();
     }
   }
@@ -205,7 +294,7 @@ class RemoteDesktopSession extends ChangeNotifier {
         protocol = type;
         remote = port;
         _settings = settings;
-        _stream = _DesktopStream(client);
+        _activate(_DesktopStream(client));
       } finally {
         _busy = false;
         notifyListeners();
@@ -240,6 +329,9 @@ class RemoteDesktopSession extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retries = 0;
     final oldProxy = _proxy;
     final oldNative = _stream;
     _pending?.close();

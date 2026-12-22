@@ -354,7 +354,9 @@ class _DesktopViewerState extends State<_DesktopViewer>
     final viewHeight = textureId != null ? native!.height : frame?.height;
     final failure = stream?.failure?.toString() ?? this.failure;
     final warming = widget.session._pending?.client.textureId;
-    final status = isNative && widget.session._busy
+    final reconnecting = isNative && widget.session._reconnecting;
+    final offline = native?._closed == true;
+    final status = reconnecting
         ? (en ? 'Reconnecting…' : '正在重新连接…')
         : transferStatus;
     return DesktopViewport(
@@ -453,12 +455,28 @@ class _DesktopViewerState extends State<_DesktopViewer>
             ),
           ColoredBox(
             color: Colors.black,
-            child: failure != null || viewWidth == null
+            child: offline || failure != null || viewWidth == null
                 ? Center(
-                    child: Text(
-                      failure ??
-                          (en ? 'Connecting to $protocol…' : '正在连接 $protocol…'),
-                      style: const TextStyle(color: Colors.white),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (offline && reconnecting)
+                          const CircularProgressIndicator(color: Colors.white)
+                        else
+                          Text(
+                            failure ??
+                                (en
+                                    ? 'Connecting to $protocol…'
+                                    : '正在连接 $protocol…'),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        if (offline && !reconnecting)
+                          TextButton.icon(
+                            onPressed: widget.session._retryNow,
+                            icon: const Icon(Icons.refresh),
+                            label: Text(en ? 'Reconnect' : '重新连接'),
+                          ),
+                      ],
                     ),
                   )
                 : textureId != null
