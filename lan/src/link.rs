@@ -3,7 +3,7 @@ use serde::Serialize;
 use snow::{HandshakeState, StatelessTransportState};
 use std::{
     cell::RefCell,
-    io::{Error, Result},
+    io::{Error, ErrorKind, Result},
     net::{Ipv4Addr, SocketAddr},
     time::Duration,
 };
@@ -262,6 +262,19 @@ impl Device<'_> {
     }
 }
 
+// A peer finishing the probe can close the relay stream just before our
+// last tick. Winsock reports WSAECONNABORTED (10053) in this case.
+fn finished_probe(replies: u64, kind: ErrorKind) -> bool {
+    replies >= 8
+        && matches!(
+            kind,
+            ErrorKind::UnexpectedEof
+                | ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::BrokenPipe
+        )
+}
+
 pub async fn probe(node: &Node, forced: bool) -> Result<Status> {
     let status = RefCell::new(Status::new(node, forced));
     // Unprivileged data-plane test. Both endpoints must return the complete
@@ -270,16 +283,8 @@ pub async fn probe(node: &Node, forced: bool) -> Result<Status> {
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
     let result = run(node, forced, Device::Test(&bytes), &status).await;
     let st = status.into_inner();
-    // The two probe timers start one network hop apart. A peer may finish
-    // first and close the TCP connection before our last tick.
     if let Err(err) = result
-        && (st.relay_replies + st.direct_replies < 8
-            || !matches!(
-                err.kind(),
-                std::io::ErrorKind::UnexpectedEof
-                    | std::io::ErrorKind::ConnectionReset
-                    | std::io::ErrorKind::BrokenPipe
-            ))
+        && !finished_probe(st.relay_replies + st.direct_replies, err.kind())
     {
         return Err(err);
     }
@@ -430,6 +435,15 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_only_tolerates_late_disconnects_after_verified_echoes() {
+        assert!(finished_probe(8, ErrorKind::ConnectionAborted));
+        assert!(!finished_probe(7, ErrorKind::ConnectionAborted));
+        assert!(!finished_probe(12, ErrorKind::InvalidData));
+        assert!(!finished_probe(12, ErrorKind::TimedOut));
+    }
+
     fn endpoints() -> (Codec, Codec) {
         let key = rand::random();
         let mut a = handshake(&key, b"test", true).unwrap();

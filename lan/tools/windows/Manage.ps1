@@ -11,6 +11,16 @@ $ErrorActionPreference = 'Stop'
 $serviceName = 'XingxunLAN'
 $driverSha = 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce'
 
+function Get-XingxunFileHash([string]$Path) {
+    # Windows PowerShell can inherit a module path without Get-FileHash.
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Test-XingxunPackage {
     $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SHA256SUMS') -Encoding ASCII
     foreach ($name in @('xingxun-lan.exe', 'wintun.dll', 'WINTUN-LICENSE.txt', 'Manage.ps1')) {
@@ -18,7 +28,7 @@ function Test-XingxunPackage {
         if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "无效的安装文件 $name"
         }
-        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        $hash = Get-XingxunFileHash $file.FullName
         if ($manifest -notcontains "$hash  $name" -or ($name -eq 'wintun.dll' -and $hash -ne $driverSha)) {
             throw "文件校验失败 $name"
         }
@@ -94,7 +104,7 @@ try {
                 throw '检测到现有安装，已保留原配置。请用 Start.cmd 启动。'
             }
             Test-XingxunPackage
-            $expectedExe = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'xingxun-lan.exe') -Algorithm SHA256).Hash
+            $expectedExe = Get-XingxunFileHash (Join-Path $PSScriptRoot 'xingxun-lan.exe')
             if (!$Config) {
                 Add-Type -AssemblyName System.Windows.Forms
                 $dialog = New-Object System.Windows.Forms.OpenFileDialog
@@ -120,8 +130,8 @@ try {
                 foreach ($name in @('xingxun-lan.exe', 'wintun.dll', 'WINTUN-LICENSE.txt')) {
                     [IO.File]::Copy((Join-Path $PSScriptRoot $name), (Join-Path $root $name))
                 }
-                if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedExe -or
-                    (Get-FileHash -LiteralPath (Join-Path $root 'wintun.dll') -Algorithm SHA256).Hash -ne $driverSha) {
+                if ((Get-XingxunFileHash $exe) -ne $expectedExe -or
+                    (Get-XingxunFileHash (Join-Path $root 'wintun.dll')) -ne $driverSha) {
                     throw '安装文件发生变化，已停止安装。'
                 }
                 [IO.File]::Copy($source.FullName, $nodeFile)
