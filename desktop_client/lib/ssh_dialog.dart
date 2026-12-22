@@ -23,7 +23,7 @@ class _SshDialogState extends State<SshDialog> {
       user = TextEditingController(),
       password = TextEditingController();
   List<SshProfile> profiles = [];
-  bool remember = true, startup = false;
+  bool remember = true;
   bool missingPassword = false;
   final errorLabel = GlobalKey();
   bool get active => mounted && ModalRoute.of(context)?.isCurrent == true;
@@ -120,7 +120,6 @@ class _SshDialogState extends State<SshDialog> {
       port.text = p?.port.toString() ?? '22';
       user.text = p?.user ?? '';
       remember = p?.rememberPassword ?? true;
-      startup = p?.connectOnStartup ?? false;
       missingPassword = false;
       password.clear();
       error = null;
@@ -153,7 +152,7 @@ class _SshDialogState extends State<SshDialog> {
         );
         return;
       }
-      if ((connect || startup) && password.text.isEmpty && !canReuse) {
+      if (connect && password.text.isEmpty && !canReuse) {
         showError(tr('请输入密码', 'Enter a password.'));
         return;
       }
@@ -195,18 +194,12 @@ class _SshDialogState extends State<SshDialog> {
           if (!mounted || saved == null) return;
           secret = saved;
         }
-        if (startup) {
-          for (var i = 0; i < next.length; i++) {
-            if (next[i].connectOnStartup) next[i] = next[i]._withoutStartup();
-          }
-        }
         updated = SshProfile(
           name: name.text.trim(),
           host: h,
           port: n,
           user: u,
           rememberPassword: remember,
-          connectOnStartup: startup,
           profileId:
               previous != null &&
                   previous.matches(h, n, u) &&
@@ -440,22 +433,8 @@ class _SshDialogState extends State<SshDialog> {
                 ),
                 onChanged: busy
                     ? null
-                    : (value) => setState(() {
-                        remember = value!;
-                        if (!remember) startup = false;
-                      }),
+                    : (value) => setState(() => remember = value!),
               ),
-              if (remember)
-                CheckboxListTile(
-                  value: startup,
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(tr('启动客户端时自动连接', 'Connect on startup')),
-                  onChanged: busy
-                      ? null
-                      : (value) => setState(() => startup = value!),
-                ),
               if (current?.hasPassword == true && !missingPassword && !canReuse)
                 Text(
                   tr('保存后将移除原密码。', 'Saving will remove the previous password.'),

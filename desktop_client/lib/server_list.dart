@@ -438,20 +438,18 @@ class _SshServerRow extends StatelessWidget {
     final accent = dark ? const Color(0xff70b9ff) : const Color(0xff0065c8);
     final iconSize = compact ? 38.0 : 44.0;
     final named = profile.name.isNotEmpty;
-    final (icon, detail, detailColor) = profile.connectOnStartup
-        ? (Icons.bolt_rounded, '启动时自动连接', accent)
-        : profile.hasPassword
-        ? (Icons.key_rounded, '已保存密码', secondary)
-        : (Icons.key_off_outlined, '未保存密码', secondary);
+    final (icon, detail) = profile.hasPassword
+        ? (Icons.key_rounded, '已保存密码')
+        : (Icons.key_off_outlined, '未保存密码');
     final loginInfo = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 15, color: detailColor),
+        Icon(icon, size: 15, color: secondary),
         const SizedBox(width: 4),
         Flexible(
           child: _line(
             _ui(context, detail),
-            TextStyle(fontSize: 12, color: detailColor),
+            TextStyle(fontSize: 12, color: secondary),
           ),
         ),
       ],

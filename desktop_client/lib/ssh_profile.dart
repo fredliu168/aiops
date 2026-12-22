@@ -9,7 +9,6 @@ class SshProfile {
     required this.port,
     required this.user,
     this.rememberPassword = true,
-    this.connectOnStartup = false,
     this._credentialId,
     this._profileId,
   });
@@ -17,7 +16,7 @@ class SshProfile {
   static const _storage = 'ssh.profiles.v1';
   final String name, host, user;
   final int port;
-  final bool rememberPassword, connectOnStartup;
+  final bool rememberPassword;
   final String? _credentialId, _profileId;
 
   // Never grant access by list position or alias. Changing the login, endpoint
@@ -81,7 +80,6 @@ class SshProfile {
       // Older passwordless entries have no unique identifier. Give each
       // a distinct reference, persisted on the next edit of the SSH list.
       profileId: data['profileId'] ?? (id == null ? 'legacy-$index' : null),
-      connectOnStartup: id != null && data['connectOnStartup'] == true,
     );
   }
 
@@ -93,7 +91,6 @@ class SshProfile {
     if (!rememberPassword) 'rememberPassword': false,
     if (hasPassword) 'credentialId': _credentialId,
     if (_profileId != null) 'profileId': _profileId,
-    if (connectOnStartup) 'connectOnStartup': true,
   });
 
   static List<SshProfile> _load(SharedPreferences prefs) => [
@@ -101,16 +98,6 @@ class SshProfile {
         in (prefs.getStringList(_storage) ?? <String>[]).indexed)
       SshProfile._decode(record, index),
   ];
-
-  SshProfile _withoutStartup() => SshProfile(
-    name: name,
-    host: host,
-    port: port,
-    user: user,
-    rememberPassword: rememberPassword,
-    credentialId: _credentialId,
-    profileId: _profileId,
-  );
 
   static String _newId() {
     final random = Random.secure();

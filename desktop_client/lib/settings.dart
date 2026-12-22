@@ -885,7 +885,6 @@ const _englishLabels = <String, String>{
       'Select + SSH and enter the host, port, and username.',
   '搜索名称、主机或用户名': 'Search name, host or username',
   '编辑 SSH 连接': 'Edit SSH connection',
-  '启动时自动连接': 'Connect on startup',
   '已保存密码': 'Password saved',
   '未保存密码': 'Password not saved',
   '连接': 'Connect',

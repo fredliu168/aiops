@@ -8,7 +8,6 @@ import 'package:xingxun_desktop/main.dart';
 
 const storage = FlutterSecureStorage();
 const rememberLabel = '在本机安全存储中保存密码';
-const startupLabel = '启动客户端时自动连接';
 
 Future<void> tapText(WidgetTester tester, String label) async {
   final target = find.text(label).last;
@@ -32,15 +31,13 @@ Future<void> openDialog(WidgetTester tester, {int index = -1}) async {
 Future<void> addProfile(
   WidgetTester tester,
   String host,
-  String password, {
-  bool startup = false,
-}) async {
+  String password,
+) async {
   await openDialog(tester);
   final fields = find.byType(TextField);
   await tester.enterText(fields.at(1), host);
   await tester.enterText(fields.at(3), 'alice');
   await tester.enterText(fields.at(4), password);
-  if (startup) await tapText(tester, startupLabel);
   await tapText(tester, '保存');
 }
 
@@ -122,7 +119,10 @@ void main() {
     await tapText(tester, '保存');
     expect((await storage.readAll()).values.single, 'other secret');
     await openDialog(tester, index: 0);
-    expect(find.text(startupLabel), findsNothing);
+    expect(
+      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+      isFalse,
+    );
     await tester.enterText(fields.at(4), 'one-time');
     await tapText(tester, '保存');
     expect((await storage.readAll()).values.single, 'other secret');
@@ -160,24 +160,51 @@ void main() {
     expect(find.text('找不到已保存的密码，请重新输入。'), findsOneWidget);
   });
 
-  testWidgets('仅对选定的 SSH 连接执行启动登录，篡改主机后读不到原密码', (tester) async {
-    await addProfile(tester, 'one.example', 'first secret', startup: true);
-    await addProfile(tester, 'two.example', 'second secret', startup: true);
+  testWidgets('旧版启用了自动连接的 SSH 记录在启动时只加载，重新保存后保留原密码', (tester) async {
+    await addProfile(tester, 'one.example', 'first secret');
     final prefs = await SharedPreferences.getInstance();
-    final rows = prefs.getStringList('ssh.profiles.v1')!;
-    expect(jsonDecode(rows.first)['connectOnStartup'], isNot(true));
-    expect(jsonDecode(rows.last)['connectOnStartup'], isTrue);
-    rows[1] = rows[1].replaceFirst('two.example', 'changed.example');
-    await prefs.setStringList('ssh.profiles.v1', rows);
+    final original = jsonDecode(
+      prefs.getStringList('ssh.profiles.v1')!.single,
+    ) as Map<String, dynamic>;
+    expect(original, isNot(contains('connectOnStartup')));
+    final legacy = jsonEncode({...original, 'connectOnStartup': true});
+    await prefs.setStringList('ssh.profiles.v1', [legacy]);
+    final saved = await storage.readAll();
+    // A locked or missing password must not prompt the user during startup.
+    FlutterSecureStorage.setMockInitialValues({});
     await tester.pumpWidget(const MaterialApp(home: DesktopHome()));
     await tester.pumpAndSettle();
-    expect(find.text('changed.example'), findsOneWidget);
-    expect(find.text('找不到已保存的密码，请重新输入。'), findsOneWidget);
-    expect((await storage.readAll()).length, 2);
-    await tapText(tester, '关闭');
-    expect(find.text('启动时自动连接'), findsOneWidget);
+    expect(find.byType(SshDialog), findsNothing);
+    expect(find.text('alice@one.example:22'), findsOneWidget);
+    expect(find.text('启动时自动连接'), findsNothing);
     expect(find.text('已保存密码'), findsOneWidget);
     expect(find.byTooltip('已连接'), findsNothing);
+    expect(prefs.getStringList('ssh.profiles.v1')!.single, legacy);
+    FlutterSecureStorage.setMockInitialValues(saved);
+    await tester.tap(find.byTooltip('编辑 SSH 连接'));
+    await tester.pumpAndSettle();
+    expect(find.text('启动客户端时自动连接'), findsNothing);
+    await tapText(tester, '保存');
+    expect(
+      jsonDecode(prefs.getStringList('ssh.profiles.v1')!.single),
+      original,
+    );
+    expect(await storage.readAll(), saved);
+  });
+
+  testWidgets('手动连接被篡改的主机时读不到原密码', (tester) async {
+    await addProfile(tester, 'one.example', 'first secret');
+    final prefs = await SharedPreferences.getInstance();
+    final row = prefs.getStringList('ssh.profiles.v1')!.single;
+    await prefs.setStringList('ssh.profiles.v1', [
+      row.replaceFirst('one.example', 'changed.example'),
+    ]);
+    await tester.pumpWidget(const MaterialApp(home: DesktopHome()));
+    await tester.pumpAndSettle();
+    expect(find.byType(SshDialog), findsNothing);
+    await tapText(tester, 'alice@changed.example:22');
+    expect(find.text('找不到已保存的密码，请重新输入。'), findsOneWidget);
+    expect((await storage.readAll()).values.single, 'first secret');
   });
 
   testWidgets('安全存储拒绝写入时不保存密码或伪造成功状态', (tester) async {

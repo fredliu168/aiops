@@ -696,10 +696,6 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     for (final server in _servers) {
       _probe(server);
     }
-    final startup = _sshProfiles.indexWhere((p) => p.connectOnStartup);
-    if (startup >= 0 && mounted && ModalRoute.of(context)?.isCurrent == true) {
-      await _openSsh(startup);
-    }
   }
 
   Future<void> _saveServers() async {
