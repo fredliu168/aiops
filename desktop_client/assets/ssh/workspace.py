@@ -53,34 +53,96 @@ def listing(p, req):
                 workspace="", home_label="/", home_preview=True)
 
 
-def command(args):
+# Non-interactive SSH commands often have a shorter PATH than login shells.
+def executable(name):
+    paths = [os.environ.get("PATH") or os.defpath, "/usr/local/bin", "/usr/local/sbin",
+             "/usr/bin", "/usr/sbin", "/snap/bin", "/opt/homebrew/bin"]
+    return shutil.which(name, path=os.pathsep.join(paths))
+
+
+# Pair alternate configuration directories with their own nginx binary.
+NGINX_LOCATIONS = (
+    ("etc/nginx", None),
+    ("usr/local/nginx/conf", "usr/local/nginx/sbin/nginx"),
+    ("www/server/nginx/conf", "www/server/nginx/sbin/nginx"),
+    ("usr/local/openresty/nginx/conf", "usr/local/openresty/nginx/sbin/nginx"),
+    ("opt/homebrew/etc/nginx", "opt/homebrew/bin/nginx"),
+    ("usr/local/etc/nginx", "usr/local/bin/nginx"),
+)
+
+
+def nginx_location():
+    # Prefer a main configuration over an empty leftover package directory.
+    fallback = None
+    for directory, binary in NGINX_LOCATIONS:
+        root = path(directory)
+        try:
+            if not stat.S_ISDIR(root.stat().st_mode):
+                continue
+            fallback = fallback or (directory, binary)
+            if stat.S_ISREG((root / "nginx.conf").stat().st_mode):
+                break
+        except FileNotFoundError:
+            continue
+    else:
+        if not fallback:
+            return dict(issue="nginx_config" if executable("nginx") else "nginx_missing")
+        directory, binary = fallback
+        root = path(directory)
+    if not os.access(root, os.R_OK | os.X_OK):
+        return dict(issue="nginx_permission", detail=str(root))
+    dirs = [directory]
+    for sub in ("conf.d", "sites-available"):
+        if (root / sub).is_dir():
+            dirs.append(directory + "/" + sub)
+    nginx = executable("nginx") if binary is None else shutil.which(str(path(binary)))
+    return dict(dirs=dirs, executable=nginx, main=(root / "nginx.conf").is_file())
+
+
+def command(args, *, listing=False):
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=600, stdin=subprocess.DEVNULL)
+                            timeout=30 if listing else 600, stdin=subprocess.DEVNULL)
     text = result.stdout.decode(errors="replace")
     errors = result.stderr.decode(errors="replace")
     if result.returncode:
         raise RuntimeError(errors or text or "Command failed")
-    return text or errors
+    return text if listing else text or errors
 
 
 def docker(req):
     action = req["action"]
+    cli = executable("docker")
     if action in ("containers", "images"):
+        if not cli:
+            return dict(issue="docker_missing")
         args = ["ps", "-a"] if action == "containers" else ["images"]
-        rows = command(["docker"] + args + ["--format", "{{json .}}"])
-        return [json.loads(row) for row in rows.splitlines() if row]
+        try:
+            rows = command([cli] + args + ["--format", "{{json .}}"], listing=True)
+        except subprocess.TimeoutExpired:
+            return dict(issue="docker_timeout")
+        except (RuntimeError, PermissionError) as exc:
+            detail = str(exc).strip()
+            message = detail.lower()
+            if "permission denied" in message:
+                return dict(issue="docker_permission", detail=detail)
+            if "cannot connect" in message or "failed to connect" in message:
+                return dict(issue="docker_daemon", detail=detail)
+            raise
+        return [json.loads(row) for row in rows.splitlines() if row.strip()]
+    if not cli:
+        raise FileNotFoundError("Docker CLI not found")
     if action == "load":
-        return command(["docker", "load", "-i", str(path(req["path"]))])
+        return command([cli, "load", "-i", str(path(req["path"]))])
     ident = req["id"]
     if not re.fullmatch(r"(?:sha256:)?[a-fA-F0-9]{12,64}", ident):
         raise ValueError("Invalid Docker ID")
     if action == "save":
         with path(req["path"]).open("xb") as output:
-            subprocess.run(["docker", "save", ident], stdout=output, check=True)
+            subprocess.run([cli, "save", ident], stdout=output, check=True)
         return "OK"
     verb = {"start": "start", "stop": "stop", "restart": "restart",
             "remove": "rm", "remove_image": "rmi"}[action]
-    return command(["docker", verb, ident])
+    return command([cli, verb, ident])
 
 
 def encode(data):
@@ -132,11 +194,23 @@ def handle(req):
                            stdin=subprocess.DEVNULL, timeout=30)
         return dict(stdout=r.stdout.decode(errors="replace"),
                     stderr=r.stderr.decode(errors="replace"), code=r.returncode)
+    if op == "nginxinfo":
+        try:
+            return nginx_location()
+        except PermissionError as exc:
+            return dict(issue="nginx_permission", detail=exc.filename)
     if op == "nginxcheck":
-        nginx = shutil.which("nginx") or "/usr/sbin/nginx"
-        msg = command([nginx, "-t"])
+        root = req.get("root", "etc/nginx")
+        if root == "etc/nginx":
+            args = [executable("nginx") or "/usr/sbin/nginx"]
+        else:
+            info = nginx_location()
+            if not info.get("executable") or info["dirs"][0] != root:
+                raise RuntimeError("Nginx location changed or unavailable. Refresh and retry.")
+            args = [info["executable"], "-c", str(path(root) / "nginx.conf")]
+        msg = command(args + ["-t"])
         if req.get("reload"):
-            msg += command([nginx, "-s", "reload"])
+            msg += command(args + ["-s", "reload"])
         return dict(message=msg)
     if op == "docker":
         return docker(req)

@@ -21,6 +21,7 @@ class NginxApi extends WindowApi {
         ),
       );
   String? failure;
+  bool unavailable = false;
   final checks = <bool>[];
   final deletes = <Map<String, Object?>>[];
   final reads = <String>[];
@@ -30,6 +31,7 @@ class NginxApi extends WindowApi {
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
     switch (op['op']) {
       case 'page':
+        if (unavailable) throw StateError('access denied');
         final path = op['path'];
         final firstPage = path == 'etc/nginx/conf.d' && op['after'] == null;
         return {
@@ -108,6 +110,27 @@ Finder _inDialog(Finder target) =>
     find.descendant(of: find.byType(MacDialog), matching: target);
 
 void main() {
+  testWidgets('Nginx 所有目录读取失败时显示错误，重新检测后恢复列表', (tester) async {
+    final api = await openNginx(tester);
+    api.unavailable = true;
+    final window = find.ancestor(
+      of: find.text('Nginx 配置'),
+      matching: windowsByKey(),
+    );
+    await _tap(
+      tester,
+      find.descendant(of: window, matching: find.byTooltip('刷新')),
+    );
+    expect(find.text('列表加载失败'), findsOneWidget);
+    expect(find.text('0 个配置文件'), findsNothing);
+    expect(find.text('无可显示的配置文件'), findsNothing);
+    expect(find.text('检查并重载'), findsNothing);
+    api.unavailable = false;
+    await _tap(tester, find.text('重新检测'));
+    expect(find.text('nginx.conf'), findsOneWidget);
+    expect(find.text('重新检测'), findsNothing);
+  });
+
   testWidgets('窗口缩到 420 × 280，目录菜单和搜索仍能筛选文件，检查失败后仍可操作', (tester) async {
     final api = await openNginx(tester, dark: true);
     final window = find.ancestor(

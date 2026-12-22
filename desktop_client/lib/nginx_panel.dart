@@ -35,7 +35,11 @@ class _NginxPanel extends StatefulWidget {
 }
 
 class _NginxPanelState extends State<_NginxPanel> {
-  static const dirs = [
+  _ServiceProblem? problem;
+  bool canValidate = true;
+  String get root => dirs.first;
+  String get confDir => '$root/conf.d';
+  List<String> dirs = const [
     'etc/nginx',
     'etc/nginx/conf.d',
     'etc/nginx/sites-available',
@@ -80,6 +84,36 @@ class _NginxPanelState extends State<_NginxPanel> {
 
   Future<void> load() async {
     final found = <String, List<_NginxFile>>{}, errors = <String>[];
+    String? warning;
+    if (widget.api is _SshWorkspace) {
+      try {
+        final info = await widget.api.call({'op': 'nginxinfo'});
+        if (!mounted) return;
+        if (info case {'issue': String code}) {
+          setState(
+            () => problem = _ServiceProblem(code, info['detail'] as String?),
+          );
+          return;
+        }
+        dirs = (info['dirs'] as List).cast<String>();
+        if (!dirs.contains(selected)) selected = '';
+        canValidate = info['executable'] != null && info['main'] == true;
+        if (!canValidate) {
+          warning = info['main'] == true
+              ? (_english(context)
+                    ? 'Nginx executable not found'
+                    : '未找到 Nginx 可执行文件')
+              : (_english(context)
+                    ? 'nginx.conf not found'
+                    : '未找到主配置 nginx.conf');
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => problem = _ServiceProblem.failed(e));
+        }
+        return;
+      }
+    }
     for (final dir in dirs) {
       final files = found[dir] = [];
       try {
@@ -96,11 +130,9 @@ class _NginxPanelState extends State<_NginxPanel> {
             final name = item['name'] as String;
             if (item['kind'] == 'file' &&
                 !name.contains('/') &&
-                switch (dir) {
-                  'etc/nginx' => name == 'nginx.conf',
-                  'etc/nginx/conf.d' => name.endsWith('.conf'),
-                  _ => true,
-                }) {
+                (dir == root
+                    ? name == 'nginx.conf'
+                    : dir != confDir || name.endsWith('.conf'))) {
               files.add((
                 name: name,
                 bytes: item['bytes'] as num?,
@@ -111,15 +143,22 @@ class _NginxPanelState extends State<_NginxPanel> {
           after = page['next'];
         } while (after != null);
       } catch (e) {
-        errors.add('/$dir：$e');
+        errors.add('/$dir：${e.toString().replaceFirst('Bad state: ', '')}');
       }
     }
     if (mounted) {
       setState(() {
         groups = found;
-        note = errors.isEmpty
-            ? null
-            : (title: '无法读取部分目录', detail: errors.join('\n'), failed: true);
+        problem =
+            errors.length == dirs.length &&
+                found.values.every((files) => files.isEmpty)
+            ? _ServiceProblem('load', errors.join('\n'))
+            : null;
+        if (errors.isNotEmpty) {
+          note = (title: '无法读取部分目录', detail: errors.join('\n'), failed: true);
+        } else if (warning != null) {
+          note = (title: warning, detail: '/$root', failed: true);
+        }
       });
     }
   }
@@ -148,6 +187,7 @@ class _NginxPanelState extends State<_NginxPanel> {
         ),
         child: _NginxEditor(
           api: api,
+          confDir: confDir,
           path: path,
           bytes: bytes,
           text: text,
@@ -160,7 +200,7 @@ class _NginxPanelState extends State<_NginxPanel> {
         if (path == null) {
           // New files always go into conf.d, even from a filtered view.
           search.clear();
-          updateFilter(selected.isEmpty ? '' : 'etc/nginx/conf.d');
+          updateFilter(selected.isEmpty ? '' : confDir);
         }
         run(load);
       },
@@ -192,7 +232,11 @@ class _NginxPanelState extends State<_NginxPanel> {
       return;
     }
     if (!mounted) return;
-    final r = await widget.api.call({'op': 'nginxcheck', 'reload': reload});
+    final r = await widget.api.call({
+      'op': 'nginxcheck',
+      'reload': reload,
+      if (widget.api is _SshWorkspace) 'root': root,
+    });
     if (mounted) {
       setState(
         () => note = (
@@ -213,7 +257,7 @@ class _NginxPanelState extends State<_NginxPanel> {
 
   String folderLabel(String dir) => switch (dir) {
     '' => _ui(context, '全部配置'),
-    'etc/nginx' => _ui(context, '主配置'),
+    _ when dir == root => _ui(context, '主配置'),
     _ => dir.split('/').last,
   };
 
@@ -304,7 +348,9 @@ class _NginxPanelState extends State<_NginxPanel> {
                       ),
                     ),
                     Text(
-                      '/etc/nginx',
+                      '/$root',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11,
                         color: colors.onSurfaceVariant,
@@ -344,12 +390,13 @@ class _NginxPanelState extends State<_NginxPanel> {
       Future<void> Function() task, {
       bool iconOnly = false,
       bool primary = false,
+      bool enabled = true,
     }) => _MacPanelAction(
       label,
       icon,
       iconOnly: iconOnly,
       primary: primary,
-      onPressed: busy ? null : () => run(task),
+      onPressed: busy || !enabled ? null : () => run(task),
     );
 
     return Container(
@@ -407,6 +454,7 @@ class _NginxPanelState extends State<_NginxPanel> {
             '新建配置',
             Icons.add_rounded,
             () => edit(),
+            enabled: dirs.contains(confDir),
             iconOnly: width < (english ? 650 : 540),
           ),
           SizedBox(
@@ -417,6 +465,7 @@ class _NginxPanelState extends State<_NginxPanel> {
             '检查配置',
             Icons.check_circle_outline_rounded,
             () => validate(false),
+            enabled: canValidate,
             iconOnly: width < (english ? 565 : 450),
           ),
           const SizedBox(width: 6),
@@ -424,6 +473,7 @@ class _NginxPanelState extends State<_NginxPanel> {
             '检查并重载',
             Icons.restart_alt_rounded,
             () => validate(true),
+            enabled: canValidate,
             primary: true,
             iconOnly: width < (english ? 380 : 320),
           ),
@@ -726,6 +776,13 @@ class _NginxPanelState extends State<_NginxPanel> {
   Widget build(BuildContext context) => _MacPanelBody(
     child: LayoutBuilder(
       builder: (context, bounds) {
+        if (problem != null) {
+          return problem!.view(
+            context,
+            widget.api,
+            busy ? null : () => run(load),
+          );
+        }
         final hasSidebar = bounds.maxWidth >= 650;
         final sidebarWidth = hasSidebar ? 190.0 : 0.0;
         final width = bounds.maxWidth - sidebarWidth;
@@ -753,11 +810,13 @@ class _NginxPanelState extends State<_NginxPanel> {
 class _NginxEditor extends StatefulWidget {
   const _NginxEditor({
     required this.api,
+    required this.confDir,
     this.path,
     this.bytes,
     required this.text,
   });
   final ServerApi api;
+  final String confDir;
   final String? path;
   final String text;
   final Uint8List? bytes;
@@ -806,10 +865,10 @@ class _NginxEditorState extends State<_NginxEditor> {
       if (!name.endsWith('.conf')) name += '.conf';
       await widget.api.call({
         'op': 'upload',
-        'path': 'etc/nginx/conf.d/$name',
+        'path': '${widget.confDir}/$name',
         'data': base64Encode(bytes),
       });
-      if (mounted) setState(() => savedPath = 'etc/nginx/conf.d/$name');
+      if (mounted) setState(() => savedPath = '${widget.confDir}/$name');
       savedBytes = bytes;
       return;
     }
@@ -828,7 +887,7 @@ class _NginxEditorState extends State<_NginxEditor> {
     final creating = savedPath == null;
     return FileCodeEditorWindow(
       name: creating ? _ui(context, '新建 Nginx 配置') : savedPath!.split('/').last,
-      path: creating ? '/etc/nginx/conf.d/$_target' : '/$savedPath',
+      path: creating ? '/${widget.confDir}/$_target' : '/$savedPath',
       initialText: widget.text,
       initialDark: Theme.of(context).brightness == Brightness.dark,
       mode: builtinAllLanguages['nginx'],
@@ -855,7 +914,7 @@ class _NginxEditorState extends State<_NginxEditor> {
                     width: 34,
                     height: 18,
                   ),
-                  prefixText: '/etc/nginx/conf.d/',
+                  prefixText: '/${widget.confDir}/',
                   labelText: _ui(context, '文件名'),
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(

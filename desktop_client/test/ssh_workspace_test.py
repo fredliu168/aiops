@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import importlib.util
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -60,15 +62,65 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(command.call_args_list, [
             call(["/usr/sbin/nginx", "-t"]), call(["/usr/sbin/nginx", "-s", "reload"])])
 
+    @patch.object(ws, "executable", return_value="/snap/bin/docker")
     @patch.object(ws, "command")
-    def test_docker(self, command):
+    def test_docker(self, command, executable):
         command.return_value = '{"ID":"123456abcdef","State":"running"}\n'
         row = ws.handle(dict(op="docker", action="containers"))[0]
         self.assertEqual(row["State"], "running")
         ws.handle(dict(op="docker", action="restart", id=row["ID"]))
-        command.assert_called_with(["docker", "restart", row["ID"]])
+        command.assert_called_with(["/snap/bin/docker", "restart", row["ID"]])
         with self.assertRaises(ValueError):
             ws.handle(dict(op="docker", action="stop", id="--all"))
+
+    @patch.object(ws, "executable", return_value=None)
+    def test_missing_programs_are_not_empty_lists(self, executable):
+        self.assertEqual(ws.handle(dict(op="nginxinfo")), dict(issue="nginx_missing"))
+        for action in ("containers", "images"):
+            self.assertEqual(ws.handle(dict(op="docker", action=action)),
+                             dict(issue="docker_missing"))
+        executable.return_value = "/usr/sbin/nginx"
+        self.assertEqual(ws.handle(dict(op="nginxinfo")), dict(issue="nginx_config"))
+
+    def test_nginx_optional_directories_and_alternate_install(self):
+        default = ws.ROOT / "etc/nginx"
+        default.mkdir(parents=True)
+        directory = "usr/local/nginx/conf"
+        root = ws.ROOT / directory
+        (root / "conf.d").mkdir(parents=True)
+        (root / "nginx.conf").touch()
+        result = ws.handle(dict(op="nginxinfo"))
+        self.assertEqual(result["dirs"], [directory, directory + "/conf.d"])
+        self.assertIsNone(result["executable"])
+        (default / "nginx.conf").touch()
+        self.assertEqual(ws.handle(dict(op="nginxinfo"))["dirs"], ["etc/nginx"])
+        with patch.object(ws.os, "access", return_value=False):
+            self.assertEqual(ws.handle(dict(op="nginxinfo"))["issue"], "nginx_permission")
+
+    @patch.dict(os.environ, PATH="/usr/bin")
+    @patch.object(ws.shutil, "which", return_value=None)
+    def test_non_interactive_path(self, which):
+        ws.handle(dict(op="docker", action="images"))
+        paths = which.call_args.kwargs["path"].split(os.pathsep)
+        self.assertIn("/usr/local/bin", paths)
+        self.assertIn("/snap/bin", paths)
+
+    @patch.object(ws, "executable", return_value="/usr/bin/docker")
+    @patch.object(ws, "command")
+    def test_docker_failure_types(self, command, executable):
+        for error, issue in [
+            (RuntimeError("permission denied while trying to connect to docker.sock"), "docker_permission"),
+            (RuntimeError("Cannot connect to the Docker daemon"), "docker_daemon"),
+            (subprocess.TimeoutExpired("docker", 30), "docker_timeout"),
+        ]:
+            command.side_effect = error
+            self.assertEqual(ws.handle(dict(op="docker", action="images"))["issue"], issue)
+
+    @patch.object(ws, "executable", return_value="/usr/bin/docker")
+    @patch.object(ws.subprocess, "run")
+    def test_empty_docker_list_ignores_cli_warnings(self, run, executable):
+        run.return_value = subprocess.CompletedProcess([], 0, b"", b"warning")
+        self.assertEqual(ws.handle(dict(op="docker", action="images")), [])
 
     def test_monitor(self):
         self.assertGreater(ws.handle(dict(op="serverstatus"))["disk"], 0)

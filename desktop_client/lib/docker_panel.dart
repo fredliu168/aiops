@@ -12,6 +12,7 @@ class _DockerPanelState extends State<DockerPanel> {
   bool images = false, busy = false;
   bool dragOver = false;
   String note = '';
+  _ServiceProblem? problem;
   DateTime? updated;
   final search = TextEditingController(), selected = <String>{};
   List<_Json> rows = [];
@@ -55,15 +56,33 @@ class _DockerPanelState extends State<DockerPanel> {
         'path': path,
       });
   Future<void> refresh() async {
-    final data = (await docker(images ? 'images' : 'containers') as List)
-        .cast<_Json>();
-    if (mounted) {
+    try {
+      final data = await docker(images ? 'images' : 'containers');
+      if (!mounted) return;
+      if (data case {'issue': String code}) {
+        showProblem(_ServiceProblem(code, data['detail'] as String?));
+        return;
+      }
       setState(() {
-        rows = data;
+        problem = null;
+        rows = (data as List).cast<_Json>();
         updated = DateTime.now();
         selected.retainAll(rows.where(removable).map((r) => r['ID'] as String));
       });
+    } catch (e) {
+      if (mounted) {
+        showProblem(_ServiceProblem.failed(e));
+      }
     }
+  }
+
+  void showProblem(_ServiceProblem value) {
+    setState(() {
+      problem = value;
+      rows = [];
+      updated = null;
+      selected.clear();
+    });
   }
 
   Future<bool> confirm(String title, String body) async =>
@@ -795,6 +814,21 @@ class _DockerPanelState extends State<DockerPanel> {
   }
 
   Widget layout(BuildContext context, BoxConstraints bounds) {
+    if (problem != null) {
+      return Column(
+        children: [
+          toolbar(context, bounds.maxWidth),
+          if (busy) const LinearProgressIndicator(minHeight: 2),
+          Expanded(
+            child: problem!.view(
+              context,
+              widget.api,
+              busy ? null : () => run(refresh),
+            ),
+          ),
+        ],
+      );
+    }
     final query = search.text.trim().toLowerCase();
     final fields = images
         ? ['Repository', 'Tag', 'ID']
@@ -858,7 +892,7 @@ class _DockerPanelState extends State<DockerPanel> {
   @override
   Widget build(BuildContext context) {
     return DropTarget(
-      enable: images && !busy,
+      enable: images && !busy && problem == null,
       onDragEntered: (_) => setState(() => dragOver = true),
       onDragExited: (_) => setState(() => dragOver = false),
       onDragDone: (event) {
