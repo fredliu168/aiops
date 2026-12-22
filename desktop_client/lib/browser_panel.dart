@@ -1,5 +1,10 @@
 part of 'main.dart';
 
+/// Each browser connection owns one direct-tcpip channel on an existing session.
+abstract interface class SshBrowserTransport {
+  Future<ssh.SSHSocket> openBrowserChannel(String host, int port);
+}
+
 /// Single-use tickets shared by browser windows on the same API connection.
 class BrowserProxyTickets {
   BrowserProxyTickets(this.api, {Duration Function()? clock})
@@ -15,6 +20,7 @@ class BrowserProxyTickets {
       _pools[api] ??= BrowserProxyTickets(api);
 
   Future<void> warm() async {
+    if (api is SshBrowserTransport) return;
     if (_clock() < _expires && _sessions.length > 4) return;
     try {
       await _refill();
@@ -104,6 +110,7 @@ class BrowserProxyServer {
   ServerSocket? _listener;
   final _clients = <Socket>{};
   final _tunnels = <WebSocket>{};
+  final _sshChannels = <ssh.SSHSocket>{};
   bool _closed = false;
   int get port => _listener!.port;
   Future<void> start({bool http = false}) async {
@@ -153,6 +160,35 @@ class BrowserProxyServer {
     }
     for (final tunnel in _tunnels.toList()) {
       unawaited(tunnel.close());
+    }
+    for (final channel in _sshChannels) {
+      channel.destroy();
+    }
+    _sshChannels.clear();
+  }
+
+  Future<ssh.SSHSocket> _openSshChannel(
+    SshBrowserTransport transport,
+    String host,
+    int port,
+  ) async {
+    if (port < 1 ||
+        port > 65535 ||
+        !RegExp(r'^[0-9A-Za-z._:-]+$').hasMatch(host)) {
+      throw const FormatException('无效的 SSH 转发目标');
+    }
+    final pending = transport.openBrowserChannel(host, port);
+    try {
+      return await pending.timeout(const Duration(seconds: 20));
+    } on TimeoutException {
+      // Cancelling a pending open must not close the shared SSH connection.
+      pending.then((channel) => channel.destroy()).ignore();
+      throw TimeoutException('SSH 转发超时');
+    } on ssh.SSHChannelOpenError catch (error) {
+      if (error.code == 1) {
+        throw StateError('SSH 服务器拒绝端口转发，请确认当前账号有权访问该目标');
+      }
+      throw StateError('SSH 服务器无法连接目标，${error.description}');
     }
   }
 
@@ -248,7 +284,64 @@ class BrowserProxyServer {
         final portBytes = await reader.take(2);
         targetPort = (portBytes[0] << 8) | portBytes[1];
       }
-      target = '$host:$targetPort';
+      target = host.contains(':') ? '[$host]:$targetPort' : '$host:$targetPort';
+      // Acknowledge the proxy request only after the remote TCP connection
+      // succeeds. Both transports use the same HTTP framing and credentials.
+      Future<void> relay(
+        Future<void> Function(List<int>) send,
+        Future<void> Function() download,
+      ) async {
+        if (request != null && request.connect) {
+          await writeLocal(
+            ascii.encode('HTTP/1.1 200 Connection Established\r\n\r\n'),
+          );
+        } else if (request == null && directHost == null) {
+          await writeLocal([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
+        }
+        granted = true;
+        Future<void> upload() async {
+          if (request != null && !request.connect) {
+            await request.sendRequest(reader, send);
+            // Only the first request was authenticated and rewritten. Never
+            // forward a pipelined request or its credentials to this origin.
+            while (await reader.next() != null) {}
+            return;
+          }
+          while (true) {
+            final bytes = await reader.next();
+            if (bytes == null) break;
+            await send(bytes);
+          }
+        }
+
+        await Future.any([upload(), download()]);
+      }
+
+      if (_closed) return;
+      if (api case final SshBrowserTransport transport) {
+        final channel = await _openSshChannel(transport, host, targetPort);
+        if (_closed) {
+          channel.destroy();
+          return;
+        }
+        _sshChannels.add(channel);
+        try {
+          await relay(
+            // Only write to this channel. SSHForwardChannel.flush() flushes
+            // the shared transport and can race with other SSH packets.
+            (bytes) => channel.sink.addStream(Stream.value(bytes)),
+            () async {
+              await for (final bytes in channel.stream) {
+                await writeLocal(bytes);
+              }
+            },
+          );
+        } finally {
+          if (_sshChannels.remove(channel)) channel.destroy();
+        }
+        return;
+      }
+
       final ticket = await BrowserProxyTickets.forApi(api)
           .take(host, targetPort);
       final session = ticket.session;
@@ -319,47 +412,19 @@ class BrowserProxyServer {
       }
       final response = utf8.decode(await decode(frames.current));
       if (response != 'OK') throw StateError('$host:$targetPort $response');
-      if (request != null) {
-        if (request.connect) {
-          await writeLocal(
-            ascii.encode('HTTP/1.1 200 Connection Established\r\n\r\n'),
-          );
-        } else {
-          await send(request.head);
-        }
-      } else if (directHost == null) {
-        await writeLocal([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
-      }
-      granted = true;
-      Future<void> upload() async {
-        if (request != null && !request.connect) {
-          await request.sendBody(reader, send);
-          // Only the first request was authenticated and rewritten. Never
-          // forward a pipelined request or its credentials to this origin.
-          while (await reader.next() != null) {}
-          return;
-        }
-        while (true) {
-          final bytes = await reader.next();
-          if (bytes == null) break;
-          await send(bytes);
-        }
-      }
-
-      Future<void> download() async {
+      await relay(send, () async {
         while (await frames.moveNext()) {
           await writeLocal(await decode(frames.current));
         }
-      }
-
-      await Future.any([upload(), download()]);
+      });
     } catch (error) {
       // Browsers cancel speculative connections and old requests on navigation.
       // Those local cancellations are not failures of the configured server.
       if (!_closed && error is! _BrowserClientDisconnected) {
+        final message = error is StateError ? error.message : error;
         onError?.call(
           '服务器 ${api._origin.host}:${api._origin.port}'
-          '${target == null ? '' : ' → $target'}：$error',
+          '${target == null ? '' : ' → $target'}：$message',
         );
       }
       if (!granted && directHost == null) {
@@ -515,7 +580,7 @@ class _BrowserHttpRequest {
     return _BrowserHttpRequest(uri.host, uri.port, latin1.encode(head), length);
   }
 
-  Future<void> sendBody(
+  Future<void> sendRequest(
     _BrowserSocketReader reader,
     Future<void> Function(List<int>) send,
   ) async {
@@ -527,6 +592,7 @@ class _BrowserHttpRequest {
       }
     }
 
+    await send(head);
     if (length != null) return copy(length!);
     while (true) {
       final line = await reader.line(4096);
@@ -659,7 +725,12 @@ class _BrowserPanelState extends State<BrowserPanel> {
   String? proxyError;
   Timer? proxyTimer;
 
-  String get server => '${widget.api._origin.host}:${widget.api._origin.port}';
+  String get server {
+    final origin = widget.api._origin;
+    final host = origin.host.contains(':') ? '[${origin.host}]' : origin.host;
+    final address = '$host:${origin.port}';
+    return widget.api is SshBrowserTransport ? 'SSH · $address' : address;
+  }
 
   @override
   void initState() {
@@ -1098,6 +1169,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
           BrowserStartPage(
             key: ValueKey(tab.id),
             server: server,
+            viaSsh: widget.api is SshBrowserTransport,
             queryController: tab.search,
             enabled: enabled,
             onNavigate: _navigate,
@@ -1113,7 +1185,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
 
   Widget _statusBar() {
     final tab = current;
-    final error = tab.error ?? proxyError;
+    // WebKit's generic connection error can otherwise hide a forwarding denial.
+    final error = widget.api is SshBrowserTransport
+        ? proxyError ?? tab.error
+        : tab.error ?? proxyError;
     final theme = Theme.of(context);
     final color = error == null
         ? theme.colorScheme.onSurfaceVariant
@@ -1396,9 +1471,16 @@ class _BrowserDownloads extends ChangeNotifier {
 String browserUrlFrom(String value) {
   final input = value.trim();
   if (input.isEmpty || input.contains('://')) return input;
+  final singleToken = !input.contains(RegExp(r'\s'));
+  // A short intranet hostname with a port or a bracketed IPv6 literal is a
+  // destination, not a search query.
+  if (singleToken &&
+      RegExp(r'^(?:[a-zA-Z0-9_-]+:\d+|\[[a-fA-F0-9:]+\](?::\d+)?)(?:[/?#]|$)')
+          .hasMatch(input)) {
+    return 'http://$input';
+  }
   final host = input.split('/').first.split(':').first;
-  if (!input.contains(RegExp(r'\s')) &&
-      (host.contains('.') || host == 'localhost')) {
+  if (singleToken && (host.contains('.') || host == 'localhost')) {
     final local =
         host == 'localhost' ||
         host.endsWith('.local') ||
@@ -1427,10 +1509,12 @@ class BrowserStartPage extends StatefulWidget {
     super.key,
     required this.server,
     required this.onNavigate,
+    this.viaSsh = false,
     this.enabled = true,
     this.queryController,
   });
   final String server;
+  final bool viaSsh;
   final TextEditingController? queryController;
   final ValueChanged<String> onNavigate;
   final bool enabled;
@@ -1554,7 +1638,13 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  _ui(context, '在本机浏览，通过服务器探索网络'),
+                  _ui(
+                    context,
+                    widget.viaSsh
+                        ? '通过 SSH 浏览，127.0.0.1 指向远端服务器'
+                        : '在本机浏览，通过服务器探索网络',
+                  ),
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
                     color: colors.onSurfaceVariant,
@@ -1649,13 +1739,16 @@ class _BrowserStartPageState extends State<BrowserStartPage> {
 /// forward their raw TCP streams through the same authenticated server tunnel.
 class _BrowserLoopbackBinding {
   _BrowserLoopbackBinding(this.key, this.port);
-  final String key;
+  final Object key;
   final int port;
   final owners = <BrowserProxyServer>{};
   final listeners = <ServerSocket>[];
   static final bindings = <int, Future<_BrowserLoopbackBinding>>{};
-  static String serverKey(BrowserProxyServer proxy) =>
-      '${proxy.api.profile.origin}:${base64Encode(proxy.api._secret)}';
+  // Even identical SSH endpoints may belong to different authenticated sessions.
+  static Object serverKey(BrowserProxyServer proxy) =>
+      proxy.api is SshBrowserTransport
+      ? proxy.api
+      : '${proxy.api.profile.origin}:${base64Encode(proxy.api._secret)}';
   static Future<void> acquire(BrowserProxyServer proxy, int port) async {
     var pending = bindings[port];
     if (pending == null) {
@@ -1684,7 +1777,7 @@ class _BrowserLoopbackBinding {
     binding.owners.add(proxy);
   }
 
-  static Future<_BrowserLoopbackBinding> _open(String key, int port) async {
+  static Future<_BrowserLoopbackBinding> _open(Object key, int port) async {
     final binding = _BrowserLoopbackBinding(key, port);
     try {
       for (final address in [

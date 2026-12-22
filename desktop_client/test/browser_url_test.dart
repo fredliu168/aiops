@@ -24,6 +24,8 @@ void main() {
 
     // 本机/内网补 http。
     expect(browserUrlFrom('localhost:8080'), 'http://localhost:8080');
+    expect(browserUrlFrom('grafana:3000/d'), 'http://grafana:3000/d');
+    expect(browserUrlFrom('[::1]:8080'), 'http://[::1]:8080');
     expect(browserUrlFrom('192.168.50.153'), 'http://192.168.50.153');
     expect(browserUrlFrom('nas.local'), 'http://nas.local');
 

@@ -1,6 +1,6 @@
 part of 'main.dart';
 
-class _SshWorkspace extends ServerApi {
+class _SshWorkspace extends ServerApi implements SshBrowserTransport {
   _SshWorkspace(SshProfile target, this.client)
     : sourceId = target._mcpId,
       super._(target._server, const []);
@@ -8,6 +8,10 @@ class _SshWorkspace extends ServerApi {
   final ssh.SSHClient client;
   final history = <String, Map<String, dynamic>>{};
   static final _script = rootBundle.loadString('assets/ssh/workspace.py');
+
+  @override
+  Future<ssh.SSHSocket> openBrowserChannel(String host, int port) =>
+      client.forwardLocal(host, port);
 
   @override
   Future<dynamic> call(

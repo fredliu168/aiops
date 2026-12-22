@@ -715,6 +715,7 @@ const _englishLabels = <String, String>{
   '关闭提示': 'Dismiss',
   '开始浏览': 'Start browsing',
   '在本机浏览，通过服务器探索网络': 'Browse locally through the connected server',
+  '通过 SSH 浏览，127.0.0.1 指向远端服务器': 'Browsing via SSH. 127.0.0.1 refers to the remote server.',
   '搜索或输入网址': 'Search or enter a URL',
   '前往': 'Go',
   '关于': 'About',
