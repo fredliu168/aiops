@@ -3,9 +3,12 @@ part of 'main.dart';
 class _SshWorkspace extends ServerApi implements SshBrowserTransport {
   _SshWorkspace(SshProfile target, this.client)
     : sourceId = target._mcpId,
-      super._(target._server, const []);
+      super._(target._server, const []) {
+    playground = SshPlayground.forProfile(this, target);
+  }
   final String sourceId;
   final ssh.SSHClient client;
+  late final SshPlayground playground;
   final history = <String, Map<String, dynamic>>{};
   static final _script = rootBundle.loadString('assets/ssh/workspace.py');
 
@@ -29,6 +32,10 @@ class _SshWorkspace extends ServerApi implements SshBrowserTransport {
       return {};
     }
     if (prefix.isNotEmpty) throw UnsupportedError('SSH: $prefix');
+    if (authorized == null &&
+        operation['op'].toString().startsWith('playground_')) {
+      return playground.call(operation);
+    }
     final script = await _script;
     if (authorized != null && !authorized()) {
       throw const LocalMcpError('Access revoked.');

@@ -138,6 +138,7 @@ part 'desktop_surface.dart';
 part 'nginx_panel.dart';
 part 'shell_panel.dart';
 part 'playground_panel.dart';
+part 'ssh_playground.dart';
 part 'monitor_panel.dart';
 part 'network_panel.dart';
 part 'archive_panel.dart';

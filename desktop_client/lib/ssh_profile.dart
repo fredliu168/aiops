@@ -11,13 +11,21 @@ class SshProfile {
     this.rememberPassword = true,
     this._credentialId,
     this._profileId,
+    this._playgroundRef,
   });
 
   static const _storage = 'ssh.profiles.v1';
   final String name, host, user;
   final int port;
   final bool rememberPassword;
-  final String? _credentialId, _profileId;
+  final String? _credentialId, _profileId, _playgroundRef;
+
+  // Unlike MCP grants, a saved connection's chats survive password rotation.
+  String? get _chatRef => _playgroundRef ?? _profileId ?? _credentialId;
+  String get _playgroundId {
+    final identity = jsonEncode([_chatRef, host, port, user]);
+    return sha256.convert(utf8.encode(identity)).toString();
+  }
 
   // Never grant access by list position or alias. Changing the login, endpoint
   // or saved credential invalidates any previous MCP authorization.
@@ -77,6 +85,7 @@ class SshProfile {
       user: data['user'],
       rememberPassword: remember,
       credentialId: id,
+      playgroundRef: data['playgroundRef'],
       // Older passwordless entries have no unique identifier. Give each
       // a distinct reference, persisted on the next edit of the SSH list.
       profileId: data['profileId'] ?? (id == null ? 'legacy-$index' : null),
@@ -91,6 +100,8 @@ class SshProfile {
     if (!rememberPassword) 'rememberPassword': false,
     if (hasPassword) 'credentialId': _credentialId,
     if (_profileId != null) 'profileId': _profileId,
+    if (_playgroundRef != null && _playgroundRef != _profileId)
+      'playgroundRef': _playgroundRef,
   });
 
   static List<SshProfile> _load(SharedPreferences prefs) => [

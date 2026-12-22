@@ -4,15 +4,35 @@ typedef _Json = Map<String, dynamic>;
 
 // A separate connection lets Stop interrupt a stalled stream without closing
 // concurrent file operations or the server session.
-class PlaygroundStream {
-  PlaygroundStream(ServerApi api) : api = ServerApi._(api.profile, api._secret);
+abstract interface class PlaygroundStream {
+  factory PlaygroundStream(
+    ServerApi api, {
+    Future<bool> Function(String path)? confirmRead,
+  }) => api is _SshWorkspace
+      ? api.playground.stream(confirmRead: confirmRead)
+      : _ServerPlaygroundStream(api);
+
+  bool get stopped;
+  void close();
+  Future<Map<String, dynamic>> read(
+    Map<String, dynamic> body,
+    void Function(Map<String, dynamic>) update,
+  );
+}
+
+class _ServerPlaygroundStream implements PlaygroundStream {
+  _ServerPlaygroundStream(ServerApi api)
+    : api = ServerApi._(api.profile, api._secret);
   final ServerApi api;
+  @override
   bool stopped = false;
+  @override
   void close() {
     stopped = true;
     api.close();
   }
 
+  @override
   Future<Map<String, dynamic>> read(
     Map<String, dynamic> body,
     void Function(Map<String, dynamic>) update,
@@ -655,7 +675,14 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
         },
       });
     }
-    final connection = stream = PlaygroundStream(widget.api);
+    final connection = stream = PlaygroundStream(
+      widget.api,
+      confirmRead: (path) => confirm(
+        _english(context)
+            ? 'Send text from $path to the configured model?'
+            : '允许将 $path 的文本内容发送给当前模型吗？',
+      ),
+    );
     Future<_Json> request(
       List<_Json> items,
       bool summary,
@@ -823,7 +850,10 @@ class _PlaygroundPanelState extends State<PlaygroundPanel> {
         dir = candidate;
         break;
       } on StateError catch (error) {
-        if (!error.message.contains('(os error 2)')) rethrow;
+        if (!error.message.contains('(os error 2)') &&
+            !error.message.contains('[Errno 2]')) {
+          rethrow;
+        }
         if (candidate == candidates.last) {
           throw StateError(
             '找不到目录，已检查 ${candidates.map((path) => '/$path').join('、')}',
@@ -2114,6 +2144,15 @@ class _ModelSettingsState extends State<_ModelSettings> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.api is _SshWorkspace) ...[
+              Text(
+                _english(context)
+                    ? 'Requests go through SSH. 127.0.0.1 refers to the remote server. Settings and history are saved on this device.'
+                    : '模型请求通过 SSH 发送，127.0.0.1 指向远端服务器。配置和会话保存在本机。',
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+            ],
             TextField(
               controller: endpoint,
               style: theme.textTheme.bodyMedium,

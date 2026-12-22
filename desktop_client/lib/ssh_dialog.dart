@@ -167,11 +167,30 @@ class _SshDialogState extends State<SshDialog> {
       SshProfile? updated;
       var secret = password.text;
       var index = selected;
-      if (remove) {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      final sameLogin = previous != null && previous.matches(h, n, u);
+      final forgetChats =
+          previous != null &&
+          (remove || !sameLogin) &&
+          SshPlayground._storedKeys(prefs, previous).isNotEmpty;
+      if (remove || forgetChats) {
         final yes = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: Text(tr('删除已保存的 SSH 连接？', 'Delete saved SSH profile?')),
+            title: Text(
+              remove
+                  ? tr('删除已保存的 SSH 连接？', 'Delete saved SSH profile?')
+                  : tr('更改 SSH 登录目标？', 'Change SSH destination?'),
+            ),
+            content: forgetChats
+                ? Text(
+                    tr(
+                      '同时删除此连接在本机保存的 Playground 配置、模型密钥和会话历史。',
+                      'This also deletes the local Playground settings, model API key and chat history for this connection.',
+                    ),
+                  )
+                : null,
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
@@ -179,12 +198,14 @@ class _SshDialogState extends State<SshDialog> {
               ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const _UiLabel('删除'),
+                child: _UiLabel(remove ? '删除' : '保存'),
               ),
             ],
           ),
         );
         if (yes != true || !mounted) return;
+      }
+      if (remove) {
         next.removeAt(index);
         index = -1;
       } else {
@@ -200,10 +221,8 @@ class _SshDialogState extends State<SshDialog> {
           port: n,
           user: u,
           rememberPassword: remember,
-          profileId:
-              previous != null &&
-                  previous.matches(h, n, u) &&
-                  (reuse || !previous.hasPassword)
+          playgroundRef: sameLogin ? previous._chatRef : null,
+          profileId: sameLogin && (reuse || !previous.hasPassword)
               ? previous._profileId
               : SshProfile._newId(),
           credentialId: reuse
@@ -220,7 +239,6 @@ class _SshDialogState extends State<SshDialog> {
         }
       }
       final onSaved = widget.onSaved;
-      final prefs = await SharedPreferences.getInstance();
       try {
         await SshProfile._persist(
           prefs,
@@ -241,9 +259,11 @@ class _SshDialogState extends State<SshDialog> {
         return;
       }
       onSaved?.call(next);
-      if (!mounted) return;
-      profiles = next;
-      select(index);
+      if (mounted) {
+        profiles = next;
+        select(index);
+      }
+      if (forgetChats) await SshPlayground._forget(prefs, previous);
       if (connect && active) {
         await login(updated!, secret, prefs);
       }
