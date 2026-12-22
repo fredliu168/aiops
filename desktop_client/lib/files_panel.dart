@@ -829,6 +829,16 @@ class _FilesPanelState extends State<_FilesPanel>
           value: 'folder',
           icon: Icons.create_new_folder_outlined,
         ),
+        const MacMenuEntry<String>.item(
+          '上传文件',
+          value: 'upload',
+          icon: Icons.upload_file_outlined,
+        ),
+        const MacMenuEntry<String>.item(
+          '上传文件夹',
+          value: 'upload-folder',
+          icon: Icons.drive_folder_upload_outlined,
+        ),
         if (canPaste)
           const MacMenuEntry<String>.item(
             '粘贴',
@@ -844,7 +854,9 @@ class _FilesPanelState extends State<_FilesPanel>
       ],
     );
     if (action == null || !mounted) return;
-    if (action == 'paste') {
+    if (action == 'upload' || action == 'upload-folder') {
+      await run(() => pickUpload(action == 'upload-folder'));
+    } else if (action == 'paste') {
       await pasteFromClipboard();
     } else if (action == 'dragOut') {
       await chooseDragOutDir();
@@ -2256,6 +2268,8 @@ class _FilesPanelState extends State<_FilesPanel>
   Future<void> pickUpload(bool folder) async {
     // 调用方的 run 只覆盖系统选择器，选完文件后在后台传输。
     if (!writable) return;
+    final destination = path;
+    final api = widget.api;
     final List<String> paths;
     if (folder) {
       final dir = await FilePicker.pickDirectory();
@@ -2266,11 +2280,12 @@ class _FilesPanelState extends State<_FilesPanel>
       if (!mounted || files.isEmpty) return;
       paths = files.map((f) => f.path ?? localPathFrom(f.uri)).toList();
     }
+    if (!identical(widget.api, api)) return;
     unawaited(
       startTransfer(
         '上传',
         paths.length == 1 ? basename(paths.first) : '${paths.length} 个文件',
-        () => uploadPaths(paths),
+        () => uploadPaths(paths, destination: destination),
       ),
     );
   }
@@ -2382,7 +2397,9 @@ class _FilesPanelState extends State<_FilesPanel>
     // 下载现在跑在后台任务里，不需要等界面的 busy 结束；
     // 但必须确认当前目录在可写工作区内，否则提示而不是静默返回。
     if (items.isEmpty) return;
-    if (relative == null) {
+    final source = relative;
+    final api = widget.api;
+    if (source == null) {
       widget.notify('当前目录不在可写工作区内，无法下载');
       return;
     }
@@ -2403,10 +2420,19 @@ class _FilesPanelState extends State<_FilesPanel>
       }
       widget.notify('目录选择失败，已改用 $folder');
     }
-    if (folder == null || folder.isEmpty) return; // 用户取消
+    if (!mounted ||
+        !identical(widget.api, api) ||
+        folder == null ||
+        folder.isEmpty) {
+      return;
+    }
     final target = folder;
     _lastDownloadDir = target;
-    await startTransfer('下载', label, () => downloadInto(target, items));
+    await startTransfer(
+      '下载',
+      label,
+      () => downloadInto(target, items, source: source),
+    );
   }
 
   /// 把失败直接显示在传输条上（同时提示一次）。
@@ -2448,8 +2474,6 @@ class _FilesPanelState extends State<_FilesPanel>
         ? "${items.first['name']}.tar"
         : '所选文件.tar';
     valid(raw);
-    final name = await availableName(dest.path, raw);
-    final out = File('${dest.path}/$name');
     final Directory temp;
     try {
       temp = await dest.createTemp('.xingxun-');
@@ -2465,7 +2489,7 @@ class _FilesPanelState extends State<_FilesPanel>
         await fetchItem(item, base, data);
       }
       final staged = single
-          ? File('${data.path}/$name')
+          ? File('${data.path}/$raw')
           : File('${temp.path}/archive.tar');
       if (!single) {
         status('正在创建归档');
@@ -2480,8 +2504,10 @@ class _FilesPanelState extends State<_FilesPanel>
           await encoder.close();
         }
       }
+      // Only the final name changes if a local file already exists.
+      final name = await availableName(dest.path, raw);
       check();
-      await staged.rename(out.path);
+      await staged.rename('${dest.path}/$name');
       widget.notify('已下载 $name 到 ${dest.path}');
     } finally {
       await temp.delete(recursive: true);
@@ -3729,6 +3755,7 @@ class _FilesPanelState extends State<_FilesPanel>
                       chrome,
                       crumbs,
                       eligible,
+                      picked,
                     ),
                     Expanded(
                       child: Row(

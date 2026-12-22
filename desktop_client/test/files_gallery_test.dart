@@ -188,6 +188,27 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('展开目录树时窄窗口仍能上传、下载和浏览图片', (tester) async {
+    final api = _GalleryApi();
+    addTearDown(api.shutdown);
+    await _openAlbum(tester, api);
+    await tester.tap(find.text('readme.txt'));
+    await tester.pumpAndSettle();
+    final handle = find.byKey(
+      ValueKey('resize-${windowId(tester, 0)}-1.0-1.0'),
+    );
+    final width = tester.getSize(filesWindows()).width;
+    await tester.dragFrom(tester.getCenter(handle), Offset(510 - width, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('目录树'));
+    await tester.pumpAndSettle();
+    expect(find.text('个人收藏'), findsOneWidget);
+    for (final label in ['上传文件', '下载所选', '浏览图片', '文件管理操作']) {
+      expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('窄窗口可打开远程缩略图，关闭文件管理后仍能读取并校验图片', (tester) async {
     final png = base64Decode(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',

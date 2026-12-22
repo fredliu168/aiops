@@ -28,6 +28,10 @@ class _FinderIcon extends StatelessWidget {
     'M8 9H5q-2 0-2 2v9q0 2 2 2h14q2 0 2-2v-9q0-2-2-2h-3 '
     'M12 15V2 M7.5 6.5 12 2l4.5 4.5',
   );
+  static const download = _FinderIcon(
+    'M3 14v6q0 2 2 2h14q2 0 2-2v-6 '
+    'M12 2v14 M7.5 11.5 12 16l4.5-4.5',
+  );
   static const search = _FinderIcon(
     'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0 M15 15l6 6',
   );
@@ -261,6 +265,7 @@ extension _FinderToolbar on _FilesPanelState {
     _MacWindowToolbar? chrome,
     List<String> crumbs,
     List<Map<String, dynamic>> eligible,
+    List<Map<String, dynamic>> picked,
   ) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final left = sidebarWidth > 0
@@ -268,7 +273,13 @@ extension _FinderToolbar on _FilesPanelState {
         : (chrome == null ? 0.0 : 80.0);
     final available = width - left;
     final compact = available < 575;
-    final gap = SizedBox(width: compact ? 4 : 7);
+    final gap = SizedBox(
+      width: available < 370
+          ? 2
+          : compact
+          ? 4
+          : 7,
+    );
     final showFields = _inlineFields(width - sidebarWidth);
     final search = activeInput == _FileInput.search;
     final editing = activeInput != null && !showFields;
@@ -279,6 +290,38 @@ extension _FinderToolbar on _FilesPanelState {
       color: dark ? Colors.white24 : const Color(0xffd4d4d4),
     );
     final title = crumbs.isEmpty ? _homeLabel : crumbs.last;
+    Widget transferButton(
+      String label,
+      String tooltip,
+      Widget icon,
+      VoidCallback? action,
+    ) {
+      final hint = _ui(context, tooltip);
+      final enabled = busy || !writable ? null : action;
+      if (available < (_english(context) ? 820 : 680) ||
+          MediaQuery.textScalerOf(context).scale(12) > 15) {
+        return IconButton(tooltip: hint, icon: icon, onPressed: enabled);
+      }
+      return Tooltip(
+        message: hint,
+        child: TextButton.icon(
+          onPressed: enabled,
+          icon: icon,
+          label: _UiLabel(label),
+          style: TextButton.styleFrom(
+            foregroundColor: dark ? Colors.white : const Color(0xff18181a),
+            textStyle: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(0, 30),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+        ),
+      );
+    }
+
     final controls = Row(
       children: [
         if (!editing) ...[
@@ -286,6 +329,27 @@ extension _FinderToolbar on _FilesPanelState {
             _historyButton(-1),
             divider,
             _historyButton(1),
+          ], compact: compact),
+          // Leave the title between the control groups for window dragging.
+          gap,
+          _group([
+            _viewButton(true, _FinderIcon.grid, '图标视图'),
+            _viewButton(false, _FinderIcon.list, '列表视图'),
+            if (width >= 510) ...[
+              divider,
+              IconButton(
+                tooltip: _ui(context, '目录树'),
+                icon: _FinderIcon.sidebar,
+                onPressed: () =>
+                    updateFiles(() => showTree = sidebarWidth == 0),
+              ),
+            ],
+            if (canBrowseImages)
+              IconButton(
+                tooltip: _ui(context, '浏览图片'),
+                icon: _FinderIcon.gallery,
+                onPressed: busy ? null : browseImages,
+              ),
           ], compact: compact),
           SizedBox(width: compact ? 6 : 11),
           Expanded(
@@ -340,35 +404,27 @@ extension _FinderToolbar on _FilesPanelState {
           tool('关闭', Icons.close_rounded, () => _showInput(null))
         else ...[
           if (showFields) gap,
-          _group([
-            _viewButton(true, _FinderIcon.grid, '图标视图'),
-            _viewButton(false, _FinderIcon.list, '列表视图'),
-            if (width >= 510) ...[
-              divider,
-              IconButton(
-                tooltip: _ui(context, '目录树'),
-                icon: _FinderIcon.sidebar,
-                onPressed: () =>
-                    updateFiles(() => showTree = sidebarWidth == 0),
-              ),
-            ],
-            if (canBrowseImages)
-              IconButton(
-                tooltip: _ui(context, '浏览图片'),
-                icon: _FinderIcon.gallery,
-                onPressed: busy ? null : browseImages,
-              ),
-          ], compact: compact),
           if (width - sidebarWidth >= 460) ...[
-            gap,
             _group([_sortMenu(compact)], compact: compact),
+            gap,
           ],
-          gap,
           _group([
+            transferButton(
+              '上传',
+              '上传文件',
+              _FinderIcon.upload,
+              () => run(() => pickUpload(false)),
+            ),
+            transferButton(
+              '下载所选',
+              '下载所选',
+              _FinderIcon.download,
+              picked.isEmpty ? null : () => download(picked),
+            ),
             if (!compact)
               IconButton(
                 tooltip: _ui(context, '上传文件夹'),
-                icon: _FinderIcon.upload,
+                icon: const Icon(Icons.drive_folder_upload_outlined, size: 19),
                 onPressed: busy || !writable
                     ? null
                     : () => run(() => pickUpload(true)),
@@ -539,7 +595,6 @@ extension _FinderToolbar on _FilesPanelState {
                 en ? '${picked.length} selected' : '已选 ${picked.length} 项',
                 style: style,
               ),
-              tool('下载所选', Icons.download_outlined, () => download(picked)),
               tool(
                 '删除所选',
                 Icons.delete_outline,

@@ -44,6 +44,33 @@ class WorkspaceTest(unittest.TestCase):
             ws.handle(dict(request, max_bytes=4))
         self.assertEqual(ws.handle(dict(request, max_bytes=5)), ws.handle(request))
 
+    def test_empty_upload_is_published_on_data_not_probe(self):
+        upload = dict(op="chunk", path="empty", id="zero", direction="upload", total=0, offset=0)
+        self.assertEqual(ws.handle(upload), {"offset": 0})
+        self.assertFalse((ws.ROOT / "empty").exists())
+        self.assertEqual(ws.handle(dict(upload, data="")), {"offset": 0})
+        self.assertEqual((ws.ROOT / "empty").read_bytes(), b"")
+        with self.assertRaises(FileExistsError):
+            ws.handle(dict(upload, data=""))
+
+    def test_binary_round_trip_across_chunk_boundary(self):
+        data = bytes(range(256)) * (ws.CHUNK // 256) + b"end"
+        upload = dict(op="chunk", path="样例 file.bin", id="binary", direction="upload", total=len(data))
+        for offset in range(0, len(data), ws.CHUNK):
+            part = data[offset:offset + ws.CHUNK]
+            reply = ws.handle(dict(upload, offset=offset, data=ws.encode(part)))
+            self.assertEqual(reply["offset"], offset + len(part))
+        download = dict(op="chunk", path=upload["path"], direction="download")
+        meta = ws.handle(dict(download, probe=True, offset=0))
+        self.assertEqual(meta["total"], len(data))
+        self.assertEqual(meta["data"], "")
+        received = bytearray()
+        for offset in range(0, len(data), ws.CHUNK):
+            reply = ws.handle(dict(download, offset=offset, probe=False))
+            self.assertEqual(reply["version"], meta["version"])
+            received.extend(base64.b64decode(reply["data"]))
+        self.assertEqual(received, data)
+
     def test_chunk_resume_and_no_clobber(self):
         upload = dict(op="chunk", path="a", id="abc", direction="upload", total=6, offset=0)
         ws.handle(dict(upload, data=ws.encode(b"foo")))

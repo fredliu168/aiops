@@ -178,9 +178,11 @@ def transfer(p, req):
             f.write(data)
             f.flush()
             pos = f.tell()
-        if pos == total:
-            os.link(stage, p)
-            stage.unlink()
+            # A probe only reports the offset. Even a zero-length file
+            # is published by the final data request.
+            if pos == total:
+                os.link(stage, p)
+                stage.unlink()
         return dict(offset=pos)
 
 
