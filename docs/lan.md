@@ -25,6 +25,36 @@ ssh -t ubuntu@203.0.113.10 'cd ~/.xingxun-lan && ./xingxun-lan-linux relay relay
 
 启动脚本会显示本机控制码。打开新版星巡的「系统设置 → 异地组网」，输入该设备的控制码绑定。按 Control+C 停止对应的前台进程。可用 `~/.xingxun-lan/xingxun-lan panel-key ~/.xingxun-lan/node.json` 在本机再次查看控制码。控制码只用于操作本机进程，不要把组网配置、星巡运维密钥或 SSH 密码填到该输入框。
 
+## 在两台 Mac 上常驻运行客户端
+
+每台 Mac 使用自己的配对配置。已完成常驻安装的电脑可以直接访问对端虚拟 IP，无需再执行配对或前台启动脚本。桌面端绑定控制码后可查看路径、暂停组网或切换中转模式。
+
+首次安装时，将 [install-mac.command](../lan/tools/install-mac.command)、Mac 版 `xingxun-lan` 和本机的 `node.json` 放在权限为 700 的 `~/.xingxun-lan/` 中。手工配对时，A 的 `node.json` 来自 `a.json`，B 来自 `b.json`。配置权限为 600。先停止前台节点，再在两台电脑上分别以登录用户执行以下命令。
+
+```sh
+cd ~/.xingxun-lan
+./install-mac.command --check
+./install-mac.command
+```
+
+在 macOS 系统窗口中完成管理员授权。通过交互式 SSH 终端安装时，可用 `./install-mac.command --terminal` 调用本机 sudo。安装程序会保留已存在的服务，遇到同名文件时停止。
+
+客户端由系统级 launchd 任务 `com.xingxun.lan` 启动并保活。创建虚拟网卡后，进程切换为安装用户的 UID 和 GID。系统使用 `/Library/PrivilegedHelperTools/com.xingxun.lan/` 下由 root 持有的程序和配置副本。修改用户目录中的文件不会改变已安装的服务。
+
+```sh
+# 查看服务状态和虚拟地址
+launchctl print system/com.xingxun.lan
+ifconfig | grep 'inet 10\.231\.247\.'
+
+# 在本机查看桌面端控制码，请勿转发
+~/.xingxun-lan/xingxun-lan panel-key ~/.xingxun-lan/node.json
+
+# 查看最近的组网日志
+sudo tail -n 20 /Library/PrivilegedHelperTools/com.xingxun.lan/node.log
+```
+
+停止服务会断开通过虚拟网段建立的连接。请在本机或独立的管理通道中执行 `sudo launchctl bootout system/com.xingxun.lan`。可用 `sudo launchctl bootstrap system /Library/LaunchDaemons/com.xingxun.lan.plist` 恢复。保留启动项时，下次开机会自动加载。
+
 ## 在 Ubuntu 上常驻运行中转
 
 已部署常驻服务时，继续使用原配对文件，跳过「首次配对」和「启动中转」。重复初始化会生成另一组密钥。启动两台电脑的节点仍需分别授权创建虚拟网卡。
