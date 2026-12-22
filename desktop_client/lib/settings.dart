@@ -878,6 +878,12 @@ const _englishLabels = <String, String>{
   '展开侧边栏': 'Expand sidebar',
   '收起侧边栏': 'Collapse sidebar',
   '管理并连接你的服务器': 'Manage and connect to your servers',
+  '默认': 'Default',
+  '还没有添加 SSH 连接': 'No SSH connections yet',
+  '点击右上角「+ SSH」，填写主机、端口和用户名。':
+      'Select + SSH and enter the host, port, and username.',
+  'SSH · 未保存密码': 'SSH · Password not saved',
+  'SSH 连接保存在本机，已保存的密码由系统安全存储保管。': 'SSH profiles are stored locally. Saved passwords are kept in secure storage.',
   '添加服务器': 'Add server',
   '还没有添加服务器': 'No servers yet',
   '点击右上角「添加服务器」，填写服务器 URL 和连接密钥。':

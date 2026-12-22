@@ -32,11 +32,23 @@ class _ServerList extends StatefulWidget {
 }
 
 class _ServerListState extends State<_ServerList> {
-  final search = TextEditingController();
+  final serverSearch = TextEditingController();
+  final sshSearch = TextEditingController();
+  bool get _preferSsh =>
+      widget.sshDisconnect != null ||
+      (widget.servers.isEmpty && widget.sshProfiles.isNotEmpty);
+  late bool sshTab = _preferSsh;
+
+  @override
+  void didUpdateWidget(_ServerList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.loading && !widget.loading) sshTab = _preferSsh;
+  }
 
   @override
   void dispose() {
-    search.dispose();
+    serverSearch.dispose();
+    sshSearch.dispose();
     super.dispose();
   }
 
@@ -45,85 +57,61 @@ class _ServerListState extends State<_ServerList> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final secondary = dark ? Colors.white60 : Colors.black54;
     final chrome = dark ? const Color(0xff29292b) : const Color(0xfff6f6f7);
+    final search = sshTab ? sshSearch : serverSearch;
     final query = search.text.trim().toLowerCase();
-    final sshRows = widget.sshProfiles.indexed
+    // Keep the original profile index for editing and connecting after a search.
+    late final sshRows = widget.sshProfiles.indexed
         .where((item) => item.$2.label.toLowerCase().contains(query))
         .toList();
-    final rows = widget.servers
+    late final rows = widget.servers
         .where(
           (s) =>
               s.name.toLowerCase().contains(query) ||
               s.origin.toLowerCase().contains(query),
         )
         .toList();
+    final rowCount = sshTab ? sshRows.length : rows.length;
     final desktop = _Appearance.of(context)?.desktop ?? false;
 
-    Widget toolbar(bool narrow) => ColoredBox(
-      color: chrome,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            if (!desktop && !narrow) ...[
-              Image.asset(
-                'assets/macos-icons/servers.png',
-                width: 28,
-                height: 28,
-              ),
-              const SizedBox(width: 8),
-              const _UiLabel(
-                '我的服务器',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              ),
-              const Spacer(),
-            ],
-            Expanded(
-              flex: desktop || narrow ? 1 : 2,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 280),
-                  child: SizedBox(
-                    height: 30,
-                    child: TextField(
-                      controller: search,
-                      onChanged: (_) => setState(() {}),
-                      style: const TextStyle(fontSize: 13),
-                      decoration: InputDecoration(
-                        hintText: _ui(context, '搜索'),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 7),
-                        filled: true,
-                        fillColor: dark
-                            ? Colors.white10
-                            : const Color(0x0e000000),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: BorderSide.none,
-                        ),
-                        prefixIcon: const Icon(Icons.search, size: 17),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 30,
-                        ),
-                        suffixIconConstraints: const BoxConstraints.tightFor(
-                          width: 28,
-                          height: 28,
-                        ),
-                        suffixIcon: search.text.isEmpty
-                            ? null
-                            : IconButton(
-                                padding: EdgeInsets.zero,
-                                tooltip: _ui(context, '清除搜索'),
-                                icon: const Icon(Icons.cancel, size: 15),
-                                onPressed: () => setState(search.clear),
-                              ),
-                      ),
-                    ),
-                  ),
+    Widget toolbar(double width) {
+      final compact =
+          width < 500 || MediaQuery.textScalerOf(context).scale(13) > 18;
+      final tabs = _SettingsSegments<bool>(
+        choices: const {false: '默认', true: 'SSH'},
+        value: sshTab,
+        onChanged: (value) => setState(() => sshTab = value),
+      );
+      final actions = Row(
+        children: [
+          if (!desktop && !compact && width >= 680) ...[
+            Image.asset(
+              'assets/macos-icons/servers.png',
+              width: 28,
+              height: 28,
+            ),
+            const SizedBox(width: 8),
+            const _UiLabel(
+              '我的服务器',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(width: 18),
+          ],
+          if (!compact) ...[tabs, const SizedBox(width: 14)],
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 280),
+                child: _MacPanelSearch(
+                  controller: search,
+                  hint: '搜索',
+                  onChanged: () => setState(() {}),
                 ),
               ),
             ),
-            const SizedBox(width: 6),
+          ),
+          const SizedBox(width: 6),
+          if (!sshTab)
             IconButton(
               tooltip: _ui(context, '刷新'),
               onPressed:
@@ -132,43 +120,54 @@ class _ServerListState extends State<_ServerList> {
                   ? null
                   : widget.refresh,
               icon: const Icon(Icons.refresh_rounded, size: 19),
+            )
+          else if (widget.sshDisconnect != null)
+            IconButton(
+              tooltip: _english(context) ? 'Disconnect SSH' : '断开 SSH',
+              icon: const Icon(Icons.link_off, size: 18),
+              onPressed: widget.sshDisconnect,
             ),
-            const SizedBox(width: 6),
-            if (widget.sshDisconnect != null)
-              IconButton(
-                tooltip: _english(context) ? 'Disconnect SSH' : '断开 SSH',
-                icon: const Icon(Icons.link_off, size: 18),
-                onPressed: widget.sshDisconnect,
+          const SizedBox(width: 6),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xff007aff),
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 30),
+              padding: const EdgeInsets.symmetric(horizontal: 11),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(7),
               ),
-            TextButton(
-              onPressed: widget.connecting == null
-                  ? () => widget.sshConnect(-1)
-                  : null,
-              child: const Text("+ SSH"),
-            ),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xff007aff),
-                foregroundColor: Colors.white,
-                minimumSize: const Size(0, 30),
-                padding: const EdgeInsets.symmetric(horizontal: 11),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(7),
-                ),
-                textStyle: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
+              textStyle: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
               ),
-              onPressed: widget.add,
-              icon: const Icon(Icons.add, size: 16),
-              label: const _UiLabel('添加服务器'),
             ),
-          ],
+            onPressed: !sshTab
+                ? widget.add
+                : widget.connecting == null
+                ? () => widget.sshConnect(-1)
+                : null,
+            icon: sshTab ? null : const Icon(Icons.add, size: 16),
+            label: sshTab ? const Text('+ SSH') : const _UiLabel('添加服务器'),
+          ),
+        ],
+      );
+      return ColoredBox(
+        color: chrome,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (compact) ...[tabs, const SizedBox(height: 8)],
+              actions,
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    }
+
     Widget emptyState() => Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(18),
@@ -185,13 +184,22 @@ class _ServerListState extends State<_ServerList> {
               Icon(Icons.search_rounded, size: 46, color: secondary),
             const SizedBox(height: 12),
             _UiLabel(
-              query.isEmpty ? '还没有添加服务器' : '没有匹配项',
+              query.isNotEmpty
+                  ? '没有匹配项'
+                  : sshTab
+                  ? '还没有添加 SSH 连接'
+                  : '还没有添加服务器',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
             if (query.isEmpty) ...[
               const SizedBox(height: 6),
               Text(
-                _ui(context, '点击右上角「添加服务器」，填写服务器 URL 和连接密钥。'),
+                _ui(
+                  context,
+                  sshTab
+                      ? '点击右上角「+ SSH」，填写主机、端口和用户名。'
+                      : '点击右上角「添加服务器」，填写服务器 URL 和连接密钥。',
+                ),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, color: secondary),
               ),
@@ -330,19 +338,20 @@ class _ServerListState extends State<_ServerList> {
           final narrow = box.maxWidth < 480;
           return Column(
             children: [
-              toolbar(narrow),
+              toolbar(box.maxWidth),
               const Divider(height: 1, thickness: 0.5),
               Expanded(
                 child: widget.loading
                     ? const Center(child: CircularProgressIndicator.adaptive())
-                    : rows.isEmpty && sshRows.isEmpty
+                    : rowCount == 0
                     ? emptyState()
                     : ListView.builder(
+                        key: ValueKey(sshTab),
                         padding: const EdgeInsets.all(8),
-                        itemCount: rows.length + sshRows.length,
+                        itemCount: rowCount,
                         itemBuilder: (context, i) {
-                          if (i < rows.length) return serverRow(i, narrow);
-                          final (index, record) = sshRows[i - rows.length];
+                          if (!sshTab) return serverRow(i, narrow);
+                          final (index, record) = sshRows[i];
                           return ListTile(
                             leading: const Icon(Icons.terminal),
                             title: Text(
@@ -359,7 +368,7 @@ class _ServerListState extends State<_ServerList> {
                                   ? (_english(context)
                                         ? 'SSH · Password saved'
                                         : 'SSH · 已保存密码')
-                                  : 'SSH',
+                                  : _ui(context, 'SSH · 未保存密码'),
                             ),
                             trailing: IconButton(
                               tooltip: _english(context)
@@ -386,7 +395,12 @@ class _ServerListState extends State<_ServerList> {
                   vertical: 7,
                 ),
                 child: Text(
-                  _ui(context, '服务器清单保存在本机。连接密钥默认仅保留在应用运行期间。'),
+                  _ui(
+                    context,
+                    sshTab
+                        ? 'SSH 连接保存在本机，已保存的密码由系统安全存储保管。'
+                        : '服务器清单保存在本机。连接密钥默认仅保留在应用运行期间。',
+                  ),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: secondary, fontSize: 11),
                 ),
