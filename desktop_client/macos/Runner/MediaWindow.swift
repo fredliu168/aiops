@@ -23,6 +23,11 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
   private var progressObserver: Any?
   private var progressStatusObserver: NSKeyValueObservation?
   private var ended = false
+  private let stateLabel = NSTextField(labelWithString: "")
+  private let stateIcon = NSImageView()
+  private let spinner = NSProgressIndicator()
+  private var transportObserver: NSKeyValueObservation?
+  private var seekButtons: [NSButton] = []
   private let quality = NSPopUpButton(frame: .zero, pullsDown: false)
   private let heights = [1440, 1080, 720, 480, 360, 240]
   private var qualityOptions: [Int] {
@@ -53,13 +58,18 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
     delegate = self
     title = name
     miniwindowTitle = name
-    minSize = NSSize(width: 360, height: 180)
+    appearance = NSAppearance(named: .darkAqua)
+    titlebarAppearsTransparent = true
+    titlebarSeparatorStyle = .none
+    minSize = NSSize(width: 480, height: 270)
     collectionBehavior = [.fullScreenPrimary]
-    backgroundColor = .black
+    backgroundColor = NSColor(srgbRed: 0.064, green: 0.076, blue: 0.098, alpha: 1)
     contentView = playback
     playback.controlsStyle = .floating
     playback.showsFullScreenToggleButton = true
     playback.player = player
+    playback.allowsPictureInPicturePlayback = true
+    installTransport(name: name)
     if canTranscode, let durationMS, let shortSide {
       // The original Matroska file is not a playable AVPlayer fallback.
       requiresHLS = true
@@ -76,6 +86,102 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
     player.play()
   }
 
+  private func installTransport(name: String) {
+    let accessory = NSTitlebarAccessoryViewController()
+    accessory.layoutAttribute = .right
+    let strip = NSView(frame: NSRect(x: 0, y: 0, width: 170, height: 26))
+    let badge = NSView(frame: NSRect(x: 0, y: 2, width: 96, height: 22))
+    badge.wantsLayer = true
+    badge.layer?.cornerRadius = 11
+    badge.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
+    stateIcon.frame = NSRect(x: 8, y: 4, width: 15, height: 14)
+    stateLabel.frame = NSRect(x: 27, y: 3, width: 66, height: 16)
+    stateLabel.font = .systemFont(ofSize: 11, weight: .medium)
+    stateLabel.textColor = .labelColor
+    badge.addSubview(stateIcon)
+    badge.addSubview(stateLabel)
+    strip.addSubview(badge)
+    for (i, symbol) in ["gobackward.10", "goforward.10"].enumerated() {
+      let hint = i == 0 ? (english ? "Back 10 seconds" : "后退 10 秒")
+                        : (english ? "Forward 10 seconds" : "前进 10 秒")
+      let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: hint)!,
+                            target: self, action: #selector(skip(_:)))
+      button.frame = NSRect(x: 102 + CGFloat(i) * 32, y: 0, width: 30, height: 26)
+      button.isBordered = false
+      button.tag = i == 0 ? -10 : 10
+      button.toolTip = hint
+      strip.addSubview(button)
+      seekButtons.append(button)
+    }
+    accessory.view = strip
+    addTitlebarAccessoryViewController(accessory)
+
+    if let overlay = playback.contentOverlayView {
+      let ext = (name as NSString).pathExtension.lowercased()
+      if ["mp3", "wav", "flac", "aac", "ogg", "m4a", "aiff"].contains(ext) {
+        setContentSize(NSSize(width: 580, height: 320))
+        let art = NSView(frame: overlay.bounds)
+        art.autoresizingMask = [.width, .height]
+        let gradient = CAGradientLayer()
+        gradient.colors = [NSColor(srgbRed: 0.12, green: 0.26, blue: 0.33, alpha: 1).cgColor,
+                           NSColor(srgbRed: 0.07, green: 0.08, blue: 0.16, alpha: 1).cgColor]
+        gradient.startPoint = CGPoint(x: 0, y: 1)
+        gradient.endPoint = CGPoint(x: 1, y: 0)
+        art.layer = gradient
+        art.wantsLayer = true
+        overlay.addSubview(art)
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 44, weight: .medium)
+        icon.contentTintColor = .systemMint
+        let track = NSTextField(labelWithString: (name as NSString).deletingPathExtension)
+        track.font = .systemFont(ofSize: 19, weight: .semibold)
+        track.lineBreakMode = .byTruncatingMiddle
+        let stack = NSStackView(views: [icon, track])
+        stack.orientation = .vertical
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        art.addSubview(stack)
+        NSLayoutConstraint.activate([
+          stack.centerXAnchor.constraint(equalTo: art.centerXAnchor),
+          stack.centerYAnchor.constraint(equalTo: art.centerYAnchor, constant: -24),
+          stack.widthAnchor.constraint(lessThanOrEqualTo: art.widthAnchor, constant: -56)
+        ])
+      }
+      spinner.style = .spinning
+      spinner.isDisplayedWhenStopped = false
+      spinner.translatesAutoresizingMaskIntoConstraints = false
+      overlay.addSubview(spinner)
+      NSLayoutConstraint.activate([
+        spinner.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+        spinner.centerYAnchor.constraint(equalTo: overlay.centerYAnchor)
+      ])
+    }
+    transportObserver = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] _, _ in
+      DispatchQueue.main.async { self?.refreshTransport() }
+    }
+  }
+
+  private func refreshTransport() {
+    let ready = player.currentItem?.status == .readyToPlay
+    let waiting = !ready || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+    let playing = player.timeControlStatus == .playing
+    seekButtons.forEach { $0.isEnabled = ready }
+    stateLabel.stringValue = waiting ? (english ? "Buffering" : "缓冲中")
+      : playing ? (english ? "Streaming" : "流式播放") : (english ? "Paused" : "已暂停")
+    stateIcon.image = NSImage(systemSymbolName: waiting ? "hourglass" : playing ? "waveform" : "pause.fill",
+                              accessibilityDescription: nil)
+    stateIcon.contentTintColor = waiting ? .systemOrange : playing ? .systemMint : .secondaryLabelColor
+    if waiting { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+  }
+
+  @objc private func skip(_ sender: NSButton) {
+    guard let item = player.currentItem, item.status == .readyToPlay else { return }
+    let seconds = item.currentTime().seconds + Double(sender.tag)
+    guard seconds.isFinite, item.duration.seconds.isFinite else { return }
+    player.seek(to: CMTime(seconds: max(0, min(seconds, item.duration.seconds)), preferredTimescale: 600))
+  }
+
   func restorePlayer() {
     NSApp.activate(ignoringOtherApps: true)
     if isMiniaturized { deminiaturize(nil) }
@@ -84,6 +190,8 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) {
     reportProgress(playing: false, closing: true)
+    transportObserver = nil
+    spinner.stopAnimation(nil)
     removeProgressObservers()
     statusObserver = nil
     sizeObserver = nil
@@ -114,6 +222,7 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
                                              name: .AVPlayerItemTimeJumped, object: item)
     }
     player.replaceCurrentItem(with: item)
+    refreshTransport()
     statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
       DispatchQueue.main.async {
         guard let self, self.player.currentItem === item else { return }
@@ -127,6 +236,7 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
   }
 
   private func ready(_ item: AVPlayerItem) {
+    refreshTransport()
     if originalHeight == 0 && !streamingVariant {
       // presentationSize may arrive after .readyToPlay. Capture the original
       // once, before a video composition changes the output dimensions.
@@ -239,6 +349,7 @@ final class MediaWindow: NSWindow, NSWindowDelegate {
     accessory.layoutAttribute = .right
     let container = NSView(frame: NSRect(x: 0, y: 0, width: 148, height: 24))
     quality.frame = NSRect(x: 0, y: 0, width: 140, height: 23)
+    quality.bezelStyle = .recessed
     quality.controlSize = .small
     quality.font = .systemFont(ofSize: 12)
     quality.target = self

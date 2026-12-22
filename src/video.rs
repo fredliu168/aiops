@@ -54,7 +54,7 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
 }
 
 const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v", "mkv"];
-const AUDIO_TYPES: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "aiff"];
+const AUDIO_TYPES: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "aiff", "ogg"];
 
 pub(super) fn is_mkv(path: &Path) -> bool {
     has_extension(path, &["mkv"])
@@ -64,11 +64,14 @@ pub(super) fn is_video(path: &Path) -> bool {
     has_extension(path, VIDEO_TYPES)
 }
 
+pub(super) fn is_media(path: &Path) -> bool {
+    is_video(path) || has_extension(path, AUDIO_TYPES)
+}
+
 // Streaming is bounded per chunk or segment, independent of source length.
 // Keep this list in sync with mediaTypes in desktop_client/lib/media_stream.dart.
 pub(super) fn size_allowed(path: &Path, total: u64, stream: bool) -> bool {
-    total <= MAX_TOTAL
-        || (stream && (has_extension(path, VIDEO_TYPES) || has_extension(path, AUDIO_TYPES)))
+    total <= MAX_TOTAL || (stream && is_media(path))
 }
 
 pub(super) async fn available(path: &str) -> bool {
@@ -692,6 +695,7 @@ pub(super) async fn segment(
     app: Shared,
     path: String,
     stream: bool,
+    home: bool,
     headers: &HeaderMap,
 ) -> Response {
     let Some(spec) = Segment::parse(headers) else {
@@ -704,9 +708,15 @@ pub(super) async fn segment(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let mkv = is_mkv(Path::new(&path));
-    let path_key = path.clone();
-    let Ok(Ok(file)) =
-        tokio::task::spawn_blocking(move || open(&app.root, Path::new(&path), stream)).await
+    let path_key = format!("{home}:{path}");
+    let Ok(Ok(file)) = tokio::task::spawn_blocking(move || {
+        open(
+            if home { &app.home } else { &app.root },
+            Path::new(&path),
+            stream,
+        )
+    })
+    .await
     else {
         return StatusCode::CONFLICT.into_response();
     };
@@ -794,6 +804,37 @@ mod tests {
     }
 
     const LARGE_MEDIA: u64 = 13_170 * 1024 * 1024;
+
+    #[tokio::test]
+    async fn home_stream_uses_only_the_authorized_home_file() {
+        let mut app = directory_test_app();
+        assert!(crate::validate_home_stream(&app, Path::new("song.mp3")).is_err());
+        app.home_preview = true;
+        for path in ["../a.mov", ".private/a.mp4", "notes.txt", "/music.wav"] {
+            assert!(crate::validate_home_stream(&app, Path::new(path)).is_err());
+        }
+        app.root.create_dir("work").unwrap();
+        app.root = app.home.open_dir("work").unwrap();
+        app.home.write("song.mp3", b"home audio").unwrap();
+        app.root.write("song.mp3", b"workspace").unwrap();
+        app.home.symlink("song.mp3", "alias.mp3").unwrap();
+        let app = Arc::new(app);
+        for path in ["song.mp3", "alias.mp3"] {
+            crate::validate_home_stream(&app, Path::new(path)).unwrap();
+            app.transfers.lock().unwrap().insert(
+                "sample".into(),
+                (Instant::now(), Transfer::HomeStream { path: path.into() }),
+            );
+            let mut headers = request();
+            headers.insert("x-offset", "5".parse().unwrap());
+            let res = binary(State(app.clone()), headers, Bytes::new()).await;
+            if path == "song.mp3" {
+                assert_eq!(to_bytes(res.into_body(), 10).await.unwrap(), &b"audio"[..]);
+            } else {
+                assert_eq!(res.status(), StatusCode::CONFLICT);
+            }
+        }
+    }
 
     #[tokio::test]
     async fn large_media_uses_bounded_reads_only_with_a_stream_token() {

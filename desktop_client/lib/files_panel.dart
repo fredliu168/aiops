@@ -264,9 +264,25 @@ class _FileTransfer {
 Future<MediaStreamServer> openRemoteMedia(
   ServerApi api,
   String path,
-  String ext,
-) async {
-  final transfer = _FileTransfer.forDownload(api, path, stream: true);
+  String ext, {
+  bool homePreview = false,
+}) async {
+  final transfer = homePreview
+      ? _FileTransfer(api, {'direction': 'homestream', 'path': path})
+      : _FileTransfer.forDownload(api, path, stream: true);
+  if (api is _SshWorkspace) {
+    if (ext == 'mkv') throw const HttpException('MKV 转码需要通过星巡服务连接');
+    final meta = await transfer.download(0, probe: true);
+    Stream<List<int>> read(int offset) async* {
+      final part = await transfer.download(offset);
+      if (part.version != meta.version || part.total != meta.total) {
+        throw const FormatException('播放期间文件已更改');
+      }
+      yield part.bytes;
+    }
+
+    return MediaStreamServer.open(ext, meta.total, _FileTransfer.chunk, read);
+  }
   // Direct playback reuses the first block. Matroska only needs the metadata
   // of the source file. AVPlayer will request the transcoded segments instead.
   final needsHls = ext == 'mkv';
@@ -2898,6 +2914,69 @@ class _FilesPanelState extends State<_FilesPanel>
     );
   }
 
+  Future<void> _playMedia(
+    String name,
+    String target,
+    String ext, {
+    bool homePreview = false,
+  }) async {
+    final stream = await openRemoteMedia(
+      widget.api,
+      target,
+      ext,
+      homePreview: homePreview,
+    );
+    // 已选择观影档案时读取同步进度；没有凭据 / 旧服务端 / 网络错误都
+    // 返回无会话的结果，下面的播放参数与原来完全一致。
+    final cinema = homePreview || widget.api is _SshWorkspace
+        ? const CinemaPlaybackStart.none()
+        : await CinemaPlayback.start(widget.api, target);
+    // The native call stays pending until this particular window closes.
+    const channel = MethodChannel('xingxun/preview');
+    final url = stream.url.toString();
+    Future<void> control(String action) async {
+      try {
+        await channel.invokeMethod<void>(action, url);
+      } catch (error) {
+        if (mounted) widget.notify(error.toString());
+      }
+    }
+
+    Future<void> play() async {
+      final player = registerMediaPlayer(
+        name,
+        onRestore: () => unawaited(control('restoreMedia')),
+        onHide: () => unawaited(control('hideMedia')),
+        onClose: () => unawaited(control('closeMedia')),
+      );
+      try {
+        check();
+        await channel.invokeMethod<void>('play', {
+          'url': url,
+          'name': name,
+          'hls': stream.canTranscode ? '1' : '0',
+          if (stream.hlsSource case final source?) ...{
+            'durationMs': source.durationMs.toString(),
+            'shortSide': source.shortSide.toString(),
+          },
+          'language': _english(context) ? 'en' : 'zh',
+          if (cinema.sessionId case final session?) ...{
+            'cinemaSession': session,
+            'startSeconds': cinema.startSeconds.toString(),
+          },
+        });
+      } catch (error) {
+        if (mounted) widget.notify(error.toString());
+      } finally {
+        player.dispose();
+        unawaited(CinemaPlayback.finish(cinema.sessionId));
+        await stream.close();
+      }
+    }
+
+    unawaited(play());
+  }
+
   Future<void> previewHome(String name) async {
     valid(name);
     if (!canPreviewHome(path, name)) return;
@@ -2917,6 +2996,10 @@ class _FilesPanelState extends State<_FilesPanel>
         images.indexWhere((image) => image.name == name),
       );
       return;
+    }
+    final ext = extensionOf(name);
+    if (Platform.isMacOS && mediaTypes.containsKey(ext)) {
+      return _playMedia(name, join(path, name), ext, homePreview: true);
     }
     final data = await _readHomePreview(widget.api, join(path, name));
     check();
@@ -2966,55 +3049,7 @@ class _FilesPanelState extends State<_FilesPanel>
       }
     }
     if (Platform.isMacOS && mediaTypes.containsKey(ext)) {
-      final stream = await openRemoteMedia(widget.api, target, ext);
-      // 已选择观影档案时读取同步进度；没有凭据 / 旧服务端 / 网络错误都
-      // 返回无会话的结果，下面的播放参数与原来完全一致。
-      final cinema = await CinemaPlayback.start(widget.api, target);
-      // The native call stays pending until this particular window closes.
-      const channel = MethodChannel('xingxun/preview');
-      final url = stream.url.toString();
-      Future<void> control(String action) async {
-        try {
-          await channel.invokeMethod<void>(action, url);
-        } catch (error) {
-          if (mounted) widget.notify(error.toString());
-        }
-      }
-
-      Future<void> play() async {
-        final player = registerMediaPlayer(
-          name,
-          onRestore: () => unawaited(control('restoreMedia')),
-          onHide: () => unawaited(control('hideMedia')),
-          onClose: () => unawaited(control('closeMedia')),
-        );
-        try {
-          check();
-          await channel.invokeMethod<void>('play', {
-            'url': url,
-            'name': name,
-            'hls': stream.canTranscode ? '1' : '0',
-            if (stream.hlsSource case final source?) ...{
-              'durationMs': source.durationMs.toString(),
-              'shortSide': source.shortSide.toString(),
-            },
-            'language': _english(context) ? 'en' : 'zh',
-            if (cinema.sessionId case final session?) ...{
-              'cinemaSession': session,
-              'startSeconds': cinema.startSeconds.toString(),
-            },
-          });
-        } catch (error) {
-          if (mounted) widget.notify(error.toString());
-        } finally {
-          player.dispose();
-          unawaited(CinemaPlayback.finish(cinema.sessionId));
-          await stream.close();
-        }
-      }
-
-      unawaited(play());
-      return;
+      return _playMedia(name, target, ext);
     }
     // 表格文件用内置的 xlsx 编辑器打开（可查看、改单元格并保存回去）。
     if (excelExtension.contains(extensionOf(name))) {

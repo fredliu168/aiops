@@ -168,6 +168,9 @@ async fn call(
                 let worker = app.clone();
                 match tokio::task::spawn_blocking(move || {
                     if let Operation::Transfer { file } = op {
+                        if let Transfer::HomeStream { path } = &file {
+                            validate_home_stream(&worker, Path::new(path))?;
+                        }
                         let mut tokens = worker.transfers.lock().unwrap();
                         tokens
                             .retain(|_, (issued, _)| issued.elapsed() < Duration::from_secs(3600));
@@ -553,12 +556,21 @@ enum Transfer {
         id: String,
         total: u64,
     },
+    HomeStream { path: String },
     Download {
         path: String,
         // Fixed when the authenticated client requests its transfer token.
         #[serde(default)]
         stream: bool,
     },
+}
+
+fn validate_home_stream(app: &App, path: &Path) -> io::Result<()> {
+    if !app.home_preview || !video::is_media(path) {
+        return Err(io::Error::other("需要启用主目录预览并选择支持的媒体文件"));
+    }
+    validate_path(path)?;
+    thumbnail::check_preview_path(path)
 }
 
 async fn binary(
@@ -589,18 +601,22 @@ async fn binary(
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    // Scope is bound to the authenticated ticket and cannot be switched by HTTP headers.
+    let home = matches!(file, Transfer::HomeStream { .. });
     let probe = headers.get("x-probe").is_some();
     if headers.contains_key("x-video-height") || headers.contains_key("x-video-segment") {
-        let Transfer::Download { path, stream } = file else {
-            return StatusCode::BAD_REQUEST.into_response();
+        let (path, stream) = match file {
+            Transfer::HomeStream { path } => (path, true),
+            Transfer::Download { path, stream } => (path, stream),
+            _ => return StatusCode::BAD_REQUEST.into_response(),
         };
         if probe || offset != 0 || !body.is_empty() {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        return video::segment(app, path, stream, &headers).await;
+        return video::segment(app, path, stream, home, &headers).await;
     }
     let video_hls = match &file {
-        Transfer::Download { path, .. } => video::available(path).await,
+        Transfer::Download { path, .. } | Transfer::HomeStream { path } => video::available(path).await,
         _ => false,
     };
     let result = tokio::task::spawn_blocking(move || -> io::Result<(Response, Option<(cap_std::fs::File, bool)>)> {
@@ -618,15 +634,22 @@ async fn binary(
                 )?;
                 Ok((Json(json!({"offset":next})).into_response(), None))
             }
-            Transfer::Download { path, stream } => {
+            media => {
                 use std::io::{Seek, SeekFrom};
+                let (path, stream) = match media {
+                    Transfer::HomeStream { path } => (path, true),
+                    Transfer::Download { path, stream } => (path, stream),
+                    Transfer::Upload { .. } => unreachable!(),
+                };
                 let path = Path::new(&path);
                 validate_path(path)?;
-                if !app.root.symlink_metadata(path)?.is_file() {
+                if !home && !app.root.symlink_metadata(path)?.is_file() {
                     return Err(io::Error::other("需要普通文件"));
                 }
                 let mkv = stream && video::is_mkv(path);
-                let mut f = if mkv {
+                let mut f = if home {
+                    video::open(&app.home, path, true)?
+                } else if mkv {
                     video::open(&app.root, path, stream)?
                 } else {
                     app.root.open(path)?

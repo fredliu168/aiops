@@ -8,7 +8,7 @@ import 'package:xingxun_desktop/main.dart';
 import 'package:xingxun_desktop/media_stream.dart';
 
 class _MediaApi extends ServerApi {
-  _MediaApi(int port, {this.path = 'sample.mp4'})
+  _MediaApi(int port, {this.path = 'sample.mp4', this.homePreview = false})
     : super(
         ServerProfile(
           id: 'demo',
@@ -19,13 +19,16 @@ class _MediaApi extends ServerApi {
       );
 
   final String path;
+  final bool homePreview;
   int authorizations = 0;
 
   @override
   Future<dynamic> call(Map<String, Object?> op, {String prefix = ''}) async {
     expect(op, {
       'op': 'transfer',
-      'file': {'direction': 'download', 'path': path, 'stream': true},
+      'file': homePreview
+          ? {'direction': 'homestream', 'path': path}
+          : {'direction': 'download', 'path': path, 'stream': true},
     });
     return {'token': 'media-${++authorizations}'};
   }
@@ -113,61 +116,70 @@ void main() {
     );
   });
 
-  test('13170 MiB 的影片可从片头跳到片尾再返回，不截断偏移或下载中间内容', () async {
-    const total = 13170 * 1024 * 1024;
-    const tail = total - 4;
-    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final api = _MediaApi(upstream.port);
-    final client = HttpClient()..findProxy = (_) => 'DIRECT';
-    final offsets = <int>[];
-    addTearDown(() async {
-      client.close(force: true);
-      api.close();
-      await upstream.close(force: true);
-    });
-    upstream.listen((req) async {
-      await req.drain<void>();
-      final offset = int.parse(req.headers.value('x-offset')!);
-      offsets.add(offset);
-      final res = req.response;
-      res.headers.set('x-total', total);
-      res.headers.set('x-version', 'original');
-      if (offset == 0) {
-        res.add(Uint8List(4 * 1024 * 1024)..setAll(0, [1, 2, 3, 4]));
-      } else if (offset == tail) {
-        res.add([5, 6, 7, 8]);
-      } else {
-        res.statusCode = 416;
-      }
-      await res.close();
-    });
+  for (final home in [true, false]) {
+    test(
+      '${home ? '主目录' : '工作区'} 13170 MiB 的影片可从片头跳到片尾再返回，不截断偏移或下载中间内容',
+      () async {
+        const total = 13170 * 1024 * 1024;
+        const tail = total - 4;
+        final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final api = _MediaApi(upstream.port, homePreview: home);
+        final client = HttpClient()..findProxy = (_) => 'DIRECT';
+        final offsets = <int>[];
+        addTearDown(() async {
+          client.close(force: true);
+          api.close();
+          await upstream.close(force: true);
+        });
+        upstream.listen((req) async {
+          await req.drain<void>();
+          final offset = int.parse(req.headers.value('x-offset')!);
+          offsets.add(offset);
+          final res = req.response;
+          res.headers.set('x-total', total);
+          res.headers.set('x-version', 'original');
+          if (offset == 0) {
+            res.add(Uint8List(4 * 1024 * 1024)..setAll(0, [1, 2, 3, 4]));
+          } else if (offset == tail) {
+            res.add([5, 6, 7, 8]);
+          } else {
+            res.statusCode = 416;
+          }
+          await res.close();
+        });
 
-    final proxy = await openRemoteMedia(api, 'sample.mp4', 'mp4');
-    addTearDown(proxy.close);
-    final head = await (await client.headUrl(proxy.url)).close();
-    expect(head.contentLength, total);
-    await head.drain<void>();
+        final proxy = await openRemoteMedia(
+          api,
+          'sample.mp4',
+          'mp4',
+          homePreview: home,
+        );
+        addTearDown(proxy.close);
+        final head = await (await client.headUrl(proxy.url)).close();
+        expect(head.contentLength, total);
+        await head.drain<void>();
 
-    Future<void> check(String range, int start, List<int> expected) async {
-      final req = await client.getUrl(proxy.url);
-      req.headers.set(HttpHeaders.rangeHeader, 'bytes=$range');
-      final res = await req.close();
-      expect(res.statusCode, 206);
-      expect(
-        res.headers.value(HttpHeaders.contentRangeHeader),
-        'bytes $start-${start + expected.length - 1}/$total',
-      );
-      expect(await res.expand((bytes) => bytes).toList(), expected);
-    }
+        Future<void> check(String range, int start, List<int> expected) async {
+          final req = await client.getUrl(proxy.url);
+          req.headers.set(HttpHeaders.rangeHeader, 'bytes=$range');
+          final res = await req.close();
+          expect(res.statusCode, 206);
+          expect(
+            res.headers.value(HttpHeaders.contentRangeHeader),
+            'bytes $start-${start + expected.length - 1}/$total',
+          );
+          expect(await res.expand((bytes) => bytes).toList(), expected);
+        }
 
-    await check('0-1', 0, [1, 2]);
-    await check('$tail-', tail, [5, 6, 7, 8]);
-    await check('-2', total - 2, [7, 8]);
-    await check('0-3', 0, [1, 2, 3, 4]);
-    expect(offsets, [0, tail]);
-    expect(api.authorizations, 1);
-  });
-
+        await check('0-1', 0, [1, 2]);
+        await check('$tail-', tail, [5, 6, 7, 8]);
+        await check('-2', total - 2, [7, 8]);
+        await check('0-3', 0, [1, 2, 3, 4]);
+        expect(offsets, [0, tail]);
+        expect(api.authorizations, 1);
+      },
+    );
+  }
   test('旧版服务端拒绝超大影片时提示升级服务端', () async {
     final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final api = _MediaApi(upstream.port);

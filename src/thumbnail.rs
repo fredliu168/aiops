@@ -46,7 +46,7 @@ pub(super) async fn get(app: Shared, path: String, home: bool) -> io::Result<Val
     .map_err(|_| io::Error::other("缩略图生成失败"))?
 }
 
-fn check_preview_path(path: &Path) -> io::Result<()> {
+pub(super) fn check_preview_path(path: &Path) -> io::Result<()> {
     if path
         .components()
         .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
