@@ -23,6 +23,7 @@ class _ShellPanelState extends State<_ShellPanel> {
   String log = '';
   bool running = false, connecting = false;
   WebSocket? socket;
+  ssh.SSHSession? channel;
   xt.Terminal terminal = xt.Terminal(maxLines: 5000);
   int generation = 0;
   final terminalViewKey = GlobalKey<_TerminalSessionViewState>();
@@ -52,6 +53,8 @@ class _ShellPanelState extends State<_ShellPanel> {
 
   void end() {
     generation++;
+    channel?.close();
+    channel = null;
     socket?.close();
     socket = null;
     if (mounted) setState(() => connecting = false);
@@ -60,6 +63,8 @@ class _ShellPanelState extends State<_ShellPanel> {
   @override
   void dispose() {
     generation++;
+    channel?.close();
+    channel = null;
     socket?.close();
     command.dispose();
     focus.dispose();
@@ -135,11 +140,34 @@ class _ShellPanelState extends State<_ShellPanel> {
   }
 
   Future<void> connect() async {
-    if (connecting || socket != null) return;
+    if (connecting || socket != null || channel != null) return;
     final id = ++generation, api = widget.api;
     setState(() => connecting = true);
     bool active() => mounted && generation == id;
     try {
+      if (api is _SshWorkspace) {
+        final session = await api.client.shell();
+        if (!active()) {
+          session.close();
+          return;
+        }
+        final term = xt.Terminal(maxLines: 5000);
+        term.onOutput = (text) => session.write(utf8.encode(text));
+        term.onResize = (w, h, _, _) => session.resizeTerminal(w, h);
+        setState(() {
+          channel = session;
+          terminal = term;
+          connecting = false;
+        });
+        session.resizeTerminal(term.viewWidth, term.viewHeight);
+        await Future.wait([
+          for (final stream in [session.stdout, session.stderr])
+            const Utf8Decoder(allowMalformed: true)
+                .bind(stream)
+                .forEach(term.write),
+        ], eagerError: true);
+        return;
+      }
       final ticket = await api.call({'op': 'terminal'});
       final salt = ServerApi._decodeHex(ticket['salt']);
       Future<SecretKey> derive(String direction) =>
@@ -150,10 +178,12 @@ class _ShellPanelState extends State<_ShellPanel> {
           );
       final out = await derive('c2s'), incoming = await derive('s2c');
       if (!active()) return;
-      final uri = api._endpoint('/v1/term').replace(
-        scheme: api._origin.scheme == 'https' ? 'wss' : 'ws',
-        queryParameters: {'s': ticket['session'] as String},
-      );
+      final uri = api
+          ._endpoint('/v1/term')
+          .replace(
+            scheme: api._origin.scheme == 'https' ? 'wss' : 'ws',
+            queryParameters: {'s': ticket['session'] as String},
+          );
       final ws = await WebSocket.connect(
         uri.toString(),
         customClient: api._http,
@@ -267,7 +297,7 @@ class _ShellPanelState extends State<_ShellPanel> {
     const background = Color(0xFF1E1E1E);
     const foreground = Color(0xFFD8DEE9);
     const secondary = Color(0xFF979EAE);
-    final connected = socket != null;
+    final connected = socket != null || channel != null;
     final serverUri = Uri.tryParse(widget.serverAddress ?? '');
     final serverLabel = serverUri != null && serverUri.host.isNotEmpty
         ? '${serverUri.host}:${serverUri.port}'

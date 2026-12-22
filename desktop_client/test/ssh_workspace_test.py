@@ -1,0 +1,80 @@
+import base64
+import hashlib
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import call, patch
+
+spec = importlib.util.spec_from_file_location(
+    "workspace", Path(__file__).resolve().parents[1] / "assets/ssh/workspace.py")
+ws = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ws)
+
+
+class WorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = patch.object(ws, "ROOT", Path(folder.name))
+        root.start()
+        self.addCleanup(root.stop)
+
+    def test_edit_conflict_and_paths(self):
+        name = "含 空格 ' $(echo hello).conf"
+        ws.handle(dict(op="upload", path=name, data=ws.encode(b"old")))
+        page = ws.handle(dict(op="home", path="."))
+        self.assertEqual(page["entries"][0]["name"], name)
+        change = dict(op="edit", path=name, text="new",
+                      original=hashlib.sha256(b"old").hexdigest())
+        ws.handle(change)
+        with self.assertRaises(ValueError):
+            ws.handle(dict(change, text="overwrite"))
+        self.assertEqual(ws.handle(dict(op="read", path=name))["data"], ws.encode(b"new"))
+        for invalid in ("../escape", "/", "."):
+            with self.assertRaises(ValueError):
+                ws.handle(dict(op="delete", path=invalid, recursive=True))
+
+    def test_chunk_resume_and_no_clobber(self):
+        upload = dict(op="chunk", path="a", id="abc", direction="upload", total=6, offset=0)
+        ws.handle(dict(upload, data=ws.encode(b"foo")))
+        self.assertFalse((ws.ROOT / "a").exists())
+        self.assertEqual(ws.handle(upload)["offset"], 3)
+        ws.handle(dict(upload, offset=3, data=ws.encode(b"bar")))
+        result = ws.handle(dict(upload, direction="download", probe=False))
+        self.assertEqual(base64.b64decode(result["data"]), b"foobar")
+        with self.assertRaises(FileExistsError):
+            ws.handle(upload)
+
+    @patch.object(ws.shutil, "which", return_value="/usr/sbin/nginx")
+    @patch.object(ws, "command")
+    def test_nginx_reload(self, command, which):
+        req = dict(op="nginxcheck", reload=True)
+        command.side_effect = RuntimeError("invalid config")
+        with self.assertRaises(RuntimeError):
+            ws.handle(req)
+        command.assert_called_once_with(["/usr/sbin/nginx", "-t"])
+        command.reset_mock()
+        command.side_effect = ["ok", "done"]
+        ws.handle(req)
+        self.assertEqual(command.call_args_list, [
+            call(["/usr/sbin/nginx", "-t"]), call(["/usr/sbin/nginx", "-s", "reload"])])
+
+    @patch.object(ws, "command")
+    def test_docker(self, command):
+        command.return_value = '{"ID":"123456abcdef","State":"running"}\n'
+        row = ws.handle(dict(op="docker", action="containers"))[0]
+        self.assertEqual(row["State"], "running")
+        ws.handle(dict(op="docker", action="restart", id=row["ID"]))
+        command.assert_called_with(["docker", "restart", row["ID"]])
+        with self.assertRaises(ValueError):
+            ws.handle(dict(op="docker", action="stop", id="--all"))
+
+    def test_monitor(self):
+        self.assertGreater(ws.handle(dict(op="serverstatus"))["disk"], 0)
+        result = ws.handle(dict(op="shell", command="printf sample"))
+        self.assertEqual(result["stdout"], "sample")
+
+
+if __name__ == "__main__":
+    unittest.main()

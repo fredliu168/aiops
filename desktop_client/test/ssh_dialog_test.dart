@@ -4,6 +4,27 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
+  testWidgets('已保存的 SSH 主机出现在服务器列表，点击时加载对应配置', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'ssh.profiles.v1': [
+        '{"name":"A","host":"one.example","port":"22","user":"alice"}',
+        '{"name":"B","host":"two.example","port":"2222","user":"bob"}',
+      ],
+    });
+    await tester.pumpWidget(const MaterialApp(home: DesktopHome()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('bob@two.example:2222'));
+    await tester.pumpAndSettle();
+    expect(find.text('two.example'), findsOneWidget);
+    expect(find.text('bob'), findsOneWidget);
+    expect(find.text('2222'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+ SSH'));
+    await tester.pumpAndSettle();
+    expect(find.text('bob'), findsNothing);
+    expect(find.text('22'), findsOneWidget);
+  });
   testWidgets('校验 SSH 端口，保存不含密码，重新加载后可删除', (tester) async {
     SharedPreferences.setMockInitialValues({});
     Future<void> open() async {

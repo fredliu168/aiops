@@ -1,7 +1,9 @@
 part of 'main.dart';
 
 class SshDialog extends StatefulWidget {
-  const SshDialog({super.key});
+  const SshDialog({super.key, this.initialIndex, this.onSaved});
+  final int? initialIndex;
+  final ValueChanged<List<String>>? onSaved;
   @override
   State<SshDialog> createState() => _SshDialogState();
 }
@@ -30,7 +32,8 @@ class _SshDialogState extends State<SshDialog> {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       profiles = prefs.getStringList(storage) ?? [];
-      select(profiles.isEmpty ? -1 : 0);
+      final index = widget.initialIndex ?? 0;
+      select(index < profiles.length ? index : -1);
       setState(() => busy = false);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -54,6 +57,7 @@ class _SshDialogState extends State<SshDialog> {
 
   @override
   void dispose() {
+    pending?.close();
     for (final c in [name, host, port, user, password]) {
       c.dispose();
     }
@@ -131,14 +135,11 @@ class _SshDialogState extends State<SshDialog> {
       }
       if (!mounted) return;
       profiles = next;
+      widget.onSaved?.call(next);
       final secret = password.text;
       select(index);
       if (connect && mounted) {
-        await showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => _SshTerminal(h, n, u, secret, prefs),
-        );
+        await login(h, n, u, secret, prefs);
       }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -147,9 +148,104 @@ class _SshDialogState extends State<SshDialog> {
     }
   }
 
-  String label(String record) {
-    final p = jsonDecode(record);
-    return "${p['name']}  ${p['user']}@${p['host']}:${p['port']}".trim();
+  ssh.SSHClient? pending;
+
+  Future<void> login(
+    String h,
+    int n,
+    String u,
+    String secret,
+    SharedPreferences prefs,
+  ) async {
+    final endpoint = '$h:$n';
+    String? failure;
+    Future<bool> verify(String type, Uint8List bytes) async {
+      if (!mounted) return false;
+      final fingerprint = utf8.decode(bytes);
+      final key = 'ssh.hostkey.$endpoint';
+      final known = prefs.getString(key);
+      if (known != null) {
+        if (known == fingerprint) return true;
+        failure = tr(
+          '主机指纹已变化，已阻止连接。请联系管理员核实。',
+          'Host fingerprint changed. Connection blocked. Contact your administrator.',
+        );
+        return false;
+      }
+      final trust = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            tr('请与管理员核对主机指纹', 'Verify the fingerprint with your administrator'),
+          ),
+          content: SelectableText('$endpoint\n$type\n$fingerprint'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const _UiLabel('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('信任并连接', 'Trust and connect')),
+            ),
+          ],
+        ),
+      );
+      return trust == true &&
+          mounted &&
+          await prefs.setString(key, fingerprint);
+    }
+
+    final socket = await ssh.SSHSocket.connect(
+      h,
+      n,
+      timeout: const Duration(seconds: 10),
+    );
+    if (!mounted) {
+      socket.destroy();
+      return;
+    }
+    try {
+      var passwordOnce = secret;
+      final client = pending = ssh.SSHClient(
+        socket,
+        username: u,
+        handshakeTimeout: const Duration(seconds: 90),
+        authTimeout: const Duration(seconds: 20),
+        onPasswordRequest: () {
+          final value = passwordOnce;
+          passwordOnce = '';
+          return value;
+        },
+        onVerifyHostKey: verify,
+      );
+      setState(() {});
+      await client.authenticated;
+      passwordOnce = '';
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+        client.close();
+        return;
+      }
+      final origin = Uri(
+        scheme: 'ssh',
+        userInfo: u,
+        host: h,
+        port: n,
+      ).toString();
+      final profile = ServerProfile(
+        id: origin,
+        name: name.text.trim().isEmpty ? '$u@$endpoint' : name.text.trim(),
+        origin: origin,
+      );
+      pending = null;
+      Navigator.pop(context, _SshWorkspace(profile, client));
+    } catch (e) {
+      pending?.close();
+      pending = null;
+      socket.destroy();
+      if (failure != null) throw StateError(failure!);
+      rethrow;
+    }
   }
 
   @override
@@ -182,7 +278,7 @@ class _SshDialogState extends State<SshDialog> {
                     DropdownMenuItem(
                       value: i,
                       child: Text(
-                        label(profiles[i]),
+                        _sshLabel(profiles[i]),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -198,6 +294,7 @@ class _SshDialogState extends State<SshDialog> {
               ),
               field(user, tr('用户名', 'Username')),
               field(password, tr('密码（仅本次连接使用）', 'Password (session only)')),
+              if (pending != null) const LinearProgressIndicator(),
               if (error != null)
                 Text(
                   error!,
@@ -230,133 +327,7 @@ class _SshDialogState extends State<SshDialog> {
   }
 }
 
-class _SshTerminal extends StatefulWidget {
-  const _SshTerminal(
-    this.host,
-    this.port,
-    this.user,
-    this.password,
-    this.prefs,
-  );
-  final String host, user, password;
-  final int port;
-  final SharedPreferences prefs;
-  @override
-  State<_SshTerminal> createState() => _SshTerminalState();
-}
-
-class _SshTerminalState extends State<_SshTerminal> {
-  final terminal = xt.Terminal(maxLines: 5000);
-  ssh.SSHClient? client;
-  bool connecting = true;
-  String? failure;
-  String get endpoint => '${widget.host}:${widget.port}';
-  String tr(String zh, String en) => _english(context) ? en : zh;
-  @override
-  void initState() {
-    super.initState();
-    connect();
-  }
-
-  Future<bool> verify(String type, Uint8List bytes) async {
-    if (!mounted) return false;
-    final fingerprint = utf8.decode(bytes);
-    final key = 'ssh.hostkey.$endpoint';
-    final known = widget.prefs.getString(key);
-    if (known != null) {
-      if (known == fingerprint) return true;
-      failure = tr(
-        '主机指纹已变化，已阻止连接。请联系管理员核实。',
-        'Host fingerprint changed. Connection blocked. Contact your administrator.',
-      );
-      return false;
-    }
-    final trust = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          tr('请与管理员核对主机指纹', 'Verify the fingerprint with your administrator'),
-        ),
-        content: SelectableText('$endpoint\n$type\n$fingerprint'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const _UiLabel('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(tr('信任并连接', 'Trust and connect')),
-          ),
-        ],
-      ),
-    );
-    return trust == true &&
-        mounted &&
-        await widget.prefs.setString(key, fingerprint);
-  }
-
-  Future<void> connect() async {
-    try {
-      final socket = await ssh.SSHSocket.connect(
-        widget.host,
-        widget.port,
-        timeout: const Duration(seconds: 10),
-      );
-      if (!mounted) {
-        socket.destroy();
-        return;
-      }
-      final connection = client = ssh.SSHClient(
-        socket,
-        username: widget.user,
-        handshakeTimeout: const Duration(seconds: 90),
-        authTimeout: const Duration(seconds: 20),
-        onPasswordRequest: () => widget.password,
-        onVerifyHostKey: verify,
-      );
-      final session = await connection.shell();
-      if (!mounted) return;
-      setState(() => connecting = false);
-      terminal.onOutput = (data) => session.write(utf8.encode(data));
-      terminal.onResize = (w, h, _, _) => session.resizeTerminal(w, h);
-      session.resizeTerminal(terminal.viewWidth, terminal.viewHeight);
-      await Future.wait([
-        for (final stream in [session.stdout, session.stderr])
-          const Utf8Decoder(allowMalformed: true)
-              .bind(stream)
-              .forEach(terminal.write),
-      ], eagerError: true);
-      if (mounted) terminal.write('\r\n[${tr("连接已关闭", "Disconnected")}]');
-    } catch (e) {
-      if (mounted) terminal.write('\r\n${failure ?? e.toString()}');
-    } finally {
-      if (mounted && connecting) setState(() => connecting = false);
-      terminal.onOutput = null;
-      terminal.onResize = null;
-      client?.close();
-    }
-  }
-
-  @override
-  void dispose() {
-    client?.close();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Dialog(
-    child: Column(
-      children: [
-        ListTile(
-          title: Text('${widget.user}@$endpoint'),
-          trailing: IconButton(
-            icon: const Icon(Icons.close),
-            onPressed: () => Navigator.pop(context),
-          ),
-        ),
-        if (connecting) const LinearProgressIndicator(),
-        Expanded(child: TerminalSessionView(terminal: terminal)),
-      ],
-    ),
-  );
+String _sshLabel(String record) {
+  final p = jsonDecode(record);
+  return "${p['name']}  ${p['user']}@${p['host']}:${p['port']}".trim();
 }

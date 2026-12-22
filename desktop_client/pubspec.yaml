@@ -49,6 +49,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/ssh/workspace.py
     - assets/app_icon.png
     - assets/macos-icons/
     - assets/music/

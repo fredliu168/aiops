@@ -15,13 +15,15 @@ import 'desktop_window_test.dart' show WindowApi, windowsByKey;
 import 'support/desktop.dart';
 
 class DockerApi extends WindowApi {
-  @override
-  ServerProfile get profile => const ServerProfile(
-    id: 'test',
-    name: '测试服务器',
-    origin: 'http://localhost',
-    rememberSecret: true,
-  );
+  DockerApi()
+    : super(
+        const ServerProfile(
+          id: 'test',
+          name: '测试服务器',
+          origin: 'http://localhost',
+          rememberSecret: true,
+        ),
+      );
 
   static const ports = '127.0.0.1:8080->80/tcp, 127.0.0.1:8443->443/tcp';
   @override

@@ -184,6 +184,15 @@ class _FileTransfer {
   }
 
   Future<int> upload(int offset, {Uint8List? body}) async {
+    if (api is _SshWorkspace) {
+      final result = await api.call({
+        ...file,
+        'op': 'chunk',
+        'offset': offset,
+        if (body != null) 'data': base64Encode(body),
+      });
+      return result['offset'] as int;
+    }
     final res = await _request(offset, body: body, probe: body == null);
     return jsonDecode(utf8.decode(await _collect(res)))['offset'] as int;
   }
@@ -201,6 +210,19 @@ class _FileTransfer {
     int offset, {
     bool probe = false,
   }) async {
+    if (api is _SshWorkspace) {
+      final result = await api.call({
+        ...file,
+        'op': 'chunk',
+        'offset': offset,
+        'probe': probe,
+      });
+      return (
+        bytes: base64Decode(result['data']),
+        total: result['total'] as int,
+        version: result['version'] as String,
+      );
+    }
     final res = await _request(offset, probe: probe);
     final bytes = await _collect(res);
     final meta = _metadata(res.headers, offset);

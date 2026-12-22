@@ -10,6 +10,9 @@ class _ServerList extends StatefulWidget {
     required this.edit,
     required this.remove,
     required this.connect,
+    required this.sshProfiles,
+    required this.sshConnect,
+    required this.sshDisconnect,
     required this.refresh,
   });
 
@@ -18,6 +21,9 @@ class _ServerList extends StatefulWidget {
   final Map<String, bool?> online;
   final String? connecting;
   final VoidCallback add, refresh;
+  final List<String> sshProfiles;
+  final ValueChanged<int> sshConnect;
+  final VoidCallback? sshDisconnect;
   final ValueChanged<ServerProfile> edit, remove, connect;
 
   @override
@@ -39,6 +45,9 @@ class _ServerListState extends State<_ServerList> {
     final secondary = dark ? Colors.white60 : Colors.black54;
     final chrome = dark ? const Color(0xff29292b) : const Color(0xfff6f6f7);
     final query = search.text.trim().toLowerCase();
+    final sshRows = widget.sshProfiles.indexed
+        .where((item) => _sshLabel(item.$2).toLowerCase().contains(query))
+        .toList();
     final rows = widget.servers
         .where(
           (s) =>
@@ -124,12 +133,16 @@ class _ServerListState extends State<_ServerList> {
               icon: const Icon(Icons.refresh_rounded, size: 19),
             ),
             const SizedBox(width: 6),
-            TextButton(
-              onPressed: () => showDialog<void>(
-                context: context,
-                barrierDismissible: false,
-                builder: (_) => const SshDialog(),
+            if (widget.sshDisconnect != null)
+              IconButton(
+                tooltip: _english(context) ? 'Disconnect SSH' : '断开 SSH',
+                icon: const Icon(Icons.link_off, size: 18),
+                onPressed: widget.sshDisconnect,
               ),
+            TextButton(
+              onPressed: widget.connecting == null
+                  ? () => widget.sshConnect(-1)
+                  : null,
               child: const Text("+ SSH"),
             ),
             FilledButton.icon(
@@ -321,12 +334,27 @@ class _ServerListState extends State<_ServerList> {
               Expanded(
                 child: widget.loading
                     ? const Center(child: CircularProgressIndicator.adaptive())
-                    : rows.isEmpty
+                    : rows.isEmpty && sshRows.isEmpty
                     ? emptyState()
                     : ListView.builder(
                         padding: const EdgeInsets.all(8),
-                        itemCount: rows.length,
-                        itemBuilder: (context, i) => serverRow(i, narrow),
+                        itemCount: rows.length + sshRows.length,
+                        itemBuilder: (context, i) {
+                          if (i < rows.length) return serverRow(i, narrow);
+                          final (index, record) = sshRows[i - rows.length];
+                          return ListTile(
+                            leading: const Icon(Icons.terminal),
+                            title: Text(
+                              _sshLabel(record),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: const Text('SSH'),
+                            trailing: const Icon(Icons.login_rounded),
+                            enabled: widget.connecting == null,
+                            onTap: () => widget.sshConnect(index),
+                          );
+                        },
                       ),
               ),
               const Divider(height: 1, thickness: 0.5),

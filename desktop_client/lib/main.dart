@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ffi' as ffi;
+
 import 'package:ffi/ffi.dart' show StringUtf8Pointer, Utf8, using;
+
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -59,6 +61,7 @@ import 'package:pasteboard/pasteboard.dart';
 import 'package:archive/archive_io.dart' show TarFileEncoder;
 import 'package:flutter/services.dart'
     show
+        rootBundle,
         MethodCall,
         MethodChannel,
         OptionalMethodChannel,
@@ -96,6 +99,7 @@ part 'music_panel.dart';
 part 'server_gallery.dart';
 part 'server_list.dart';
 part 'ssh_dialog.dart';
+part 'ssh_workspace.dart';
 part 'server_dialog.dart';
 part 'image_slideshow.dart';
 part 'files_panel.dart';
@@ -578,6 +582,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   final _pendingKeyReads = <String, Future<String?>>{};
   final _online = <String, bool?>{};
   List<ServerProfile> _servers = [];
+  List<String> _sshProfiles = [];
   ServerProfile? _activeServer;
   ServerApi? _api;
   _AdminSession? _administrator;
@@ -660,6 +665,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         order.insert(first + 1, _dockAppsId);
       }
       _dockOrder = order;
+      _sshProfiles = preferences.getStringList(_SshDialogState.storage) ?? [];
       final encoded = preferences.getString(_profilesKey);
       if (encoded != null) {
         final rows = jsonDecode(encoded) as List<dynamic>;
@@ -822,6 +828,73 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     await _saveServers();
   }
 
+  void _activate(
+    ServerProfile server,
+    ServerApi api,
+    Map<String, dynamic> result, {
+    String section = 'files',
+  }) {
+    _closeFloatingEditors();
+    _releaseConnection();
+    setState(() {
+      _api = api;
+      _shellKey = GlobalKey<_ShellPanelState>();
+      _activeServer = server;
+      _status = result;
+      _section = section;
+    });
+  }
+
+  Future<void> _openSsh(int index) async {
+    final api = await showDialog<_SshWorkspace>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => SshDialog(
+        initialIndex: index,
+        onSaved: (rows) {
+          if (mounted) setState(() => _sshProfiles = rows);
+        },
+      ),
+    );
+    if (api == null) return;
+    if (!mounted) {
+      api.close();
+      return;
+    }
+    setState(() => _connectingId = api.profile.id);
+    try {
+      final result = await api
+          .call({'op': 'serverstatus'})
+          .timeout(const Duration(seconds: 20));
+      if (!mounted) {
+        api.close();
+        return;
+      }
+      _activate(api.profile, api, result as Map<String, dynamic>);
+    } catch (e) {
+      if (!mounted) {
+        api.close();
+        return;
+      }
+      _activate(api.profile, api, {}, section: 'shell');
+      _message('SSH 已登录，工作区需要 Python 3，已打开终端。$e');
+    } finally {
+      if (mounted) setState(() => _connectingId = null);
+    }
+    unawaited(
+      api.client.done.then<void>((_) {}, onError: (Object _) {}).whenComplete(
+        () {
+          if (mounted && identical(_api, api)) {
+            _closeFloatingEditors();
+            _releaseConnection();
+            setState(() => _section = 'servers');
+            _message('SSH 连接已断开');
+          }
+        },
+      ),
+    );
+  }
+
   Future<void> _connect(ServerProfile server) async {
     if (_connectingId != null) return;
     setState(() => _connectingId = server.id);
@@ -843,15 +916,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
         api.close();
         return;
       }
-      _closeFloatingEditors();
-      _releaseConnection();
-      setState(() {
-        _api = api;
-        _shellKey = GlobalKey<_ShellPanelState>();
-        _activeServer = server;
-        _status = result;
-        _section = 'files';
-      });
+      _activate(server, api, result);
     } catch (error) {
       api?.close();
       final detail = error.toString().replaceFirst('Bad state: ', '');
@@ -1364,6 +1429,15 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     edit: (server) => _editServer(existing: server),
     remove: _removeServer,
     connect: _connect,
+    sshProfiles: _sshProfiles,
+    sshConnect: _openSsh,
+    sshDisconnect: _api is _SshWorkspace
+        ? () {
+            _closeFloatingEditors();
+            _releaseConnection();
+            setState(() => _section = 'servers');
+          }
+        : null,
     refresh: () {
       for (final server in _servers) {
         unawaited(_probe(server));
