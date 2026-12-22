@@ -97,6 +97,8 @@ Linux 源码构建还需要安装 FFmpeg 开发包（`libavcodec-dev`、`libavut
 | macOS 14 及以上 | WKWebView 与 SOCKS5 代理 | 访问回环服务时会建立本机端口映射。端口被占用时请先检查本机监听程序 |
 | Windows | Microsoft Edge WebView2 与本地 HTTP 代理，HTTPS 通过 CONNECT 转发 | 缺少运行时可安装 [Evergreen WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)，再点「重试」 |
 
+在 macOS 上，点击网页的下载链接或邮箱附件的「下载」按钮后，在保存窗口选择本机目录和文件名。下载沿用当前浏览器的登录状态。若选择替换同名文件，下载完成后才会替换原文件。
+
 每个窗口使用独立的代理环境，窗口内的标签页共享该环境。新建标签页、关闭标签页、定位地址栏分别使用 ⌘T、⌘W、⌘L，Windows 使用 Ctrl 替代 ⌘。若浏览器和终端同时连接失败，检查[反向代理的 WebSocket 配置](../docs/server.md#反向代理)。
 
 ## 开发与验证

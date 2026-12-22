@@ -581,7 +581,13 @@ private final class LocalBrowserTab: NSObject, WKNavigationDelegate, WKUIDelegat
 
   private func report(error: Error? = nil) {
     var event: [String: Any] = ["loading":web.isLoading,"back":web.canGoBack,"forward":web.canGoForward,"url":web.url?.absoluteString ?? "", "title":web.title ?? ""]
-    if let error = error, (error as NSError).code != NSURLErrorCancelled { event["error"] = error.localizedDescription }
+    // A navigation converted to a download interrupts the provisional page
+    // load. The download delegate reports any actual transfer failure.
+    if let failure = error as NSError?,
+       !(failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled),
+       !(failure.domain == "WebKitErrorDomain" && failure.code == 102) {
+      event["error"] = failure.localizedDescription
+    }
     self.event(event)
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -595,8 +601,9 @@ private final class LocalBrowserTab: NSObject, WKNavigationDelegate, WKUIDelegat
       decisionHandler(.cancel)
       return
     }
+    let policy: WKNavigationActionPolicy = navigationAction.shouldPerformDownload ? .download : .allow
     // WebKit reports the middle mouse button as a bit mask (1 << 2).
-    if navigationAction.targetFrame != nil, navigationAction.navigationType == .linkActivated,
+    if policy == .allow, navigationAction.targetFrame != nil, navigationAction.navigationType == .linkActivated,
        navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 4 {
       decisionHandler(.cancel)
       owner.popup(from: self, url: url, configuration: WKWebViewConfiguration())?.load(navigationAction.request)
@@ -607,12 +614,33 @@ private final class LocalBrowserTab: NSObject, WKNavigationDelegate, WKUIDelegat
         if let error = result as? FlutterError {
           self?.event(["error":error.message ?? "无法建立服务器 localhost 映射", "url":url.absoluteString, "loading":false])
           decisionHandler(.cancel)
-        } else { decisionHandler(self != nil && (result as? Bool) == true ? .allow : .cancel) }
+        } else { decisionHandler(self != nil && (result as? Bool) == true ? policy : .cancel) }
       }
       return
     }
-    decisionHandler(.allow)
+    decisionHandler(policy)
   }
+
+  func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+               decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    let http = navigationResponse.response as? HTTPURLResponse
+    let disposition = http?.value(forHTTPHeaderField: "Content-Disposition")?
+      .components(separatedBy: ";").first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if disposition == "attachment" || !navigationResponse.canShowMIMEType {
+      decisionHandler(.download)
+    } else {
+      decisionHandler(.allow)
+    }
+  }
+
+  func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    BrowserDownloads.shared.start(download)
+  }
+
+  func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+    BrowserDownloads.shared.start(download)
+  }
+
   private static let allowedSchemes = ["http", "https", "about", "data", "blob"]
 
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -623,6 +651,87 @@ private final class LocalBrowserTab: NSObject, WKNavigationDelegate, WKUIDelegat
 
   func webViewDidClose(_ webView: WKWebView) {
     owner?.channel.invokeMethod("closeTab", arguments: ["tabId": id])
+  }
+}
+
+// WebKit keeps the original request, cookies, proxy and blob URL context.
+// Retain downloads independently of their originating tab.
+@available(macOS 14.0, *)
+private final class BrowserDownloads: NSObject, WKDownloadDelegate {
+  static let shared = BrowserDownloads()
+  private struct Transfer {
+    let folder: URL
+    let target: URL
+    let replacing: Bool
+    var partial: URL { folder.appendingPathComponent("attachment") }
+  }
+  private var active = Set<WKDownload>()
+  private var transfers = [WKDownload: Transfer]()
+
+  func start(_ download: WKDownload) {
+    active.insert(download)
+    download.delegate = self
+  }
+
+  func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+    let panel = NSSavePanel()
+    panel.title = "保存下载文件"
+    panel.canCreateDirectories = true
+    panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+    let name = (suggestedFilename as NSString).lastPathComponent
+    panel.nameFieldStringValue = ["", ".", "..", "/"].contains(name) ? "附件" : name
+    panel.begin { result in
+      guard result == .OK, let target = panel.url, self.active.contains(download) else {
+        self.active.remove(download)
+        completionHandler(nil)
+        return
+      }
+      // WebKit requires a nonexistent destination. Preserve any existing
+      // file until the whole download has completed successfully.
+      let fm = FileManager.default
+      let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      do {
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        let transfer = Transfer(folder: folder, target: target, replacing: fm.fileExists(atPath: target.path))
+        self.transfers[download] = transfer
+        completionHandler(transfer.partial)
+      } catch {
+        self.active.remove(download)
+        completionHandler(nil)
+        self.showFailure(error)
+      }
+    }
+  }
+
+  func downloadDidFinish(_ download: WKDownload) {
+    active.remove(download)
+    guard let transfer = transfers.removeValue(forKey: download) else { return }
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: transfer.folder) }
+    do {
+      if transfer.replacing {
+        _ = try fm.replaceItemAt(transfer.target, withItemAt: transfer.partial)
+      } else {
+        try fm.moveItem(at: transfer.partial, to: transfer.target)
+      }
+    } catch { showFailure(error) }
+  }
+
+  func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    guard active.remove(download) != nil else { return }
+    if let transfer = transfers.removeValue(forKey: download) {
+      try? FileManager.default.removeItem(at: transfer.folder)
+    }
+    if (error as NSError).code != NSURLErrorCancelled { showFailure(error) }
+  }
+
+  private func showFailure(_ error: Error) {
+    let alert = NSAlert()
+    alert.messageText = "下载失败"
+    alert.informativeText = error.localizedDescription
+    alert.runModal()
   }
 }
 
