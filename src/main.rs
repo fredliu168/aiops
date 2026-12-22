@@ -52,7 +52,9 @@ mod cinema;
 mod dashboard;
 #[cfg(unix)]
 mod external;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+mod linux_desktop;
+#[cfg(any(target_os = "macos", all(test, unix)))]
 mod mac_desktop;
 #[cfg(unix)]
 mod mcp;
@@ -175,15 +177,8 @@ async fn call(
             }
             Ok(Operation::BrowserProxyTickets { count }) => browser_proxy::batch(count),
             Ok(Operation::BrowserProxy { host, port }) => browser_proxy::ticket(host, port),
-            Ok(Operation::MacDesktop {
-                width,
-                height,
-                fps,
-                codec,
-                local_cursor,
-            }) => {
-                native_desktop::ticket(width, height, fps, codec, local_cursor)
-            }
+            Ok(Operation::MacDesktop(request)) => request.issue("macos"),
+            Ok(Operation::LinuxDesktop(request)) => request.issue("linux"),
             Ok(Operation::Terminal) => open_terminal(&app),
             Ok(Operation::Thumbnail { path }) => thumbnail::get(app.clone(), path, false).await,
             Ok(Operation::HomePreview { path, offset, thumbnail }) => {
@@ -330,23 +325,8 @@ enum Operation {
     Browse { url: String },
     BrowserProxyTickets { count: u8 },
     BrowserProxy { host: String, port: u16 },
-    /// 申请一次性票据，用 WebSocket 原生采集/控制 macOS 桌面。
-    MacDesktop {
-        /// 最大采集宽度（像素）；0 表示显示器原始宽度。
-        #[serde(default)]
-        width: Option<u32>,
-        /// 最大采集高度（像素）；0 或不传表示按显示器比例自适应。
-        #[serde(default)]
-        height: Option<u32>,
-        /// 刷新率（帧/秒）。
-        #[serde(default)]
-        fps: Option<u32>,
-        /// 画面编码；缺省为 JPEG，客户端可用 `h264` 请求硬件编码。
-        #[serde(default)]
-        codec: Option<String>,
-        #[serde(default)]
-        local_cursor: bool,
-    },
+    MacDesktop(native_desktop::Request),
+    LinuxDesktop(native_desktop::Request),
     ServerStatus,
     NginxCheck { #[serde(default)] reload: bool },
     Docker { action: dashboard::Action, #[serde(default)] id: String, #[serde(default)] path: String },
@@ -795,7 +775,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         Operation::BrowserProxyTickets { .. } | Operation::BrowserProxy { .. } | Operation::Terminal | Operation::Transfer { .. } | Operation::Home { .. } => {
             return Err(io::Error::other("需要 Home 上下文"));
         }
-        Operation::MacDesktop { .. } => {
+        Operation::MacDesktop(_) | Operation::LinuxDesktop(_) => {
             return Err(io::Error::other("需要异步上下文"));
         }
         Operation::Admin { .. }
@@ -854,7 +834,7 @@ pub(crate) fn execute(app: &App, root: &Dir, op: Operation) -> io::Result<Value>
         | Operation::McpKeyReset { .. }
         | Operation::McpKeyExpiry { .. }
         | Operation::McpKeyDelete
-        | Operation::MacDesktop { .. } => {
+        | Operation::MacDesktop(_) | Operation::LinuxDesktop(_) => {
             unreachable!()
         }
         Operation::Range { offset, .. } => {
@@ -1823,13 +1803,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/browser-proxy", get(browser_proxy::connect));
     #[cfg(windows)]
     let api = api.route("/v1/windows-desktop", get(native_desktop::connect));
+    #[cfg(target_os = "macos")]
+    let api = api.route("/v1/mac-desktop", get(native_desktop::connect));
+    #[cfg(target_os = "linux")]
+    let api = api.route("/v1/linux-desktop", get(native_desktop::connect));
     #[cfg(unix)]
     let api = api
         .route("/v1/data", post(binary))
         .route("/history/v1/challenge", post(challenge))
         .route("/history/v1/call", post(call))
         .route("/v1/playground", post(playground::chat))
-        .route("/v1/mac-desktop", get(native_desktop::connect))
         .route("/v1/term", get(terminal_handler))
         .route("/mcp", post(mcp::endpoint).get(mcp::get_endpoint))
         .route(

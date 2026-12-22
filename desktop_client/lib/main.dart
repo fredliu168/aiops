@@ -71,6 +71,7 @@ import 'package:flutter/services.dart'
         MouseCursorSession,
         Clipboard,
         ClipboardData,
+        kLinuxToPhysicalKey,
         kWindowsToPhysicalKey,
         LogicalKeyboardKey,
         KeyEvent,

@@ -26,6 +26,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
   DesktopTransport? client;
   bool get rdp => widget.session.protocol == DesktopProtocol.rdp;
   bool get isNative => widget.session.protocol.native;
+  bool get linux => widget.session.protocol == DesktopProtocol.linux;
   bool get windows => widget.session.protocol == DesktopProtocol.windows;
   String get protocol => widget.session.protocol.label;
   String? notice;
@@ -42,6 +43,10 @@ class _DesktopViewerState extends State<_DesktopViewer>
 
   static final scanCodes = {
     for (final entry in kWindowsToPhysicalKey.entries) entry.value: entry.key,
+  };
+  static final x11Keycodes = {
+    for (final entry in kLinuxToPhysicalKey.entries)
+      if (entry.key >= 8 && entry.key <= 255) entry.value: entry.key,
   };
   ui.Image? image;
   _DesktopStream? stream;
@@ -85,6 +90,10 @@ class _DesktopViewerState extends State<_DesktopViewer>
       native._clipStatus = showTransferStatus;
       notice = native.accessibility || windows
           ? null
+          : linux
+          ? (widget.en
+                ? 'View only. Enable the XTEST extension on the Linux X server to control the keyboard and mouse.'
+                : '当前只能查看画面。请在 Linux 的 X 服务器启用 XTEST 扩展后重新连接，以使用键鼠。')
           : widget.en
           ? 'Allow Accessibility in System Settings → Privacy & Security on the Mac to control the keyboard and mouse, then reconnect.'
           : 'Mac 服务端尚未获得辅助功能权限：可以查看画面，但键鼠操作会被系统忽略。请在「系统设置 → 隐私与安全性 → 辅助功能」中授权后重新连接。';
@@ -267,6 +276,8 @@ class _DesktopViewerState extends State<_DesktopViewer>
       final value = code != null && code >= 32 ? code : e.logicalKey.keyId;
       final sym = rdp || windows
           ? scanCodes[e.physicalKey]
+          : linux
+          ? x11Keycodes[e.physicalKey]
           : isNative
           ? (((id >> 16) == 0x07) ? id & 0xffff : null)
           : special[e.logicalKey] ??

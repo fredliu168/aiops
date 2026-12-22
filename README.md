@@ -36,7 +36,7 @@
 
 **完整体验请使用 Linux 服务端。** 桌面端连接时会请求主机状态，需要服务端能读取 `/proc` 并运行 `df`。在 macOS 上也可以启动服务验证 API，或用 iPad 模拟器体验文件和终端功能。
 
-以下命令在仓库根目录执行，需要支持 Rust 2024 版的工具链、OpenSSL 和 curl。
+以下命令在仓库根目录执行，需要支持 Rust 2024 版的工具链、OpenSSL 和 curl。Linux 构建还需要 C/C++ 编译器，Debian 或 Ubuntu 可安装 `build-essential`。
 
 ### 1. 启动临时服务
 
@@ -91,6 +91,12 @@ curl -fsS http://127.0.0.1:8010/health
 
 两种协议均内置，无需另装远程桌面程序。每个服务器连接可开启一条临时桌面隧道。本机其他程序也能访问临时端口，请保留桌面服务的登录验证。VNC 支持 RFB 3.3、3.7、3.8 的经典密码认证和无认证模式，使用原始像素传输，高分辨率下带宽占用较大。RDP 支持 TLS 和 NLA，使用星巡地址的主机名校验证书。
 
+### 原生控制 Linux 桌面
+
+在被控电脑已登录的 **X11（Xorg）** 桌面中运行 Linux 服务端。通过 HTTPS 登录星巡，在「设置 → SSH 与端口 → 远程桌面」选择 **Linux**，或从桌面模式的「Apps → 远程桌面」直接连接。无需启用 VNC 或 RDP。
+
+画面优先使用 H.264（OpenH264），无法编解码时回退 JPEG。支持键鼠、滚动、全屏和调整画质。反向代理须允许 `/v1/linux-desktop` 升级为 WebSocket。暂不支持 Wayland，也不会在无图形会话的服务器上创建新桌面。详见 [Linux 原生桌面配置](docs/server.md#原生控制-linux-桌面)。
+
 ### 控制 Windows 桌面
 
 在目标电脑已登录的 Windows 桌面中运行 `xingxun-aiops.exe`，通过 HTTPS 反向代理接入。使用新版星巡桌面客户端添加服务器，登录后直接选择 **Windows** 控制当前主屏幕，或选择 **RDP** 连接本机 3389。原生模式无需开启系统远程桌面，支持键鼠、滚动、全屏和调整画面。Windows 版服务端仅提供远程桌面。密钥、证书和运行步骤见 [Windows 部署与使用指南](docs/windows-desktop.md)。
@@ -103,7 +109,7 @@ curl -fsS http://127.0.0.1:8010/health
 2. 通过 HTTPS 连接星巡，打开远程桌面选择 **MAC** 并点击「连接」。服务端用 ScreenCaptureKit 采集主显示器、用 CGEvent 注入键鼠事件，不需要在 Mac 上启用「屏幕共享」、VNC 或 RDP，也无需安装其他远程桌面程序。
 3. 未授予辅助功能权限时仍可查看画面，窗口会显示提示。断开后服务端的辅助程序退出并释放按键。连接前可以设置「分辨率」和「刷新率」：分辨率是等比缩放的上限（如 1920 × 1080、1280 × 720 或显示器原始分辨率），刷新率可选 5–144 帧/秒，实际帧率受显示器刷新率、编码性能和网络带宽限制；设置按服务器保存在本机。未指定时使用服务端缺省值，可用 `MAC_DESKTOP_FPS`（默认 `8`）、`MAC_DESKTOP_MAX_WIDTH`（默认 `1440`）、`MAC_DESKTOP_MAX_HEIGHT`（默认不限）和 `MAC_DESKTOP_QUALITY`（默认 `0.62`，仅用于 JPEG 回退）调节。画面优先使用 H.264 硬件编码，客户端或服务端编码器不支持时自动回退 JPEG。
 
-原生模式只采集主显示器，画面优先按 H.264（VideoToolbox）传输，无法编解码时自动回退 JPEG。只有 macOS 服务端支持该模式，Linux 服务端继续使用 RDP 或 VNC。反向代理需另外放行 `/v1/mac-desktop` 的 WebSocket 升级。方案取舍和协商细节见[远程桌面画面压缩](docs/screen-stream-compression.md)。
+原生模式只采集主显示器，画面优先按 H.264（VideoToolbox）传输，无法编解码时自动回退 JPEG。反向代理需另外放行 `/v1/mac-desktop` 的 WebSocket 升级。方案取舍和协商细节见[远程桌面画面压缩](docs/screen-stream-compression.md)。
 
 ### 桌面端通过 HTTPS 映射多个 TCP 端口
 
@@ -147,7 +153,9 @@ ssh -NT -L 127.0.0.1:18010:127.0.0.1:8010 user@server
 
 服务端源码在 [src/](src/)，AI 工作进程在 [playground/](playground/)。各端的构建步骤见[客户端列表](#选择客户端)，安装包和校验文件见[构建与发布说明](docs/desktop-builds.md)。
 
-在 Linux 或 macOS 上安装 Rust 和 Node.js 22.19 或更高版本。集成测试会启动临时回环服务。下面用临时目录提供命令补全测试需要的 `Documents` 文件夹，Playground 测试使用本地模拟模型。
+在 Linux 或 macOS 上安装 Rust 和 Node.js 22.19 或更高版本。Linux 安装 `Xvfb` 后，`cargo test --locked linux_desktop` 会在独立虚拟显示器中验证屏幕采集、关键帧请求和断开时的键鼠释放。未安装时仅跳过虚拟显示器测试。
+
+集成测试会启动临时回环服务。下面用临时目录提供命令补全测试需要的 `Documents` 文件夹，Playground 测试使用本地模拟模型。
 
 ```sh
 cargo build --locked

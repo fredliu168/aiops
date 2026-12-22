@@ -78,6 +78,10 @@ void main() {
     );
     await expectLater(insecure.start(DesktopProtocol.mac, 0), throwsStateError);
     await expectLater(
+      insecure.start(DesktopProtocol.linux, 0),
+      throwsStateError,
+    );
+    await expectLater(
       insecure.start(DesktopProtocol.windows, 0),
       throwsStateError,
     );

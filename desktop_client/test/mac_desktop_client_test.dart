@@ -72,11 +72,10 @@ Uint8List _h264Frame(int sequence, int width, int height, List<int> unit) {
 const _h264Unit = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e];
 
 class _FakeDesktopServer {
-  _FakeDesktopServer({this.windows = false});
-  final bool windows;
-  String get protocol =>
-      windows ? 'windowsdesktop.aesgcm.v1' : 'macdesktop.aesgcm.v1';
-  String get route => windows ? 'windows-desktop' : 'mac-desktop';
+  _FakeDesktopServer({this.platform = DesktopProtocol.mac});
+  final DesktopProtocol platform;
+  String get protocol => '${platform.name}desktop.aesgcm.v1';
+  String get route => '${platform.name}-desktop';
   late HttpServer _server;
   final _secret = List<int>.generate(32, (i) => (i * 7 + 3) & 255);
   final _ticketBytes = List<int>.generate(32, (i) => (i * 13 + 9) & 255);
@@ -144,7 +143,7 @@ class _FakeDesktopServer {
           secretKey: requestKey,
         );
         final operation = jsonDecode(utf8.decode(plain)) as Map;
-        if (operation['op'] != (windows ? 'windowsdesktop' : 'macdesktop')) {
+        if (operation['op'] != '${platform.name}desktop') {
           fail('unexpected operation $operation');
         }
         lastOperation = Map<String, dynamic>.from(operation);
@@ -201,12 +200,14 @@ class _FakeDesktopServer {
         } else {
           await sendControl({
             't': 'hello',
-            'platform': windows ? 'windows' : 'macos',
+            'platform': platform == DesktopProtocol.mac
+                ? 'macos'
+                : platform.name,
             'width': 200,
             'height': 100,
             'codec': helloCodec ?? codec,
-            'accessibility': windows,
-            'localCursor': windows,
+            'accessibility': platform != DesktopProtocol.mac,
+            'localCursor': platform != DesktopProtocol.mac,
           });
           if ((helloCodec ?? codec) == 'h264') {
             await _raw(_h264Frame(1, 200, 100, _h264Unit));
@@ -294,7 +295,7 @@ Future<RemoteDesktopSession> _startSession(
   addTearDown(api.close);
   final session = _LoopbackSession(api);
   addTearDown(session.close);
-  await session.start(DesktopProtocol.mac, 0);
+  await session.start(server.platform, 0);
   return session;
 }
 
@@ -523,8 +524,58 @@ void main() {
     expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
   });
 
+  test('Linux 桌面通过独立通道协商 H.264，丢帧时请求 IDR，重连可回退 JPEG', () async {
+    const channel = MethodChannel('simutil/h264');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'create') return 81;
+      if (call.method == 'frames') return 1;
+      return null;
+    });
+    messenger.setMockMessageHandler('simutil/h264/decode', (message) async {
+      expect(message!.buffer.asUint8List(message.offsetInBytes + 8), _h264Unit);
+      return ByteData(1);
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMessageHandler('simutil/h264/decode', null);
+    });
+    final server = _FakeDesktopServer(platform: DesktopProtocol.linux)
+      ..codec = 'h264';
+    final session = await _startSession(server);
+    expect(server.protocol, 'linuxdesktop.aesgcm.v1');
+    expect(server.route, 'linux-desktop');
+    expect(server.lastOperation!['op'], 'linuxdesktop');
+    expect(server.lastOperation!['codec'], 'h264');
+    final client = session.native!;
+    expect(client.usesH264, isTrue);
+    expect(client.localCursor, isTrue);
+    expect(client.fileClipboard, isFalse);
+    expect(session.address, isNull);
+    await server.waitForMessages(1);
+    expect(server.received.single, {'t': 'keyframe'});
+    client.pointer(4, 199, 99);
+    client.key(38, true);
+    client.key(38, false);
+    client.scroll(100, -100, 0, 0);
+    await server.waitForMessages(5);
+    expect(server.received.skip(1), [
+      {'t': 'pointer', 'x': 1.0, 'y': 1.0, 'b': 2},
+      {'t': 'key', 'code': 38, 'down': true},
+      {'t': 'key', 'code': 38, 'down': false},
+      {'t': 'scroll', 'x': 0.0, 'y': 0.0, 'dx': -100.0, 'dy': 100.0},
+    ]);
+    server.helloCodec = 'jpeg';
+    await session.changeNativeSettings(changed);
+    expect(session.native!.usesH264, isFalse);
+    expect(server.lastOperation!['op'], 'linuxdesktop');
+    expect(server.lastOperation!['fps'], 60);
+    expect(server.lastOperation!['width'], 1920);
+  });
+
   test('Windows 原生桌面使用独立票据和 JPEG 通道，发送按键扫描码和绝对坐标', () async {
-    final server = _FakeDesktopServer(windows: true);
+    final server = _FakeDesktopServer(platform: DesktopProtocol.windows);
     await server.start();
     addTearDown(server.close);
     final api = ServerApi(

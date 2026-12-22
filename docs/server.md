@@ -66,7 +66,7 @@ curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8010/health
 
 ## 直接运行二进制
 
-在 Linux 上安装支持 Rust 2024 的工具链。在仓库根目录以实际服务账号执行。下例使用独立的用户目录，与上面的容器部署二选一。
+在 Linux 上安装支持 Rust 2024 的工具链及 C/C++ 编译器（Debian、Ubuntu 可安装 `build-essential`）。构建时会编译 OpenH264，x86 主机还可安装 `nasm` 启用汇编优化。在仓库根目录以实际服务账号执行。下例使用独立的用户目录，与上面的容器部署二选一。
 
 ```sh
 cargo build --release --locked
@@ -88,6 +88,17 @@ instance="$HOME/.local/share/xingxun"
 
 长期运行时，把上述环境变量和可执行文件的绝对路径交给服务管理器。仓库中的 [deploy/start.sh](../deploy/start.sh) 使用特定机器的主目录、端口和安装布局，复用前先核对这些设置。
 
+### 原生控制 Linux 桌面
+
+1. 在被控电脑登录 **X11（Xorg）**，打开桌面终端。用 `echo "$XDG_SESSION_TYPE $DISPLAY"` 确认会话，例如 `x11 :0`。Wayland 和 XWayland 暂不支持。无桌面的服务器可继续使用已经配置的 RDP 或 VNC。
+2. 在这个终端用当前用户按上文启动二进制，保留会话自带的 `DISPLAY` 和 `XAUTHORITY`。默认 Docker 部署没有宿主机桌面权限。服务端只连接本地显示器，不会创建新会话。**持有连接密钥的人可看到并操作当前桌面**，请只向可信人员提供密钥。
+3. 按下方[反向代理](#反向代理)配置 HTTPS，允许 `/v1/linux-desktop` 升级到 WebSocket。通过星巡桌面客户端登录，在「设置 → SSH 与端口 → 远程桌面」选择 **Linux**，设置分辨率上限和刷新率后连接。桌面模式可从「Apps → 远程桌面」直接使用上次设置。
+4. 客户端显示 X11 默认屏幕的整个桌面，多显示器共用一个根窗口时会一起显示。键盘按物理键位传输，支持鼠标三键、拖动、水平和垂直滚动。单次会话最长 1 小时。退出控制后服务端释放本次按下的键和鼠标按钮。暂不传输音频和文件剪贴板。
+
+服务端使用 OpenH264 软件编码，编码器或客户端解码器不可用时回退 JPEG。客户端未指定时，`LINUX_DESKTOP_MAX_WIDTH` 默认 `1440`，`LINUX_DESKTOP_MAX_HEIGHT` 默认 `0`（不限），`LINUX_DESKTOP_FPS` 默认 `8`。画面按比例缩小，H.264 最长边不超过 3840 像素，短边不超过 2160，宽高取偶数。实际帧率受 CPU 和带宽限制。
+
+无法连接时，在启动服务端的同一个终端执行 `xdpyinfo` 检查显示器访问权限。需要 24 位真彩色桌面（每像素 32 位，BGRX）。缺少 `XTEST` 扩展时只能查看画面。支持 `DAMAGE` 扩展时，静止画面会暂停采集。
+
 ### 在 Windows 上运行远程桌面服务
 
 Windows 构建提供原生桌面控制和本机 RDP 转发。请按 [Windows 部署指南](windows-desktop.md) 在已登录的用户桌面运行。下文的文件工作区、数据库和 Linux 运维功能不适用于该构建。
@@ -104,7 +115,7 @@ Windows 构建提供原生桌面控制和本机 RDP 转发。请按 [Windows 部
 从终端启动服务时，授权对象通常是 Terminal 或 iTerm；通过 LaunchAgent 启动时则是运行服务的程序。
 
 > macOS 按代码签名识别 TCC 授权。默认的 ad-hoc 签名把权限绑定到每次构建都会变化的 cdhash，重新构建服务端后需要重新授权。构建后运行 `deploy/sign-macos-server.sh target/release/xingxun-aiops` 可以固定 identifier 的 designated requirement；再次构建并用同一脚本签名后，已授权的屏幕录制和辅助功能权限可以继续沿用（首次切换到该签名时仍需重新授权一次）。
-授权后需要重新启动该程序和星巡服务，再在客户端选择「远程桌面 → MAC」连接。客户端可在连接前选择分辨率和刷新率（5–144 帧/秒，实际帧率受显示器刷新率、编码性能和网络带宽限制），未指定时使用服务端缺省值：`MAC_DESKTOP_FPS`（默认 `8`）、`MAC_DESKTOP_MAX_WIDTH`（默认 `1440`）、`MAC_DESKTOP_MAX_HEIGHT`（默认不限）和 `MAC_DESKTOP_QUALITY`（默认 `0.62`，仅用于 JPEG 回退）。分辨率为等比缩放的上限，填 `0` 表示不限制；超过显示器原始分辨率的请求会按原始像素输出。画面优先使用 H.264 硬件编码（VideoToolbox），客户端解码器不可用时自动回退 JPEG。原生模式仅采集主显示器；服务端进程退出或断开连接时会结束对应会话并释放已按下的按键。该功能未在 Linux 服务端实现，Linux 主机仍使用 RDP 或 VNC。详见[远程桌面画面压缩](screen-stream-compression.md)。
+授权后需要重新启动该程序和星巡服务，再在客户端选择「远程桌面 → MAC」连接。客户端可在连接前选择分辨率和刷新率（5–144 帧/秒，实际帧率受显示器刷新率、编码性能和网络带宽限制），未指定时使用服务端缺省值：`MAC_DESKTOP_FPS`（默认 `8`）、`MAC_DESKTOP_MAX_WIDTH`（默认 `1440`）、`MAC_DESKTOP_MAX_HEIGHT`（默认不限）和 `MAC_DESKTOP_QUALITY`（默认 `0.62`，仅用于 JPEG 回退）。分辨率为等比缩放的上限，填 `0` 表示不限制；超过显示器原始分辨率的请求会按原始像素输出。画面优先使用 H.264 硬件编码（VideoToolbox），客户端解码器不可用时自动回退 JPEG。原生模式仅采集主显示器；服务端进程退出或断开连接时会结束对应会话并释放已按下的按键。详见[远程桌面画面压缩](screen-stream-compression.md)。
 
 ## 配置与持久化
 
@@ -133,7 +144,7 @@ Windows 构建提供原生桌面控制和本机 RDP 转发。请按 [Windows 部
 | `POST /v1/challenge`、`POST /v1/call` | 原样转发 JSON 请求与响应 |
 | `POST /history/v1/challenge`、`POST /history/v1/call` | 保留历史记录接口 |
 | `POST /v1/data` | 保留 `Authorization`、`X-Offset`、`X-Probe`、视频相关请求头和二进制响应 |
-| `GET /v1/term`、`GET /v1/browser-proxy`、`GET /v1/mac-desktop`、`GET /v1/windows-desktop` | 透传 WebSocket Upgrade、原始查询参数、Host 和 Origin，允许长连接 |
+| `GET /v1/term`、`GET /v1/browser-proxy`、`GET /v1/mac-desktop`、`GET /v1/linux-desktop`、`GET /v1/windows-desktop` | 透传 WebSocket Upgrade、原始查询参数、Host、Origin 和 Sec-WebSocket-Protocol，允许长连接 |
 | `POST /v1/playground` | 关闭代理响应缓冲，让客户端逐段显示回复 |
 | `/mcp` | 使用 MCP 时开放，保留认证头，避免把密钥写入日志 |
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,9 +10,13 @@ import 'package:xingxun_desktop/main.dart';
 import 'support/desktop.dart';
 
 class WindowApi extends ServerApi {
-  WindowApi(ServerProfile profile, {this.mac = false, this.windows = false})
-    : super(profile, '00' * 32);
-  final bool mac, windows;
+  WindowApi(
+    ServerProfile profile, {
+    this.mac = false,
+    this.windows = false,
+    this.linux = false,
+  }) : super(profile, '00' * 32);
+  final bool mac, windows, linux;
   @override
   Future<bool> checkHealth() async => true;
 
@@ -24,6 +29,7 @@ class WindowApi extends ServerApi {
       'serverstatus' => <String, dynamic>{
         'host': 'demo',
         if (mac) 'platform': 'macos',
+        if (linux) ...{'platform': 'linux', 'nativeDesktop': true},
         if (windows) ...{'platform': 'windows', 'desktopOnly': true},
         'kernel': '6.1',
         'uptime': 60,
@@ -95,6 +101,7 @@ Future<void> openDesktopWindow(
   WidgetTester tester, {
   bool mac = false,
   bool windows = false,
+  bool linux = false,
 }) async {
   tester.view.physicalSize = const Size(1440, 900);
   tester.view.devicePixelRatio = 1;
@@ -103,7 +110,7 @@ Future<void> openDesktopWindow(
   final profile = ServerProfile(
     id: 'test',
     name: '测试服务器',
-    origin: windows ? 'https://localhost' : 'http://localhost',
+    origin: windows || linux ? 'https://localhost' : 'http://localhost',
     rememberSecret: true,
   );
   SharedPreferences.setMockInitialValues({
@@ -113,7 +120,8 @@ Future<void> openDesktopWindow(
   FlutterSecureStorage.setMockInitialValues({'server-key-test': 'test'});
   await tester.pumpWidget(
     XingxunDesktopApp(
-      createApi: (profile, _) => WindowApi(profile, mac: mac, windows: windows),
+      createApi: (profile, _) =>
+          WindowApi(profile, mac: mac, windows: windows, linux: linux),
     ),
   );
   await tester.pumpAndSettle();
@@ -308,6 +316,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('RDP 登录密码'), findsNothing);
     expect(find.text('刷新率'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('Linux 图形会话在 Apps 中直接进入原生桌面设置', (tester) async {
+    const decoder = MethodChannel('simutil/h264');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(decoder, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(decoder, null));
+    await openDesktopWindow(tester, linux: true);
+    await tester.tap(find.byKey(const Key('dock-apps')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('apps-remote-desktop')));
+    await tester.pumpAndSettle();
+    expect(find.text('Linux'), findsOneWidget);
+    expect(find.textContaining('X11'), findsOneWidget);
+    expect(find.text('分辨率'), findsOneWidget);
+    expect(find.text('刷新率'), findsOneWidget);
+    expect(find.text('服务器端口'), findsNothing);
+    expect(find.text('VNC 专用密码'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });

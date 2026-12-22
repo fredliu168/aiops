@@ -8,6 +8,7 @@ class _DockDrag {
 extension _DockApps on _DesktopHomeState {
   DesktopProtocol? get _nativeDesktop => switch (_status?['platform']) {
     'macos' => DesktopProtocol.mac,
+    'linux' when _status?['nativeDesktop'] != false => DesktopProtocol.linux,
     'windows' => DesktopProtocol.windows,
     _ => null,
   };

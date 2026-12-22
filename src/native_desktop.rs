@@ -1,14 +1,20 @@
 //! Ticket lifetime, settings and ordered frame transport shared by native desktops.
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::linux_desktop::bridge;
 #[cfg(target_os = "macos")]
 use crate::mac_desktop::bridge;
 #[cfg(windows)]
 use crate::windows_desktop::bridge;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use std::sync::LazyLock;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use tokio::sync::Semaphore;
 
+#[cfg(target_os = "linux")]
+const PROTOCOL: &str = "linuxdesktop.aesgcm.v1";
+#[cfg(target_os = "linux")]
+const ENDPOINT: &str = "linux-desktop";
 #[cfg(target_os = "macos")]
 const PROTOCOL: &str = "macdesktop.aesgcm.v1";
 #[cfg(windows)]
@@ -17,9 +23,9 @@ const PROTOCOL: &str = "windowsdesktop.aesgcm.v1";
 const ENDPOINT: &str = "mac-desktop";
 #[cfg(windows)]
 const ENDPOINT: &str = "windows-desktop";
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const TICKET_TTL: Duration = Duration::from_secs(30);
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) const SESSION_LIMIT: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +43,7 @@ impl VideoCodec {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Jpeg => "jpeg",
             Self::H264 => "h264",
@@ -83,29 +89,62 @@ impl SessionSettings {
 }
 
 fn configured(name: &str, default: u32) -> u32 {
-    let prefix = if cfg!(windows) { "WINDOWS" } else { "MAC" };
+    let prefix = match env::consts::OS {
+        "windows" => "WINDOWS",
+        "linux" => "LINUX",
+        _ => "MAC",
+    };
     env::var(format!("{prefix}_DESKTOP_{name}"))
         .ok()
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(default)
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 struct Ticket {
     created: Instant,
     settings: SessionSettings,
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 static TICKETS: LazyLock<Mutex<HashMap<String, Ticket>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 static SLOTS: Semaphore = Semaphore::const_new(4);
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn take_ticket(id: &str) -> Option<SessionSettings> {
     let entry = TICKETS.lock().unwrap().remove(id)?;
     (entry.created.elapsed() < TICKET_TTL).then_some(entry.settings)
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+pub(super) struct Request {
+    width: Option<u32>,
+    height: Option<u32>,
+    fps: Option<u32>,
+    codec: Option<String>,
+    #[serde(default)]
+    local_cursor: bool,
+}
+
+#[cfg(unix)]
+impl Request {
+    pub(super) fn issue(self, platform: &str) -> io::Result<Value> {
+        if platform != env::consts::OS {
+            return Err(io::Error::other("原生桌面类型与服务器系统不匹配"));
+        }
+        #[cfg(target_os = "linux")]
+        crate::linux_desktop::check_session()?;
+        ticket(
+            self.width,
+            self.height,
+            self.fps,
+            self.codec,
+            self.local_cursor,
+        )
+    }
 }
 
 /// Issue a one-time WebSocket ticket for a native desktop session.
@@ -116,9 +155,9 @@ pub(super) fn ticket(
     codec: Option<String>,
     local_cursor: bool,
 ) -> io::Result<Value> {
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     let _ = (width, height, fps, codec, local_cursor);
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         let mut settings = SessionSettings::resolve(width, height, fps, codec.as_deref())?;
         if cfg!(windows) && settings.codec != VideoCodec::Jpeg {
@@ -148,25 +187,13 @@ pub(super) fn ticket(
             "codec": settings.codec.as_str(),
         }))
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
-        Err(io::Error::other(
-            "原生 Mac 桌面仅支持在 macOS 上运行的服务端；其他系统请使用 RDP 或 VNC",
-        ))
+        Err(io::Error::other("此平台不支持原生桌面，请使用 RDP 或 VNC"))
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
-pub(super) async fn connect(
-    State(_app): State<Shared>,
-    Query(_params): Query<HashMap<String, String>>,
-    _headers: HeaderMap,
-    _ws: WebSocketUpgrade,
-) -> Response {
-    StatusCode::NOT_IMPLEMENTED.into_response()
-}
-
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) async fn connect(
     State(app): State<Shared>,
     Query(params): Query<HashMap<String, String>>,
@@ -215,7 +242,11 @@ pub(super) async fn connect(
     let mut outgoing = channel("s2c");
     let mut incoming = channel("c2s");
     ws.protocols([PROTOCOL])
-        .max_message_size(if cfg!(windows) { 4096 } else { 1024 * 1024 })
+        .max_message_size(if cfg!(target_os = "macos") {
+            1024 * 1024
+        } else {
+            4096
+        })
         .on_upgrade(move |socket| async move {
             let _slot = slot;
             bridge(socket, &mut outgoing, &mut incoming, settings).await;
@@ -232,7 +263,7 @@ pub(super) fn error_payload(code: &str, message: &str) -> Vec<u8> {
     payload
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) async fn send_payload(
     socket: &mut WebSocket,
     channel: &mut channel::Channel,
@@ -250,7 +281,7 @@ pub(super) async fn send_payload(
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 #[test]
 fn native_tickets_are_single_use_and_expire() {
     let issue = || {

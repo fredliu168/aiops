@@ -4,12 +4,17 @@ enum DesktopProtocol {
   rdp(3389),
   vnc(5900),
   mac(0),
+  linux(0),
   windows(0);
 
   const DesktopProtocol(this.port);
   final int port;
-  bool get native => this == mac || this == windows;
-  String get label => this == windows ? 'Windows' : name.toUpperCase();
+  bool get native => port == 0;
+  String get label => switch (this) {
+    windows => 'Windows',
+    linux => 'Linux',
+    _ => name.toUpperCase(),
+  };
 }
 
 // A ticket's hello describes capture settings, but capture can still fail.
@@ -610,6 +615,10 @@ class _DesktopDialogState extends State<_DesktopDialog> {
                   ? (en
                         ? 'Control the primary display of the signed-in Windows user. Keep the desktop unlocked and Xingxun running in that session. No RDP service is required.'
                         : '控制 Windows 当前用户的主显示器。请在已登录的桌面中运行星巡服务端并保持解锁，无需开启 RDP。')
+                  : type == DesktopProtocol.linux
+                  ? (en
+                        ? 'Run Xingxun in the signed-in Linux X11 session. Uses H.264 when available. Wayland is not supported.'
+                        : '请在已登录的 Linux X11 桌面中运行星巡服务端。优先使用 H.264，无需开启 VNC 或 RDP。暂不支持 Wayland。')
                   : type == DesktopProtocol.mac
                   ? (en
                         ? 'Uses native macOS screen capture and input on the server. Screen Sharing, VNC and RDP are not required.'

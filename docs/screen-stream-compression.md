@@ -1,6 +1,6 @@
 # 远程桌面画面压缩
 
-「MAC」原生桌面原先每帧都是一张完整的 JPEG。桌面画面相邻帧的大部分内容相同，整帧重编码会浪费带宽；鼠标移动、光标闪烁也会触发整屏 JPEG。现在优先使用 H.264，同时在任意一端无法支持时保留 JPEG 回退。
+Linux 和 macOS 原生桌面优先使用 H.264，编码器或解码器不可用时回退 JPEG。Linux 使用内置的 OpenH264 软件编码，macOS 使用 VideoToolbox。Windows 原生桌面仍使用 JPEG。
 
 ## 方案对比
 
@@ -18,9 +18,11 @@
 ## 自动选择与回退
 
 1. 客户端先尝试创建原生 H.264 解码纹理。创建失败时不带 `codec` 请求票据，服务端继续使用 JPEG。
-2. 可用时，`macdesktop` 票据请求携带 `codec: "h264"`。服务端校验后以 `h264` 启动采集辅助程序，票据响应也会带上实际协商的 `codec`。
-3. 不识别 `codec` 字段的旧服务端会忽略它且响应不确认 `h264`，客户端随即释放解码器并用 JPEG。
-4. 辅助程序无法创建 VideoToolbox 编码器时，`hello` 会报告 `codec: "jpeg"`，客户端同样释放解码器后继续 JPEG。
+2. 可用时，`linuxdesktop` 或 `macdesktop` 票据请求携带 `codec: "h264"`，服务端在票据响应中确认编码。Linux 的 WebSocket 路径为 `/v1/linux-desktop`，子协议为 `linuxdesktop.aesgcm.v1`。
+3. 不识别 `codec` 字段的旧版 Mac 服务端会忽略它且响应不确认 `h264`，客户端随即释放解码器并用 JPEG。
+4. OpenH264 无法编码首帧或 VideoToolbox 初始化失败时，`hello` 会报告 `codec: "jpeg"`，客户端同样释放解码器后继续 JPEG。
 5. 协商成功后，H.264 访问单元使用帧类型 `4`：[4][u32 序号][u32 宽][u32 高][Annex-B 数据]。解码器落后时会丢弃增量帧，并通过 `{"t":"keyframe"}` 请求下一帧 IDR。
 
-H.264 使用实时模式（禁止 B 帧重排），GOP 为 3 秒；首帧和按需请求都会强制关键帧。目标码率约为 `宽 × 高 × 帧率 × 0.1` 比特/秒，并限制在 400 kbps–8 Mbps。客户端用 `simutil_h264` 在 macOS 使用 VideoToolbox、Windows 使用 Media Foundation、Linux 使用 FFmpeg 解码到 Flutter 纹理。
+H.264 使用实时模式（禁止 B 帧重排），按目标帧率设置约 3 秒的关键帧间隔。首帧和按需请求都会强制关键帧。目标码率约为 `宽 × 高 × 帧率 × 0.1` 比特/秒，并限制在 400 kbps–8 Mbps。客户端用 `simutil_h264` 在 macOS 使用 VideoToolbox、Windows 使用 Media Foundation、Linux 使用 FFmpeg 解码到 Flutter 纹理。
+
+Linux 通过 XDamage 跟踪桌面变化，静止时仍响应关键帧请求。编码器受码率限制跳帧时，会在下一个采集周期重试，以便发送最后一次画面变化。网络拥塞时，服务端在采集前等待发送队列腾出空间，保证已编码的参考帧按序送达。

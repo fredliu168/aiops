@@ -56,8 +56,8 @@ class NativeDesktopSettings {
   int get hashCode => Object.hash(width, height, fps);
 }
 
-/// Native JPEG stream shared by Windows and macOS. Only Mac servers can
-/// negotiate VideoToolbox frames and the Finder file clipboard.
+/// Linux and Mac can negotiate H.264. All native desktops support JPEG.
+/// Only the Mac helper supports the Finder file clipboard.
 class NativeDesktopClient implements DesktopTransport {
   NativeDesktopClient._(
     this._platform,
@@ -69,7 +69,7 @@ class NativeDesktopClient implements DesktopTransport {
   );
 
   final DesktopProtocol _platform;
-  bool get _windows => _platform == DesktopProtocol.windows;
+  bool get _mac => _platform == DesktopProtocol.mac;
   final WebSocket _socket;
   final StreamIterator<dynamic> _frames;
   final SecretKey _sendKey;
@@ -152,15 +152,18 @@ class NativeDesktopClient implements DesktopTransport {
         // fields with the generic operation error. Fall back to its default
         // capture size (and its JPEG-only transport).
         if (error.message != '请求格式无效') rethrow;
-        if (windows) throw StateError('请连接支持原生 Windows 桌面的星巡服务端');
+        if (platform != DesktopProtocol.mac) {
+          throw StateError('请连接支持原生 ${platform.label} 桌面的星巡服务端');
+        }
         result = await api.call({'op': 'macdesktop'});
       }
       if (result is! Map || result['session'] is! String) {
         throw StateError('服务器返回了无效的远程桌面票据');
       }
-      if (windows &&
-          (result['protocol'] != protocol || result['codec'] != 'jpeg')) {
-        throw StateError('Windows 桌面票据协议无效');
+      if (platform != DesktopProtocol.mac &&
+          (result['protocol'] != protocol ||
+              !_supportedCodec(result['codec'], decoder))) {
+        throw StateError('${platform.label} 桌面票据协议无效');
       }
       // A server that does not know the codec field silently ignores it and
       // keeps sending JPEG; only claim H.264 when the ticket confirms it.
@@ -189,9 +192,9 @@ class NativeDesktopClient implements DesktopTransport {
         headers: {'Origin': endpoint.origin},
         customClient: api._http,
       ).timeout(const Duration(seconds: 20));
-      if (windows && ws.protocol != protocol) {
+      if (platform != DesktopProtocol.mac && ws.protocol != protocol) {
         await ws.close();
-        throw StateError('Windows 桌面连接协议无效');
+        throw StateError('${platform.label} 桌面连接协议无效');
       }
       // A static desktop may send no new pictures. Use WebSocket liveness
       // rather than frame frequency to detect a lost network connection.
@@ -248,6 +251,9 @@ class NativeDesktopClient implements DesktopTransport {
     return value;
   }
 
+  static bool _supportedCodec(Object? codec, H264Decoder? decoder) =>
+      codec == 'jpeg' || (codec == 'h264' && decoder != null);
+
   Future<void> _readHello() async {
     if (!await _frames.moveNext()) throw StateError('远程桌面连接已关闭');
     final payload = await _open(_frames.current);
@@ -261,9 +267,10 @@ class NativeDesktopClient implements DesktopTransport {
     if (message['t'] != 'hello') {
       throw const FormatException('远程桌面握手消息无效');
     }
-    if (_windows &&
-        (message['platform'] != 'windows' || message['codec'] != 'jpeg')) {
-      throw const FormatException('Windows 桌面握手协议无效');
+    if (!_mac &&
+        (message['platform'] != _platform.name ||
+            !_supportedCodec(message['codec'], _decoder))) {
+      throw FormatException('${_platform.label} 桌面握手协议无效');
     }
     final w = message['width'];
     final h = message['height'];
@@ -273,9 +280,8 @@ class NativeDesktopClient implements DesktopTransport {
     width = w.toInt();
     height = h.toInt();
     accessibility = message['accessibility'] != false;
-    localCursor = message['localCursor'] == true && accessibility;
-    fileClipboard =
-        !_windows && message['fileClipboard'] == true && accessibility;
+    localCursor = message['localCursor'] == true && (accessibility || !_mac);
+    fileClipboard = _mac && message['fileClipboard'] == true && accessibility;
     if (_decoder != null && message['codec'] != 'h264') {
       // The server could not create its H.264 encoder (or is an older
       // helper) and is about to send JPEG. Release the texture decoder.
@@ -407,8 +413,8 @@ class NativeDesktopClient implements DesktopTransport {
   }
 
   double _position(int pixel, int size) {
-    // Win32 absolute coordinates include both endpoints.
-    final span = _windows ? max(1, size - 1) : size;
+    // Win32 and X11 absolute coordinates include both endpoints.
+    final span = _mac ? size : max(1, size - 1);
     return (pixel / span).clamp(0.0, 1.0);
   }
 
@@ -416,7 +422,7 @@ class NativeDesktopClient implements DesktopTransport {
   void pointer(int mask, int x, int y) {
     if (_closed || width == 0 || height == 0) return;
     // Flutter uses VNC's button bit layout (left, middle, right); the wire
-    // protocol uses left, right, middle on both platforms.
+    // protocol uses left, right, middle on every platform.
     final buttons = (mask & 1) | ((mask & 4) >> 1) | ((mask & 2) << 1);
     _send({
       't': 'pointer',

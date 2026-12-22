@@ -98,8 +98,13 @@ pub fn status() -> io::Result<Value> {
             .map(|kb| kb * 1024)
     };
     let (disk, used) = disk_usage()?;
+    #[cfg(target_os = "linux")]
+    let native_desktop = crate::linux_desktop::check_session().is_ok();
+    #[cfg(not(target_os = "linux"))]
+    let native_desktop = false;
     Ok(
-        json!({"serverVersion":env!("CARGO_PKG_VERSION"), "host":read("/proc/sys/kernel/hostname")?, "kernel":read("/proc/sys/kernel/osrelease")?,
+        json!({"platform":std::env::consts::OS, "nativeDesktop":native_desktop,
+        "serverVersion":env!("CARGO_PKG_VERSION"), "host":read("/proc/sys/kernel/hostname")?, "kernel":read("/proc/sys/kernel/osrelease")?,
         "uptime":read("/proc/uptime")?.split_whitespace().next().unwrap_or("0"),
         "load":read("/proc/loadavg")?.split_whitespace().take(3).collect::<Vec<_>>(),
         "memory":bytes("MemTotal:"),"available":bytes("MemAvailable:"),
