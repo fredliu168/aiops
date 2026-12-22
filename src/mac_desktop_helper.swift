@@ -271,6 +271,16 @@ final class DesktopFileClipboard {
 final class InputHandler {
     private let source = CGEventSource(stateID: .hidSystemState)
     private let bounds: CGRect
+    private let doubleClickInterval: TimeInterval
+    private let postEvent: (CGEvent) -> Void
+    private struct Click {
+        let mask: Int
+        let point: CGPoint
+        let time: TimeInterval
+        let count: Int64
+    }
+    private var lastClick: Click?
+    private var heldCounts: [Int: Int64] = [:]
     private var buttons = 0
     private var lastPoint = CGPoint.zero
     private var hasPoint = false
@@ -285,8 +295,14 @@ final class InputHandler {
     }
     var onKeyFrame: (() -> Void)?
 
-    init(bounds: CGRect) {
+    init(
+        bounds: CGRect,
+        doubleClickInterval: TimeInterval = NSEvent.doubleClickInterval,
+        postEvent: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+    ) {
         self.bounds = bounds
+        self.doubleClickInterval = doubleClickInterval
+        self.postEvent = postEvent
     }
 
     private func displayPoint(_ x: Double, _ y: Double) -> CGPoint {
@@ -300,7 +316,7 @@ final class InputHandler {
 
     private func post(_ event: CGEvent?) {
         guard let event else { return }
-        event.post(tap: .cghidEventTap)
+        postEvent(event)
     }
 
     private func mouseEvent(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton) -> CGEvent? {
@@ -328,9 +344,19 @@ final class InputHandler {
         ButtonSpec(mask: 4, button: .center, down: .otherMouseDown, up: .otherMouseUp, dragged: .otherMouseDragged),
     ]
 
-    func pointer(x: Double, y: Double, buttons newButtons: Int) {
+    func pointer(
+        x: Double, y: Double, buttons newButtons: Int,
+        at now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
         let point = displayPoint(x, y)
         let next = newButtons & 7
+        // Track the gesture in remote display points, not capture pixels.
+        // A drag out and back must not join the next click.
+        if let click = lastClick,
+           now - click.time > doubleClickInterval ||
+            hypot(point.x - click.point.x, point.y - click.point.y) > 4 {
+            lastClick = nil
+        }
         if next == buttons && next == 0 && hasPoint && point == lastPoint {
             return
         }
@@ -340,10 +366,25 @@ final class InputHandler {
             // Release buttons before pressing new ones so a right click that
             // follows a left click cannot leave both held in the event stream.
             for spec in specs where (released & spec.mask) != 0 {
-                post(mouseEvent(spec.up, point, spec.button))
+                let event = mouseEvent(spec.up, point, spec.button)
+                let count = heldCounts.removeValue(forKey: spec.mask) ?? 1
+                event?.setIntegerValueField(.mouseEventClickState, value: count)
+                post(event)
             }
             for spec in specs where (pressed & spec.mask) != 0 {
-                post(mouseEvent(spec.down, point, spec.button))
+                // Synthetic CGEvents don't infer clickCount from timing.
+                // AppKit needs matching values on down and up (1,1,2,2).
+                var count: Int64 = 1
+                if let click = lastClick, click.mask == spec.mask, buttons == 0 {
+                    count = click.count + 1
+                }
+                lastClick = next == spec.mask && buttons == 0
+                    ? Click(mask: spec.mask, point: point, time: now, count: count)
+                    : nil
+                heldCounts[spec.mask] = count
+                let event = mouseEvent(spec.down, point, spec.button)
+                event?.setIntegerValueField(.mouseEventClickState, value: count)
+                post(event)
             }
         } else if next == 0 {
             post(mouseEvent(.mouseMoved, point, .left))
@@ -359,6 +400,7 @@ final class InputHandler {
     }
 
     func scroll(x: Double, y: Double, dx: Double, dy: Double) {
+        lastClick = nil
         let point = displayPoint(x, y)
         if buttons == 0 && (!hasPoint || point != lastPoint) {
             post(mouseEvent(.mouseMoved, point, .left))
@@ -382,6 +424,7 @@ final class InputHandler {
     }
 
     func key(code: Int, down: Bool, newFlags: UInt64) {
+        lastClick = nil
         guard code >= 0, code <= Int(UInt16.max) else { return }
         let keyCode = CGKeyCode(code)
         guard let event = CGEvent(
