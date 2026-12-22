@@ -590,10 +590,12 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
   List<SshProfile> _sshProfiles = [];
   late final _localMcp = _LocalMcpController(
     context: () => mounted ? context : null,
-    active: () => _api is _SshWorkspace ? _api as _SshWorkspace : null,
+    active: () => _activeSsh,
   );
   ServerProfile? _activeServer;
   ServerApi? _api;
+  _SshWorkspace? get _activeSsh =>
+      _api is _SshWorkspace ? _api as _SshWorkspace : null;
   _AdminSession? _administrator;
   Timer? _adminExpiry;
   Map<String, dynamic>? _status;
@@ -881,7 +883,7 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
       api.close();
       return;
     }
-    setState(() => _connectingId = api.profile.id);
+    setState(() => _connectingId = api.sourceId);
     try {
       final result = await api
           .call({'op': 'serverstatus'})
@@ -1453,13 +1455,12 @@ class _DesktopHomeState extends State<DesktopHome> with WidgetsBindingObserver {
     sshProfiles: _sshProfiles,
     sshConnect: _openSsh,
     sshEdit: (index) => _openSsh(index, edit: true),
-    sshDisconnect: _api is _SshWorkspace
-        ? () {
-            _closeFloatingEditors();
-            _releaseConnection();
-            setState(() => _section = 'servers');
-          }
-        : null,
+    activeSshId: _activeSsh?.sourceId,
+    sshDisconnect: () {
+      _closeFloatingEditors();
+      _releaseConnection();
+      setState(() => _section = 'servers');
+    },
     refresh: () {
       for (final server in _servers) {
         unawaited(_probe(server));

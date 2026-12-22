@@ -11,6 +11,7 @@ class _ServerList extends StatefulWidget {
     required this.remove,
     required this.connect,
     required this.sshProfiles,
+    required this.activeSshId,
     required this.sshConnect,
     required this.sshEdit,
     required this.sshDisconnect,
@@ -24,7 +25,8 @@ class _ServerList extends StatefulWidget {
   final VoidCallback add, refresh;
   final List<SshProfile> sshProfiles;
   final ValueChanged<int> sshConnect, sshEdit;
-  final VoidCallback? sshDisconnect;
+  final String? activeSshId;
+  final VoidCallback sshDisconnect;
   final ValueChanged<ServerProfile> edit, remove, connect;
 
   @override
@@ -35,7 +37,7 @@ class _ServerListState extends State<_ServerList> {
   final serverSearch = TextEditingController();
   final sshSearch = TextEditingController();
   bool get _preferSsh =>
-      widget.sshDisconnect != null ||
+      widget.activeSshId != null ||
       (widget.servers.isEmpty && widget.sshProfiles.isNotEmpty);
   late bool sshTab = _preferSsh;
 
@@ -104,7 +106,9 @@ class _ServerListState extends State<_ServerList> {
                 constraints: const BoxConstraints(maxWidth: 280),
                 child: _MacPanelSearch(
                   controller: search,
-                  hint: '搜索',
+                  hint: sshTab && width >= 600 && !compact
+                      ? '搜索名称、主机或用户名'
+                      : '搜索',
                   onChanged: () => setState(() {}),
                 ),
               ),
@@ -121,7 +125,7 @@ class _ServerListState extends State<_ServerList> {
                   : widget.refresh,
               icon: const Icon(Icons.refresh_rounded, size: 19),
             )
-          else if (widget.sshDisconnect != null)
+          else if (widget.activeSshId != null)
             IconButton(
               tooltip: _english(context) ? 'Disconnect SSH' : '断开 SSH',
               icon: const Icon(Icons.link_off, size: 18),
@@ -138,9 +142,10 @@ class _ServerListState extends State<_ServerList> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(7),
               ),
-              textStyle: const TextStyle(
+              textStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
+                letterSpacing: 0,
               ),
             ),
             onPressed: !sshTab
@@ -176,7 +181,9 @@ class _ServerListState extends State<_ServerList> {
           children: [
             if (query.isEmpty)
               Image.asset(
-                'assets/macos-icons/servers.png',
+                sshTab
+                    ? 'assets/macos-icons/shell.png'
+                    : 'assets/macos-icons/servers.png',
                 width: 78,
                 height: 78,
               )
@@ -336,6 +343,9 @@ class _ServerListState extends State<_ServerList> {
       child: LayoutBuilder(
         builder: (context, box) {
           final narrow = box.maxWidth < 480;
+          final compactSsh =
+              box.maxWidth < 600 ||
+              MediaQuery.textScalerOf(context).scale(13) > 16;
           return Column(
             children: [
               toolbar(box.maxWidth),
@@ -352,35 +362,18 @@ class _ServerListState extends State<_ServerList> {
                         itemBuilder: (context, i) {
                           if (!sshTab) return serverRow(i, narrow);
                           final (index, record) = sshRows[i];
-                          return ListTile(
-                            leading: const Icon(Icons.terminal),
-                            title: Text(
-                              record.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              record.connectOnStartup
-                                  ? (_english(context)
-                                        ? 'SSH · Connect on startup'
-                                        : 'SSH · 启动时自动连接')
-                                  : record.hasPassword
-                                  ? (_english(context)
-                                        ? 'SSH · Password saved'
-                                        : 'SSH · 已保存密码')
-                                  : _ui(context, 'SSH · 未保存密码'),
-                            ),
-                            trailing: IconButton(
-                              tooltip: _english(context)
-                                  ? 'Edit SSH connection'
-                                  : '编辑 SSH 连接',
-                              icon: const Icon(Icons.edit_outlined, size: 18),
-                              onPressed: widget.connecting == null
-                                  ? () => widget.sshEdit(index)
-                                  : null,
-                            ),
-                            enabled: widget.connecting == null,
-                            onTap: () => widget.sshConnect(index),
+                          final id = record._mcpId;
+                          return _SshServerRow(
+                            profile: record,
+                            active: widget.activeSshId == id,
+                            busy: widget.connecting == id,
+                            compact: compactSsh,
+                            connect: widget.connecting == null
+                                ? () => widget.sshConnect(index)
+                                : null,
+                            edit: widget.connecting == null
+                                ? () => widget.sshEdit(index)
+                                : null,
                           );
                         },
                       ),
@@ -408,6 +401,178 @@ class _ServerListState extends State<_ServerList> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _SshServerRow extends StatelessWidget {
+  const _SshServerRow({
+    required this.profile,
+    required this.active,
+    required this.busy,
+    required this.compact,
+    required this.connect,
+    required this.edit,
+  });
+
+  final SshProfile profile;
+  final bool active, busy, compact;
+  final VoidCallback? connect, edit;
+
+  Widget _line(String text, TextStyle style) => Tooltip(
+    message: text,
+    excludeFromSemantics: true,
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final secondary = dark ? const Color(0xffb3b3ba) : const Color(0xff62626b);
+    final accent = dark ? const Color(0xff70b9ff) : const Color(0xff0065c8);
+    final iconSize = compact ? 38.0 : 44.0;
+    final named = profile.name.isNotEmpty;
+    final (icon, detail, detailColor) = profile.connectOnStartup
+        ? (Icons.bolt_rounded, '启动时自动连接', accent)
+        : profile.hasPassword
+        ? (Icons.key_rounded, '已保存密码', secondary)
+        : (Icons.key_off_outlined, '未保存密码', secondary);
+    final loginInfo = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: detailColor),
+        const SizedBox(width: 4),
+        Flexible(
+          child: _line(
+            _ui(context, detail),
+            TextStyle(fontSize: 12, color: detailColor),
+          ),
+        ),
+      ],
+    );
+    final title = Row(
+      children: [
+        Flexible(
+          child: _line(
+            named ? profile.name : profile.address,
+            TextStyle(
+              fontSize: compact ? 14 : 15,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0,
+            ),
+          ),
+        ),
+        if (active) ...[
+          const SizedBox(width: 8),
+          Tooltip(
+            message: _ui(context, '已连接'),
+            child: const Icon(Icons.circle, size: 8, color: Color(0xff34c759)),
+          ),
+          if (!compact) ...[
+            const SizedBox(width: 4),
+            _UiLabel('已连接', style: TextStyle(fontSize: 12, color: secondary)),
+          ],
+        ],
+      ],
+    );
+    final radius = BorderRadius.circular(10);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 3, 4, 5),
+      child: Material(
+        color: active ? accent.withValues(alpha: .06) : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(
+            color: active
+                ? accent.withValues(alpha: .32)
+                : dark
+                ? Colors.white12
+                : const Color(0xffe5e5ea),
+          ),
+        ),
+        child: InkWell(
+          borderRadius: radius,
+          hoverColor: accent.withValues(alpha: .06),
+          onTap: connect,
+          child: Padding(
+            padding: compact
+                ? const EdgeInsets.symmetric(horizontal: 6, vertical: 10)
+                : const EdgeInsets.fromLTRB(12, 12, 8, 12),
+            child: Row(
+              children: [
+                Image.asset(
+                  'assets/macos-icons/shell.png',
+                  width: iconSize,
+                  height: iconSize,
+                ),
+                SizedBox(width: compact ? 8 : 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      title,
+                      if (named) ...[
+                        const SizedBox(height: 3),
+                        _line(
+                          profile.address,
+                          TextStyle(
+                            fontSize: compact ? 12 : 12.5,
+                            letterSpacing: 0,
+                            color: secondary,
+                            fontFamily: 'monospace',
+                            fontFamilyFallback: const ['Menlo', 'Consolas'],
+                          ),
+                        ),
+                      ],
+                      if (compact) ...[const SizedBox(height: 3), loginInfo],
+                    ],
+                  ),
+                ),
+                if (compact)
+                  const SizedBox(width: 6)
+                else ...[
+                  const SizedBox(width: 12),
+                  loginInfo,
+                  const SizedBox(width: 14),
+                ],
+                if (busy)
+                  Tooltip(
+                    message: _ui(context, '正在连接…'),
+                    child: const Padding(
+                      padding: EdgeInsets.all(10),
+                      child: SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator.adaptive(
+                          strokeWidth: 2,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  _MacPanelAction(
+                    active ? '重新连接' : '连接',
+                    active ? Icons.refresh_rounded : Icons.login_rounded,
+                    primary: true,
+                    iconOnly: compact,
+                    onPressed: connect,
+                  ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: _ui(context, '编辑 SSH 连接'),
+                  onPressed: edit,
+                  color: secondary,
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -148,7 +148,8 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: DesktopHome()));
     await tester.pumpAndSettle();
     expect(find.byType(SshDialog), findsNothing);
-    expect(find.text('SSH · 已保存密码'), findsOneWidget);
+    expect(find.text('已保存密码'), findsOneWidget);
+    expect(find.text('secret value'), findsNothing);
     await tester.tap(find.byTooltip('编辑 SSH 连接'));
     await tester.pumpAndSettle();
     expect(find.text('密码（留空沿用已保存的密码）'), findsOneWidget);
@@ -173,6 +174,10 @@ void main() {
     expect(find.text('changed.example'), findsOneWidget);
     expect(find.text('找不到已保存的密码，请重新输入。'), findsOneWidget);
     expect((await storage.readAll()).length, 2);
+    await tapText(tester, '关闭');
+    expect(find.text('启动时自动连接'), findsOneWidget);
+    expect(find.text('已保存密码'), findsOneWidget);
+    expect(find.byTooltip('已连接'), findsNothing);
   });
 
   testWidgets('安全存储拒绝写入时不保存密码或伪造成功状态', (tester) async {

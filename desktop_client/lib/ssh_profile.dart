@@ -37,12 +37,19 @@ class SshProfile {
     return ServerProfile(
       id: origin,
       origin: origin,
-      name: name.isEmpty ? '$user@$host:$port' : name,
+      name: name.isEmpty ? address : name,
     );
   }
 
   bool get hasPassword => _credentialId != null;
-  String get label => '$name  $user@$host:$port'.trim();
+  String get address {
+    final displayHost = host.contains(':') && !host.startsWith('[')
+        ? '[$host]'
+        : host;
+    return '$user@$displayHost:$port';
+  }
+
+  String get label => '$name  $address'.trim();
 
   bool matches(String host, int port, String user) =>
       this.host == host && this.port == port && this.user == user;
