@@ -124,6 +124,14 @@ class _ServerListState extends State<_ServerList> {
               icon: const Icon(Icons.refresh_rounded, size: 19),
             ),
             const SizedBox(width: 6),
+            TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                barrierDismissible: false,
+                builder: (_) => const SshDialog(),
+              ),
+              child: const Text("+ SSH"),
+            ),
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xff007aff),

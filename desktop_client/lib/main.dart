@@ -29,6 +29,7 @@ import 'package:flutter/gestures.dart'
         EagerGestureRecognizer;
 import 'package:flutter/rendering.dart' show RenderMetaData, CustomPainter;
 
+import 'package:dartssh2/dartssh2.dart' as ssh;
 import 'package:crypto/crypto.dart' hide Hmac;
 import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
@@ -94,6 +95,7 @@ part 'music_folder.dart';
 part 'music_panel.dart';
 part 'server_gallery.dart';
 part 'server_list.dart';
+part 'ssh_dialog.dart';
 part 'server_dialog.dart';
 part 'image_slideshow.dart';
 part 'files_panel.dart';

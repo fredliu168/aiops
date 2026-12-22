@@ -39,6 +39,7 @@ dependencies:
   ffi: ^2.2.0
   hooks: ^2.2.0
   code_assets: ^2.2.0
+  dartssh2: ^4.5.0
 dev_dependencies:
   file_picker_platform_interface: ^4.5.0
   flutter_test:
