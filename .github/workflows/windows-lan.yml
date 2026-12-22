@@ -29,6 +29,9 @@ jobs:
         run: python lan/tools/package_windows.py --zip dist/xingxun-lan-windows-x64.zip
       - name: Verify service, driver, control port and removal on an ephemeral runner
         timeout-minutes: 4
+        # Match the .cmd launchers. Don't pass PowerShell 7's module paths
+        # through Python to the Windows PowerShell 5.1 admin scripts.
+        shell: cmd
         run: python lan/tests/windows_service.py
       - name: Run Windows node tests
         if: ${{ !cancelled() }}
