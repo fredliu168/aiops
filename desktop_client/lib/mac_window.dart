@@ -234,6 +234,8 @@ class _MacWindowFrame extends StatelessWidget {
     final dragArea = GestureDetector(
       key: unifiedToolbar ? titleKey : null,
       behavior: HitTestBehavior.opaque,
+      // A quick drag can arrive as one move while double-tap is pending.
+      dragStartBehavior: DragStartBehavior.down,
       onDoubleTap: onZoom,
       onPanStart: onMoveStart == null ? null : (_) => onMoveStart!(),
       onPanUpdate: onMove == null ? null : (event) => onMove!(event.delta),

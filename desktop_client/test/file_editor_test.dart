@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,6 +48,41 @@ void main() {
         reason: name,
       );
     }
+  });
+
+  testWidgets('只读代码浮窗在鼠标只上报一次位移时也跟随标题栏拖动', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: FileCodeEditorWindow(
+            name: 'hello.py',
+            path: '/home/hello.py',
+            initialText: 'print(42)',
+            onSave: null,
+          ),
+        ),
+      ),
+    );
+    final frame = find.byKey(const ValueKey('file-window-frame'));
+    final title = find.byKey(const ValueKey('file-window-title'));
+    final before = tester.getRect(frame);
+    final mouse = await tester.startGesture(
+      tester.getCenter(title),
+      kind: PointerDeviceKind.mouse,
+    );
+    const delta = Offset(90, 60);
+    await mouse.moveBy(delta);
+    await mouse.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getRect(frame), before.shift(delta));
+    final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+    expect(editor.readOnly, isTrue);
+    expect(editor.style!.codeTheme!.languages.keys, contains('python'));
+    expect(editor.controller!.text, 'print(42)');
   });
 
   testWidgets('code editor window opens in light mode and saves', (
