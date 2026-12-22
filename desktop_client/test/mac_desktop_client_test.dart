@@ -86,6 +86,7 @@ class _FakeDesktopServer {
   _Channel? _s2c;
   String? receiveError;
   bool denyScreen = false;
+  bool textPaste = false;
   String codec = 'jpeg';
   String? helloCodec;
   List<int>? picture = [0xff, 0xd8, 0xff, 0xd9];
@@ -208,6 +209,7 @@ class _FakeDesktopServer {
             'codec': helloCodec ?? codec,
             'accessibility': platform != DesktopProtocol.mac,
             'localCursor': platform != DesktopProtocol.mac,
+            if (textPaste) 'textPaste': true,
           });
           if ((helloCodec ?? codec) == 'h264') {
             await _raw(_h264Frame(1, 200, 100, _h264Unit));
@@ -544,6 +546,44 @@ void main() {
     expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
   });
 
+  test('Linux 仅在明确粘贴时传送本机文字，保持与后续按键的顺序', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var reads = 0;
+    var text = '复制中文 📋\n' * 512;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method != 'Clipboard.getData') return null;
+      reads++;
+      return {'text': text};
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final server = _FakeDesktopServer(platform: DesktopProtocol.linux)
+      ..textPaste = true;
+    final session = await _startSession(server);
+    final client = session.native!;
+    expect(client.textPaste, isTrue);
+    await client.pasteText(stillFocused: () => false);
+    expect(reads, 0);
+    final paste = client.pasteText(shift: true);
+    client.key(38, true);
+    await paste;
+    await server.waitForMessages(2);
+    expect(server.received, [
+      {'t': 'paste', 'text': text, 'shift': true},
+      {'t': 'key', 'code': 38, 'down': true},
+    ]);
+    text = '汉' * 24000;
+    await client.pasteText();
+    text = '';
+    await client.pasteText();
+    client.key(38, false);
+    await server.waitForMessages(3);
+    expect(server.received.last, {'t': 'key', 'code': 38, 'down': false});
+    expect(reads, 3);
+  });
+
   test('Linux 桌面通过独立通道协商 H.264，丢帧时请求 IDR，重连可回退 JPEG', () async {
     const channel = MethodChannel('simutil/h264');
     final messenger =
@@ -572,6 +612,8 @@ void main() {
     expect(client.usesH264, isTrue);
     expect(client.localCursor, isTrue);
     expect(client.fileClipboard, isFalse);
+    expect(client.textPaste, isFalse);
+    await client.pasteText();
     expect(session.address, isNull);
     await server.waitForMessages(1);
     expect(server.received.single, {'t': 'keyframe'});

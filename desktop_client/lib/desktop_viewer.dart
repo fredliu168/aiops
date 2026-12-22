@@ -53,6 +53,18 @@ class _DesktopViewerState extends State<_DesktopViewer>
   String? failure;
   final focus = FocusNode();
   final pressed = <int, int>{};
+  // Hold Command until the chord is known. Sending Super before a local
+  // paste can open the Linux application launcher on key release.
+  final deferredCommand = <int, int>{};
+
+  void flushCommand() {
+    for (final entry in deferredCommand.entries) {
+      pressed[entry.key] = entry.value;
+      client?.key(entry.value, true);
+    }
+    deferredCommand.clear();
+  }
+
   int lastX = 0, lastY = 0;
 
   @override
@@ -192,6 +204,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
   }
 
   void release() {
+    deferredCommand.clear();
     for (final sym in pressed.values) {
       client?.key(sym, false);
     }
@@ -249,6 +262,38 @@ class _DesktopViewerState extends State<_DesktopViewer>
     final id = e.physicalKey.usbHidUsage;
     final native = widget.session.native;
     final keys = HardwareKeyboard.instance;
+    if (native != null && native.textPaste) {
+      final mac = defaultTargetPlatform == TargetPlatform.macOS;
+      final shortcut = mac
+          ? keys.isMetaPressed && !keys.isControlPressed
+          : keys.isControlPressed && !keys.isMetaPressed;
+      if (shortcut &&
+          !keys.isAltPressed &&
+          e.logicalKey == LogicalKeyboardKey.keyV &&
+          e is! KeyUpEvent) {
+        deferredCommand.clear();
+        if (e is KeyDownEvent) {
+          unawaited(
+            native.pasteText(
+              shift: keys.isShiftPressed,
+              stillFocused: () => mounted && focus.hasFocus && client == native,
+            ),
+          );
+        }
+        return KeyEventResult.handled;
+      }
+      if (mac &&
+          e is KeyDownEvent &&
+          (e.logicalKey == LogicalKeyboardKey.metaLeft ||
+              e.logicalKey == LogicalKeyboardKey.metaRight)) {
+        final code = x11Keycodes[e.physicalKey];
+        if (code != null) {
+          deferredCommand[id] = code;
+          return KeyEventResult.handled;
+        }
+      }
+      flushCommand();
+    }
     if (native != null &&
         native.fileClipboard &&
         !keys.isShiftPressed &&
@@ -339,6 +384,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) {
             focus.requestFocus();
+            flushCommand();
             send(e.localPosition, e.buttons);
           },
           onPointerUp: (e) => send(e.localPosition, e.buttons),

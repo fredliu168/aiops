@@ -89,6 +89,7 @@ class NativeDesktopClient implements DesktopTransport {
   int height = 0;
   bool accessibility = true;
   bool fileClipboard = false;
+  bool textPaste = false;
   bool localCursor = false;
   int _buttons = 0;
   Map<String, Object?>? _queuedHover;
@@ -284,6 +285,10 @@ class NativeDesktopClient implements DesktopTransport {
     accessibility = message['accessibility'] != false;
     localCursor = message['localCursor'] == true && (accessibility || !_mac);
     fileClipboard = _mac && message['fileClipboard'] == true && accessibility;
+    textPaste =
+        _platform == DesktopProtocol.linux &&
+        message['textPaste'] == true &&
+        accessibility;
     if (_decoder != null && message['codec'] != 'h264') {
       // The server could not create its H.264 encoder (or is an older
       // helper) and is about to send JPEG. Release the texture decoder.
@@ -291,6 +296,40 @@ class NativeDesktopClient implements DesktopTransport {
       _decoder = null;
       await _disposeDecoder(decoder);
     }
+  }
+
+  /// Read local text only for an explicit paste into this Linux session.
+  Future<void> pasteText({
+    bool shift = false,
+    bool Function()? stillFocused,
+  }) async {
+    if (_closed || !textPaste) return;
+    _queuedHover = null;
+    // Reserve the input sequence before awaiting the platform clipboard, so
+    // typing immediately after a paste cannot overtake the text.
+    _sendQueue = _sendQueue
+        .then((_) async {
+          if (_closed || stillFocused?.call() == false) return;
+          String? text;
+          try {
+            text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+          } catch (_) {
+            _clipStatus?.call('无法读取本机剪贴板');
+            return;
+          }
+          if (_closed || stillFocused?.call() == false) return;
+          if (text == null || text.isEmpty || text.contains('\x00')) {
+            _clipStatus?.call('请先在本机复制文字');
+            return;
+          }
+          if (text.length > 65536 || utf8.encode(text).length > 65536) {
+            _clipStatus?.call('单次粘贴文字上限为 64 KiB');
+            return;
+          }
+          await _write({'t': 'paste', 'text': text, 'shift': shift});
+        })
+        .catchError(_sendFailed);
+    await _sendQueue;
   }
 
   /// Serialize sends so AES-GCM nonces are encrypted in sequence order even
@@ -312,24 +351,30 @@ class NativeDesktopClient implements DesktopTransport {
         .then((_) async {
           if (_closed) return;
           if (identical(_queuedHover, message)) _queuedHover = null;
-          final iv = _nonce(_sent++);
-          final box = await _cipher.encrypt(
-            utf8.encode(jsonEncode(message)),
-            secretKey: _sendKey,
-            nonce: iv,
-          );
-          if (_closed) return;
-          final frame = Uint8List(12 + box.cipherText.length + 16);
-          frame.setRange(0, 12, iv);
-          frame.setRange(12, frame.length - 16, box.cipherText);
-          frame.setRange(frame.length - 16, frame.length, box.mac.bytes);
-          _socket.add(frame);
-          traffic.record(sent: frame.length);
+          await _write(message);
         })
-        .catchError((Object error) {
-          _pumpFailure ??= error;
-          close();
-        });
+        .catchError(_sendFailed);
+  }
+
+  void _sendFailed(Object error) {
+    _pumpFailure ??= error;
+    close();
+  }
+
+  Future<void> _write(Map<String, Object?> message) async {
+    final iv = _nonce(_sent++);
+    final box = await _cipher.encrypt(
+      utf8.encode(jsonEncode(message)),
+      secretKey: _sendKey,
+      nonce: iv,
+    );
+    if (_closed) return;
+    final frame = Uint8List(12 + box.cipherText.length + 16);
+    frame.setRange(0, 12, iv);
+    frame.setRange(12, frame.length - 16, box.cipherText);
+    frame.setRange(frame.length - 16, frame.length, box.mac.bytes);
+    _socket.add(frame);
+    traffic.record(sent: frame.length);
   }
 
   /// Read server frames until the session ends. [render] receives JPEG

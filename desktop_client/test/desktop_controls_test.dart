@@ -5,6 +5,30 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
+  testWidgets('控制中心可以主动粘贴本机文字', (tester) async {
+    var pastes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DesktopControls(
+            settings: const NativeDesktopSettings(),
+            onApply: (_) async {},
+            onPaste: () => pastes++,
+            fullscreen: false,
+            onToggle: () {},
+            onExit: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('控制中心'));
+    await tester.pumpAndSettle();
+    expect(pastes, 0);
+    await tester.tap(find.text('粘贴本机文字'));
+    await tester.pumpAndSettle();
+    expect(pastes, 1);
+  });
+
   testWidgets('远控标题栏按实际间隔显示上下行，窄窗分行，空闲归零', (t) async {
     var now = Duration.zero;
     final traffic = DesktopTraffic(clock: () => now);

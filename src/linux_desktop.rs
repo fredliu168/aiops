@@ -15,12 +15,16 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+mod clipboard;
 mod input;
 #[cfg(test)]
 mod tests;
 mod video;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+// JSON escapes can expand a byte to six characters. Allow the envelope too.
+pub(super) const MAX_MESSAGE: usize = 6 * clipboard::MAX_TEXT + 4096;
 
 pub(super) fn check_session() -> io::Result<()> {
     let session = env::var("XDG_SESSION_TYPE").unwrap_or_default();
@@ -81,6 +85,11 @@ fn capture(
     }
 
     let mut controller = Controller::new(&conn, root);
+    let mut clipboard = if controller.available {
+        clipboard::Clipboard::new(&conn, root).ok()
+    } else {
+        None
+    };
     let damage = subscribe(&conn, root).ok();
     let mut dirty = true;
     let mut idr = false;
@@ -93,27 +102,43 @@ fn capture(
     let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps));
     let mut next = Instant::now();
 
+    let mut pasting_until = next;
     while !frames.is_closed() {
         // Even when encoding takes longer than the requested frame interval,
         // drain queued input before capturing again. Bound the batch so that
         // continuous mouse movement cannot starve the next picture.
         for _ in 0..64 {
-            match inputs.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            let now = Instant::now();
+            let mut wait = next.saturating_duration_since(now);
+            if now < pasting_until {
+                wait = wait.min(Duration::from_millis(10));
+            }
+            match inputs.recv_timeout(wait) {
                 Ok(Input::Keyframe) => idr = true,
+                Ok(Input::Paste { text, shift }) => {
+                    if let Some(clip) = &mut clipboard {
+                        clip.publish(&conn, text)?;
+                        controller.paste(shift)?;
+                        pasting_until = Instant::now() + Duration::from_secs(1);
+                    }
+                }
                 Ok(event) => controller.apply(event, (w, h))?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => break,
+            }
+        }
+        // Serve selection requests even on an idle display or a slow link.
+        while let Some(event) = conn.poll_for_event()? {
+            if matches!(event, Event::DamageNotify(_)) {
+                dirty = true;
+            } else if let Some(clip) = &mut clipboard {
+                clip.event(&conn, &event)?;
             }
         }
         if Instant::now() < next || frames.is_closed() {
             continue;
         }
         next = Instant::now() + interval;
-        while let Some(event) = conn.poll_for_event()? {
-            if matches!(event, Event::DamageNotify(_)) {
-                dirty = true;
-            }
-        }
         if frames.capacity() == 0 || (damage.is_some() && !dirty && !idr) {
             continue;
         }
@@ -142,6 +167,7 @@ fn capture(
                 "t":"hello", "platform":"linux", "codec":video.codec().as_str(),
                 "width":video.size.0, "height":video.size.1,
                 "localCursor":true, "accessibility":controller.available, "fileClipboard":false,
+                "textPaste":clipboard.is_some(),
             }))?);
             if frames.blocking_send(hello).is_err() {
                 break;
@@ -193,6 +219,11 @@ pub(super) async fn bridge(
                 Some(Ok(Message::Binary(data))) if ready => {
                     let Ok(plain) = incoming.open(&data) else { break };
                     let Ok(input) = serde_json::from_slice::<Input>(&plain) else { continue };
+                    if let Input::Paste { text, .. } = &input {
+                        if text.is_empty() || text.len() > clipboard::MAX_TEXT || text.contains('\0') {
+                            continue;
+                        }
+                    }
                     // Never silently drop a key-up or button release on overload.
                     if commands.try_send(input).is_err() { break; }
                 }

@@ -81,6 +81,9 @@ Widget _desktopControls(
 }) => DesktopControls(
   settings: session.protocol.native ? session._settings : null,
   onApply: session.changeNativeSettings,
+  onPaste: session.native?.textPaste == true
+      ? () => session.native?.pasteText()
+      : null,
   onFiles: session.native?.fileClipboard == true
       ? (upload) => session.native?.transferFiles(upload: upload)
       : null,
@@ -98,10 +101,12 @@ class DesktopControls extends StatelessWidget {
     required this.fullscreen,
     required this.onToggle,
     required this.onExit,
+    this.onPaste,
     this.onFiles,
     this.onDark = false,
   });
   final ValueChanged<bool>? onFiles;
+  final VoidCallback? onPaste;
   final NativeDesktopSettings? settings;
   final Future<void> Function(NativeDesktopSettings) onApply;
   final bool fullscreen, onDark;
@@ -387,6 +392,14 @@ class DesktopControls extends StatelessWidget {
                             ? (en ? 'Reconnecting…' : '正在重新连接…')
                             : (en ? 'Apply' : '应用'),
                       ),
+                    ),
+                    divider,
+                  ],
+                  if (onPaste != null) ...[
+                    row(
+                      Icons.content_paste_rounded,
+                      en ? 'Paste local text' : '粘贴本机文字',
+                      () => Navigator.pop<VoidCallback>(ctx, onPaste),
                     ),
                     divider,
                   ],

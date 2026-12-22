@@ -241,12 +241,14 @@ pub(super) async fn connect(
     };
     let mut outgoing = channel("s2c");
     let mut incoming = channel("c2s");
+    #[cfg(target_os = "linux")]
+    let max_message = crate::linux_desktop::MAX_MESSAGE;
+    #[cfg(target_os = "macos")]
+    let max_message = 1024 * 1024;
+    #[cfg(windows)]
+    let max_message = 4096;
     ws.protocols([PROTOCOL])
-        .max_message_size(if cfg!(target_os = "macos") {
-            1024 * 1024
-        } else {
-            4096
-        })
+        .max_message_size(max_message)
         .on_upgrade(move |socket| async move {
             let _slot = slot;
             bridge(socket, &mut outgoing, &mut incoming, settings).await;

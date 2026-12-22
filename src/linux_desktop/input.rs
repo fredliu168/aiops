@@ -8,9 +8,26 @@ use x11rb::protocol::xtest::ConnectionExt;
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub(super) enum Input {
-    Pointer { x: f64, y: f64, b: u8 },
-    Scroll { x: f64, y: f64, dx: f64, dy: f64 },
-    Key { code: u8, down: bool },
+    Pointer {
+        x: f64,
+        y: f64,
+        b: u8,
+    },
+    Scroll {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+    },
+    Key {
+        code: u8,
+        down: bool,
+    },
+    Paste {
+        text: String,
+        #[serde(default)]
+        shift: bool,
+    },
     Keyframe,
 }
 
@@ -52,6 +69,39 @@ impl<'a> Controller<'a> {
         Ok(())
     }
 
+    pub fn paste(&mut self, shift: bool) -> Result<()> {
+        // Use the same X11 evdev keycodes as the viewer. Release only keys
+        // held by this session so a Mac Command key cannot turn into Super+V.
+        for code in [37, 105, 50, 62, 133, 134] {
+            self.key(code, false)?;
+        }
+        let shift = shift || clipboard::terminal_focused(self.conn, self.root).unwrap_or(false);
+        self.key(37, true)?;
+        if shift {
+            self.key(50, true)?;
+        }
+        self.key(55, true)?;
+        self.key(55, false)?;
+        self.key(50, false)?;
+        self.key(37, false)
+    }
+
+    fn key(&mut self, code: u8, down: bool) -> Result<()> {
+        let setup = self.conn.setup();
+        if !(setup.min_keycode..=setup.max_keycode).contains(&code) {
+            return Ok(());
+        }
+        // X11 handles autorepeat. Ignore repeats and unmatched releases.
+        if down && !self.keys.contains(&code) {
+            self.emit(KEY_PRESS_EVENT, code, 0, 0)?;
+            self.keys.push(code);
+        } else if !down && self.keys.contains(&code) {
+            self.emit(KEY_RELEASE_EVENT, code, 0, 0)?;
+            self.keys.retain(|&k| k != code);
+        }
+        Ok(())
+    }
+
     pub fn apply(&mut self, input: Input, (w, h): (u16, u16)) -> Result<()> {
         if !self.available {
             return Ok(());
@@ -86,20 +136,7 @@ impl<'a> Controller<'a> {
                     }
                 }
             }
-            Input::Key { code, down } => {
-                let setup = self.conn.setup();
-                if !(setup.min_keycode..=setup.max_keycode).contains(&code) {
-                    return Ok(());
-                }
-                // X11 handles autorepeat. Ignore repeats and unmatched releases.
-                if down && !self.keys.contains(&code) {
-                    self.emit(KEY_PRESS_EVENT, code, 0, 0)?;
-                    self.keys.push(code);
-                } else if !down && self.keys.contains(&code) {
-                    self.emit(KEY_RELEASE_EVENT, code, 0, 0)?;
-                    self.keys.retain(|&k| k != code);
-                }
-            }
+            Input::Key { code, down } => self.key(code, down)?,
             _ => {}
         }
         Ok(())

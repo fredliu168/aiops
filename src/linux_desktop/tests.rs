@@ -1,7 +1,7 @@
 use super::*;
 use openh264::nal_units;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use x11rb::protocol::xproto::KeyButMask;
+use x11rb::protocol::xproto::{CreateWindowAux, KeyButMask, WindowClass};
 
 #[test]
 fn linux_tickets_are_distinct_from_mac_and_negotiate_h264() {
@@ -62,6 +62,7 @@ async fn xvfb_captures_idle_idr_and_releases_held_input() -> Result<()> {
     assert_eq!(hello["platform"], "linux");
     assert_eq!(hello["codec"], "h264");
     assert_eq!(hello["accessibility"], true);
+    assert_eq!(hello["textPaste"], true);
     let first = receive(&mut rx).await?;
     assert_eq!(&first[..13], &[4, 0, 0, 0, 1, 0, 0, 1, 64, 0, 0, 0, 240]);
     assert!(
@@ -69,6 +70,11 @@ async fn xvfb_captures_idle_idr_and_releases_held_input() -> Result<()> {
             .await
             .is_err()
     );
+    let text = "中文 / café — 🚀\n".repeat(512);
+    tx.send(Input::Paste {
+        text: text.clone(),
+        shift: false,
+    })?;
     tx.send(Input::Pointer {
         x: 1.5,
         y: -1.0,
@@ -81,11 +87,55 @@ async fn xvfb_captures_idle_idr_and_releases_held_input() -> Result<()> {
     tx.send(Input::Keyframe)?;
     let next = receive(&mut rx).await?;
     assert!(nal_units(&next[13..]).any(|n| n[3] & 31 == 5));
+    // Ask for the selection from another X11 client while the desktop is idle.
+    let atom =
+        |name: &[u8]| -> Result<u32> { Ok(observer.intern_atom(false, name)?.reply()?.atom) };
+    let selection = atom(b"CLIPBOARD")?;
+    let utf8 = atom(b"UTF8_STRING")?;
+    let property = atom(b"TEST_PASTE")?;
+    let window = observer.generate_id()?;
+    observer
+        .create_window(
+            0,
+            window,
+            root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            0,
+            &CreateWindowAux::new(),
+        )?
+        .check()?;
+    observer
+        .convert_selection(window, selection, utf8, property, x11rb::CURRENT_TIME)?
+        .check()?;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(Event::SelectionNotify(reply)) = observer.poll_for_event()? {
+                assert_eq!(reply.property, property);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, x11rb::errors::ConnectionError>(())
+    })
+    .await??;
+    let pasted = observer
+        .get_property(true, window, property, utf8, 0, 65536)?
+        .reply()?;
+    assert_eq!(pasted.value, text.as_bytes());
     assert_eq!(held()?, (true, true));
     drop(rx);
     drop(tx);
     worker.join().unwrap()?;
     assert_eq!(held()?, (false, false));
+    assert_eq!(
+        observer.get_selection_owner(selection)?.reply()?.owner,
+        x11rb::NONE
+    );
     server.kill().await?;
     Ok(())
 }
