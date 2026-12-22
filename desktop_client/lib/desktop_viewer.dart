@@ -291,7 +291,7 @@ class _DesktopViewerState extends State<_DesktopViewer>
   );
 
   Widget screenTexture(int id, int width, int height) =>
-      screenWith(Texture(textureId: id), width, height);
+      screenWith(Texture(key: ValueKey(id), textureId: id), width, height);
 
   Widget screenWith(Widget child, int width, int height) {
     void send(Offset position, int buttons, [int scroll = 0]) {

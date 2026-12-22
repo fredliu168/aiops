@@ -26,6 +26,9 @@ class _DesktopStream {
   VoidCallback? onChanged;
   VoidCallback? onEnded;
   bool pictureReady = false;
+  int _shown = 0;
+  int _sampledPackets = 0;
+  bool decoderStalled = false;
 
   Future<void> _run() async {
     try {
@@ -72,12 +75,51 @@ class _DesktopStream {
       var polls = 0;
       while (!client._closed) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
-        if (client._closed || await decoder.framesShown() > 0) break;
+        if (client._closed) break;
+        _sampledPackets = client._videoPackets;
+        _shown = await decoder.framesShown();
+        if (_shown > 0) break;
         if (++polls == 10) client._requestKeyFrame();
       }
     }
     if (client._closed) throw failure ?? StateError('远程桌面连接已断开');
     pictureReady = true;
+  }
+
+  // A live socket may keep delivering H.264 data after the texture has
+  // stopped updating. Do not use a lack of traffic as evidence of a stall:
+  // ScreenCaptureKit legitimately goes idle on a static desktop.
+  Future<void> watchTexture() async {
+    final decoder = client._decoder;
+    if (decoder == null) return;
+    var missed = 0;
+    while (!client._closed) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final packets = client._videoPackets;
+      if (client._closed || packets == _sampledPackets) continue;
+      try {
+        final shown = await decoder.framesShown().timeout(
+          const Duration(seconds: 1),
+        );
+        if (shown > _shown) {
+          _shown = shown;
+          _sampledPackets = packets;
+          missed = 0;
+          continue;
+        }
+      } catch (_) {
+        // Retry the probe before giving up on the decoder.
+      }
+      if (client._closed) return;
+      missed++;
+      if (missed == 2) client._requestKeyFrame();
+      if (missed >= 4) {
+        decoderStalled = true;
+        failure = StateError('远程画面停止刷新');
+        client.close();
+        return;
+      }
+    }
   }
 
   void close() {
@@ -109,6 +151,7 @@ class RemoteDesktopSession extends ChangeNotifier {
       '${type.name}Desktop.${api.profile.id}.${api.profile.origin}';
 
   Timer? _retryTimer;
+  Future<void>? _recovery;
   int _retries = 0;
   bool get _reconnecting => _busy || _retryTimer != null;
 
@@ -122,12 +165,13 @@ class RemoteDesktopSession extends ChangeNotifier {
       if (uptime.elapsed >= const Duration(seconds: 30)) _retries = 0;
       _scheduleRecovery();
     };
-    if (!stream.pictureReady) unawaited(_checkFirstPicture(stream));
+    unawaited(_monitorPicture(stream));
   }
 
-  Future<void> _checkFirstPicture(_DesktopStream stream) async {
+  Future<void> _monitorPicture(_DesktopStream stream) async {
     try {
-      await stream.waitForPicture();
+      if (!stream.pictureReady) await stream.waitForPicture();
+      if (_stream == stream) await stream.watchTexture();
     } catch (e) {
       if (_stream != stream || stream.client._closed) return;
       stream.failure = e;
@@ -145,9 +189,13 @@ class RemoteDesktopSession extends ChangeNotifier {
     if (_retries >= delays.length) return;
     _retryTimer = Timer(Duration(milliseconds: delays[_retries++]), () {
       _retryTimer = null;
-      if (_stream == source) unawaited(_recover());
+      if (_stream == source) _startRecovery();
     });
     notifyListeners();
+  }
+
+  void _startRecovery() {
+    _recovery = _recover().whenComplete(() => _recovery = null);
   }
 
   Future<void> _recover() async {
@@ -165,11 +213,16 @@ class RemoteDesktopSession extends ChangeNotifier {
   void _retryNow() {
     if (_reconnecting || _stream?.client._closed != true) return;
     _retries = 0;
-    unawaited(_recover());
+    _startRecovery();
   }
 
-  Future<void> changeNativeSettings(NativeDesktopSettings value) =>
-      _replaceNative(value, recovering: false);
+  Future<void> changeNativeSettings(NativeDesktopSettings value) async {
+    // A user can press Apply while an automatic recovery is getting its
+    // first picture. Serialize the operations so the user's choice wins.
+    final recovery = _recovery;
+    if (recovery != null) await recovery;
+    await _replaceNative(value, recovering: false);
+  }
 
   // A new ticket is required for each attempt. Keep the current picture
   // and input route live until the replacement produces a usable frame.
@@ -194,7 +247,7 @@ class RemoteDesktopSession extends ChangeNotifier {
       // Drop straight to JPEG after an empty initial stream. For a live
       // settings change, keep the immediate second attempt as a fallback.
       final codecs = recovering
-          ? [previous.pictureReady && _retries <= 1]
+          ? [previous.pictureReady && !previous.decoderStalled && _retries <= 1]
           : [true, false];
       for (final (index, allowH264) in codecs.indexed) {
         try {

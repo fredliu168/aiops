@@ -78,6 +78,7 @@ class NativeDesktopClient implements DesktopTransport {
   final _cipher = AesGcm.with256bits();
   int _sent = 0;
   int _received = 0;
+  int _videoPackets = 0;
   bool _closed = false;
   bool _decoding = false;
   Uint8List? _latestFrame;
@@ -363,6 +364,7 @@ class NativeDesktopClient implements DesktopTransport {
           if (decoder == null) {
             throw const FormatException('远程桌面画面编码不一致');
           }
+          _videoPackets++;
           decoder.decode(
             Uint8List.sublistView(payload, 13),
             onKeyFrameNeeded: _requestKeyFrame,

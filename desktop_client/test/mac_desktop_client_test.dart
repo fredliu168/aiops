@@ -372,6 +372,49 @@ void main() {
     expect(server.operations, hasLength(3));
   });
 
+  test('自动恢复正在等画面时点击应用，恢复完成后按用户新设置重连', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    final hello = server.helloSent = Completer<void>();
+    server.picture = null;
+    await server.socket!.close();
+    await hello.future.timeout(const Duration(seconds: 3));
+    final changing = session.changeNativeSettings(changed);
+    server.picture = _picture;
+    await server._raw(_frame(1, 200, 100, _picture));
+    await changing.timeout(const Duration(seconds: 4));
+    expect(server.operations, hasLength(3));
+    final op = server.operations.last;
+    expect([op['width'], op['height'], op['fps']], [1920, 1080, 60]);
+  });
+
+  test('H.264 切换后仍收帧但画面冻结，申请关键帧并自动重连 JPEG', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    const channel = MethodChannel('simutil/h264');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'create') return 42;
+      if (call.method == 'frames') return 1;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    server.codec = 'h264';
+    await session.changeNativeSettings(changed);
+    expect(session.native!.usesH264, isTrue);
+    final recovered = nextConnection(session);
+    server.codec = 'jpeg';
+    await server._raw(_h264Frame(2, 200, 100, _h264Unit));
+    await server.waitForMessages(1);
+    expect(server.received.single, {'t': 'keyframe'});
+    await recovered;
+    expect(session.native!.usesH264, isFalse);
+    expect(server.operations, hasLength(3));
+    expect(server.operations.last.containsKey('codec'), isFalse);
+    expect(server.operations.last['fps'], 60);
+  });
+
   test('切换分辨率和帧率等首帧解码后才关闭旧连接并保存设置', () async {
     final server = _FakeDesktopServer();
     final session = await _startSession(server);

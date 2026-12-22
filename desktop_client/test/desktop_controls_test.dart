@@ -1,15 +1,15 @@
-import 'dart:async';
-import 'dart:ui' show PointerDeviceKind;
+import "dart:ui" show PointerDeviceKind;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
-  testWidgets('点选分辨率或帧率立即重连，保留上次设置和全屏、退出功能', (t) async {
-    final updates = <NativeDesktopSettings>[];
+  testWidgets('控制中心合并应用画面和帧率并提供全屏和退出控制', (t) async {
+    final updates = <MacDesktopSettings>[];
     var full = false;
     var exits = 0;
+    var reject = true;
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -17,11 +17,12 @@ void main() {
             builder: (_, refresh) => Align(
               alignment: Alignment.topRight,
               child: DesktopControls(
-                settings: updates.lastOrNull ?? const NativeDesktopSettings(),
+                settings: updates.lastOrNull ?? const MacDesktopSettings(),
                 fullscreen: full,
                 onToggle: () => refresh(() => full = !full),
                 onExit: () => exits++,
                 onApply: (s) async {
+                  if (reject) throw StateError('切换失败');
                   refresh(() => updates.add(s));
                 },
               ),
@@ -37,25 +38,26 @@ void main() {
 
     final button = find.text('控制中心');
     await tap(button);
-    expect(find.text('应用'), findsNothing);
+    expect(
+      t.widget<FilledButton>(find.widgetWithText(FilledButton, '应用')).onPressed,
+      isNull,
+    );
     await tap(find.byKey(const Key('desktop-resolution')));
     await tap(find.text('1920 × 1080').last);
-    expect(updates, [const NativeDesktopSettings(width: 1920, height: 1080)]);
     await tap(find.byKey(const Key('desktop-framerate')));
     await tap(find.text('90 FPS').last);
-    expect(
-      updates.last,
-      const NativeDesktopSettings(width: 1920, height: 1080, fps: 90),
-    );
     await tap(find.byKey(const Key('desktop-framerate')));
-    await tap(find.text('90 FPS').last);
-    expect(updates, hasLength(2));
-    await tap(find.byKey(const Key('desktop-resolution')));
-    await tap(find.text('1280 × 720').last);
-    expect(
-      updates.last,
-      const NativeDesktopSettings(width: 1280, height: 720, fps: 90),
-    );
+    await tap(find.text('144 FPS').last);
+    expect(updates, isEmpty);
+    await tap(find.text('应用'));
+    expect(find.text('切换失败'), findsOneWidget);
+    expect(updates, isEmpty);
+    reject = false;
+    await tap(find.text('应用'));
+    expect(updates, [
+      const MacDesktopSettings(width: 1920, height: 1080, fps: 144),
+    ]);
+    await tap(button);
     await tap(find.text('进入全屏'));
     expect(full, isTrue);
     await tap(button);
@@ -65,53 +67,6 @@ void main() {
     await tap(find.text('退出控制'));
     expect(exits, 1);
   });
-
-  testWidgets('重连时禁止重复设置，失败恢复已生效的值并可重试', (t) async {
-    final attempts = <NativeDesktopSettings>[];
-    final first = Completer<void>();
-    await t.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.topRight,
-            child: DesktopControls(
-              settings: const NativeDesktopSettings(),
-              fullscreen: false,
-              onApply: (next) {
-                attempts.add(next);
-                return attempts.length == 1 ? first.future : Future.value();
-              },
-              onToggle: () {},
-              onExit: () {},
-            ),
-          ),
-        ),
-      ),
-    );
-    Future<void> tap(String label) async {
-      await t.tap(find.text(label));
-      await t.pumpAndSettle();
-    }
-
-    const expected = NativeDesktopSettings(fps: 144);
-    await tap('控制中心');
-    await tap('帧率');
-    await tap('144 FPS');
-    expect(attempts, [expected]);
-    expect(find.text('正在重新连接…'), findsOneWidget);
-    await tap('分辨率');
-    expect(find.text('1280 × 720'), findsNothing);
-    expect(attempts, [expected]);
-    first.completeError(StateError('切换失败'));
-    await t.pumpAndSettle();
-    expect(find.text('切换失败'), findsOneWidget);
-    expect(find.text('8 FPS'), findsOneWidget);
-    await tap('重试');
-    expect(attempts, [expected, expected]);
-    expect(find.text('144 FPS'), findsOneWidget);
-    expect(find.text('重试'), findsNothing);
-    expect(find.text('切换失败'), findsNothing);
-  });
   testWidgets('悬停展开左侧菜单，窄窗口可返回和传输文件', (t) async {
     bool? upload;
     await t.pumpWidget(
@@ -120,7 +75,7 @@ void main() {
           body: Align(
             alignment: Alignment.topRight,
             child: DesktopControls(
-              settings: const NativeDesktopSettings(),
+              settings: const MacDesktopSettings(),
               fullscreen: false,
               onApply: (_) async {},
               onToggle: () {},
