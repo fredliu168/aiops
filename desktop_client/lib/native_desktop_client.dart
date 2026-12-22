@@ -76,6 +76,7 @@ class NativeDesktopClient implements DesktopTransport {
   final SecretKey _receiveKey;
   H264Decoder? _decoder;
   final _cipher = AesGcm.with256bits();
+  final traffic = DesktopTraffic();
   int _sent = 0;
   int _received = 0;
   int _videoPackets = 0;
@@ -227,6 +228,7 @@ class NativeDesktopClient implements DesktopTransport {
     if (frame is! List<int> || frame.length < 28) {
       throw const FormatException('远程桌面帧格式无效');
     }
+    traffic.record(received: frame.length);
     final data = frame is Uint8List ? frame : Uint8List.fromList(frame);
     final iv = _nonce(_received++);
     for (var i = 0; i < 12; i++) {
@@ -322,6 +324,7 @@ class NativeDesktopClient implements DesktopTransport {
           frame.setRange(12, frame.length - 16, box.cipherText);
           frame.setRange(frame.length - 16, frame.length, box.mac.bytes);
           _socket.add(frame);
+          traffic.record(sent: frame.length);
         })
         .catchError((Object error) {
           _pumpFailure ??= error;
@@ -455,6 +458,7 @@ class NativeDesktopClient implements DesktopTransport {
   void close() {
     if (_closed) return;
     _closed = true;
+    traffic.dispose();
     _clipStatus = null;
     final pending = _clipReply;
     if (pending != null && !pending.isCompleted) {

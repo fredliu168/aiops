@@ -388,6 +388,12 @@ class _DesktopViewerState extends State<_DesktopViewer>
                       style: const TextStyle(color: Colors.white),
                     ),
                   ),
+                  if (widget.session.traffic case final traffic?)
+                    DesktopNetworkSpeed(
+                      traffic,
+                      compact: MediaQuery.sizeOf(context).width < 640,
+                      onDark: true,
+                    ),
                   if (viewWidth != null && failure == null && !isNative)
                     TextButton(
                       onPressed: () {

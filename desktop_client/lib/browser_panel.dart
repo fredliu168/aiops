@@ -97,9 +97,11 @@ extension on Stopwatch {
 /// Authenticated loopback proxy. WebKit uses SOCKS5, WebView2 uses HTTP.
 /// Both send destination names and TCP traffic through the same remote tunnel.
 class BrowserProxyServer {
-  BrowserProxyServer(this.api, {this.onError});
+  BrowserProxyServer(this.api, {this.onError, this.traffic});
   final ServerApi api;
   final void Function(String)? onError;
+  // Only the dedicated RDP/VNC tunnel owns a desktop traffic meter.
+  final DesktopTraffic? traffic;
   static String _randomToken() {
     final random = Random.secure();
     return base64UrlEncode(List.generate(24, (_) => random.nextInt(256)));
@@ -126,7 +128,10 @@ class BrowserProxyServer {
   }
 
   Future<void> _listenForMapping(int local, int remote) async {
-    final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, local);
+    final listener = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      local,
+    );
     if (_closed) {
       await listener.close();
       return;
@@ -152,7 +157,9 @@ class BrowserProxyServer {
   }
 
   Future<void> close() async {
+    if (_closed) return;
     _closed = true;
+    traffic?.dispose();
     await _BrowserLoopbackBinding.release(this);
     await _listener?.close();
     for (final client in _clients.toList()) {
@@ -378,6 +385,7 @@ class BrowserProxyServer {
         if (frame is! List<int> || frame.length < 28) {
           throw StateError('代理帧格式无效');
         }
+        traffic?.record(received: frame.length);
         final iv = nonce(received++);
         for (var i = 0; i < 12; i++) {
           if (iv[i] != frame[i]) throw StateError('代理帧序号无效');
@@ -401,6 +409,7 @@ class BrowserProxyServer {
         frame.setRange(12, frame.length - 16, sealed.cipherText);
         frame.setRange(frame.length - 16, frame.length, sealed.mac.bytes);
         ws.add(frame);
+        traffic?.record(sent: frame.length);
       }
 
       if (ticket.protocol == 'tcp.aesgcm.v2') {

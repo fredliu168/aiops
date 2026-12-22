@@ -17,6 +17,44 @@ enum DesktopProtocol {
   };
 }
 
+/// One meter per connection. The two toolbars share its latest sample, and a
+/// replacement stream can warm up without adding traffic to the active one.
+class DesktopTraffic extends ValueNotifier<({double down, double up})> {
+  DesktopTraffic({Duration Function()? clock})
+    : _clock = clock ?? (Stopwatch()..start()).elapsedGetter,
+      super((down: 0, up: 0)) {
+    _last = _clock();
+    _timer = Timer.periodic(const Duration(seconds: 1), _sample);
+  }
+
+  final Duration Function() _clock;
+  late Duration _last;
+  late final Timer _timer;
+  int _received = 0, _sent = 0;
+
+  void record({int received = 0, int sent = 0}) {
+    _received += received;
+    _sent += sent;
+  }
+
+  void _sample(Timer _) {
+    final now = _clock();
+    final micros = (now - _last).inMicroseconds;
+    if (micros <= 0) return;
+    final scale = Duration.microsecondsPerSecond / micros;
+    _last = now;
+    final rate = (down: _received * scale, up: _sent * scale);
+    _received = _sent = 0;
+    value = rate;
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+}
+
 // A ticket's hello describes capture settings, but capture can still fail.
 // Own the decoder output until this stream is either promoted or discarded.
 class _DesktopStream {
@@ -317,6 +355,8 @@ class RemoteDesktopSession extends ChangeNotifier {
   bool get secure => api._origin.scheme == 'https';
   String? get address => _proxy == null ? null : '127.0.0.1:${_proxy!.port}';
   NativeDesktopClient? get native => _stream?.client;
+  DesktopTraffic? get traffic =>
+      native?._closed == true ? null : native?.traffic ?? _proxy?.traffic;
   bool get connected => _proxy != null || _stream != null;
 
   Future<void> start(
@@ -362,6 +402,7 @@ class RemoteDesktopSession extends ChangeNotifier {
     late final BrowserProxyServer proxy;
     proxy = BrowserProxyServer(
       api,
+      traffic: DesktopTraffic(),
       onError: (message) {
         if (_proxy != proxy) return;
         error = message;

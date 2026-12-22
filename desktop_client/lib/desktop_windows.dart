@@ -282,6 +282,10 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
         : fitted(window.rect, size);
     final title = window.pageTitle ?? window.title;
     final active = window == front;
+    final desktop = window.section == 'remote-desktop'
+        ? widget.api!.portMappings.desktop
+        : null;
+    final compactSpeed = rect.width < 640;
 
     /// 最大化状态下开始拖动：先还原成普通窗口。
     ///
@@ -312,8 +316,21 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
           ? _calendarKey
           : ValueKey('desktop-window-${window.id}'),
       titleKey: ValueKey('window-title-${window.id}'),
-      titleInset: window.section == 'remote-desktop' ? 116 : 80,
+      titleInset: desktop == null ? 80 : (compactSpeed ? 164 : 246),
       title: Text(_ui(context, title)),
+      leadingAccessory: desktop == null
+          ? null
+          : ListenableBuilder(
+              listenable: desktop,
+              builder: (_, _) {
+                final traffic = desktop.traffic;
+                if (traffic == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(left: 10),
+                  child: DesktopNetworkSpeed(traffic, compact: compactSpeed),
+                );
+              },
+            ),
       unifiedToolbar: window.section == 'files' && widget.api != null,
       // The macOS compositor excludes foreground paint bounds from native
       // hit testing. A rounded border spans the entire embedded WebKit view.
@@ -334,13 +351,12 @@ class _DesktopWindowsState extends State<_DesktopWindows> {
       onMove: (delta) {
         window.rect = fitted(window.rect.shift(delta), size);
       },
-      trailing: window.section == 'remote-desktop'
+      trailing: desktop != null
           ? ListenableBuilder(
-              listenable: widget.api!.portMappings.desktop,
-              builder: (context, _) =>
-                  widget.api!.portMappings.desktop.connected
+              listenable: desktop,
+              builder: (context, _) => desktop.connected
                   ? _desktopControls(
-                      widget.api!.portMappings.desktop,
+                      desktop,
                       full: false,
                       toggle: () =>
                           window.remoteViewport.currentState?.toggle(),

@@ -5,6 +5,42 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xingxun_desktop/main.dart';
 
 void main() {
+  testWidgets('远控标题栏按实际间隔显示上下行，窄窗分行，空闲归零', (t) async {
+    var now = Duration.zero;
+    final traffic = DesktopTraffic(clock: () => now);
+    addTearDown(traffic.dispose);
+    Future<void> show({bool compact = false}) => t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: DesktopNetworkSpeed(
+              traffic,
+              compact: compact,
+              onDark: !compact,
+            ),
+          ),
+        ),
+      ),
+    );
+    await show();
+    expect(find.text('0 B/s'), findsNWidgets(2));
+    traffic.record(received: 1024 * 1024);
+    traffic.record(received: 2 * 1024 * 1024, sent: 3072);
+    // A busy event loop can delay the timer beyond its nominal second.
+    now = const Duration(milliseconds: 1500);
+    await t.pump(const Duration(seconds: 1));
+    final down = find.text('2.0 MB/s');
+    final up = find.text('2.0 KB/s');
+    expect(t.getCenter(down).dx, lessThan(t.getCenter(up).dx));
+    expect(find.byTooltip('远程桌面 · 下载 2.0 MB/s · 上传 2.0 KB/s'), findsOneWidget);
+    await show(compact: true);
+    expect(t.getCenter(down).dy, lessThan(t.getCenter(up).dy));
+    expect(t.getSize(find.byType(DesktopNetworkSpeed)).height, lessThan(44));
+    now += const Duration(seconds: 1);
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('0 B/s'), findsNWidgets(2));
+  });
+
   testWidgets('控制中心合并应用画面和帧率并提供全屏和退出控制', (t) async {
     final updates = <MacDesktopSettings>[];
     var full = false;

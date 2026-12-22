@@ -329,16 +329,36 @@ void main() {
   test('应用新设置并显示首帧后断流，自动按新参数重连，恢复输入', () async {
     final server = _FakeDesktopServer();
     final session = await _startSession(server);
+    final original = session.traffic;
     await session.changeNativeSettings(changed);
+    final updated = session.traffic;
+    expect(updated, isNot(same(original)));
     final recovered = nextConnection(session);
     await server.socket!.close();
     await recovered;
+    expect(session.traffic, isNot(same(updated)));
     expect(server.operations, hasLength(3));
     final op = server.operations.last;
     expect([op['width'], op['height'], op['fps']], [1920, 1080, 60]);
     session.native!.pointer(0, 10, 20);
     await server.waitForMessages(1);
     expect(server.received.single['t'], 'pointer');
+  });
+
+  test('原生桌面按传输帧统计网速，停止后移除读数', () async {
+    final server = _FakeDesktopServer();
+    final session = await _startSession(server);
+    final traffic = session.traffic!;
+    final down = Completer<void>(), up = Completer<void>();
+    traffic.addListener(() {
+      if (traffic.value.down > 0 && !down.isCompleted) down.complete();
+      if (traffic.value.up > 0 && !up.isCompleted) up.complete();
+    });
+    session.native!.pointer(1, 10, 20);
+    await Future.wait([down.future, up.future])
+        .timeout(const Duration(seconds: 5));
+    await session.stop();
+    expect(session.traffic, isNull);
   });
 
   test('进入桌面时只有握手没有画面也会自动申请新票据', () async {

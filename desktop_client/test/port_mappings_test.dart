@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -94,11 +95,13 @@ void main() {
     for (final type in DesktopProtocol.values.where((type) => !type.native)) {
       await session.start(type, type.port);
       expect(session.protocol, type);
+      expect(session.traffic, isNotNull);
       expect(session.address, startsWith('127.0.0.1:'));
       expect(m.rules, isEmpty);
       final port = int.parse(session.address!.split(':').last);
       await expectLater(session.start(type, type.port), throwsStateError);
       await session.stop();
+      expect(session.traffic, isNull);
       await (await ServerSocket.bind('127.0.0.1', port)).close();
     }
     await session.start(DesktopProtocol.rdp, 3389);
@@ -150,7 +153,15 @@ void main() {
       s.listen(s.add, onDone: s.destroy);
     });
     await m.desktop.start(DesktopProtocol.vnc, desktop.port);
+    final traffic = m.desktop.traffic!;
+    final down = Completer<void>(), up = Completer<void>();
+    traffic.addListener(() {
+      if (traffic.value.down > 0 && !down.isCompleted) down.complete();
+      if (traffic.value.up > 0 && !up.isCompleted) up.complete();
+    });
     await check(int.parse(m.desktop.address!.split(':').last), 82);
+    await Future.wait([down.future, up.future])
+        .timeout(const Duration(seconds: 5));
     await m.desktop.stop();
     await m.stop(a);
     await check(b, 80);

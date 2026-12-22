@@ -1,5 +1,77 @@
 part of 'main.dart';
 
+class DesktopNetworkSpeed extends StatelessWidget {
+  const DesktopNetworkSpeed(
+    this.traffic, {
+    super.key,
+    this.compact = false,
+    this.onDark = false,
+  });
+
+  final DesktopTraffic traffic;
+  final bool compact, onDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final en = _english(context);
+    final colors = Theme.of(context).colorScheme;
+    final dark = onDark || Theme.of(context).brightness == Brightness.dark;
+    final style = TextStyle(
+      color: onDark ? Colors.white : colors.onSurface,
+      fontSize: compact ? 10.5 : 11.5,
+      height: 1.15,
+      letterSpacing: 0,
+      fontWeight: FontWeight.w500,
+      fontFeatures: const [ui.FontFeature.tabularFigures()],
+    );
+    Widget rate(bool down, String label) => SizedBox(
+      width: 82,
+      height: 16,
+      child: Row(
+        children: [
+          Icon(
+            down ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+            size: 14,
+            color: down
+                ? (dark ? const Color(0xff64b5ff) : const Color(0xff0068cf))
+                : (dark ? const Color(0xff5cdda2) : const Color(0xff087e52)),
+          ),
+          const SizedBox(width: 2),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label, style: style),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return ValueListenableBuilder(
+      valueListenable: traffic,
+      builder: (_, speed, _) {
+        final down = formatRate(speed.down);
+        final up = formatRate(speed.up);
+        final description = en
+            ? 'Remote desktop · Download $down · Upload $up'
+            : '远程桌面 · 下载 $down · 上传 $up';
+        return Tooltip(
+          message: description,
+          child: Semantics(
+            label: description,
+            excludeSemantics: true,
+            child: Flex(
+              mainAxisSize: MainAxisSize.min,
+              direction: compact ? Axis.vertical : Axis.horizontal,
+              children: [rate(true, down), rate(false, up)],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 Widget _desktopControls(
   RemoteDesktopSession session, {
   required bool full,
