@@ -55,6 +55,33 @@ sudo tail -n 20 /Library/PrivilegedHelperTools/com.xingxun.lan/node.log
 
 停止服务会断开通过虚拟网段建立的连接。请在本机或独立的管理通道中执行 `sudo launchctl bootout system/com.xingxun.lan`。可用 `sudo launchctl bootstrap system /Library/LaunchDaemons/com.xingxun.lan.plist` 恢复。保留启动项时，下次开机会自动加载。
 
+## Windows x64 客户端
+
+完整桌面包解压后运行 `xingxun_desktop.exe`。从「我的服务器」直接使用 HTTPS 或 SSH 时无需安装驱动。需要跨办公室的虚拟 IP 时，进入「系统配置 → 异地组网 → 打开组网工具目录」。也可以单独解压组网包，进入其中的 `lan` 目录。
+
+1. 获取只分配给本机的节点配置（`a.json` 或 `b.json`）。**已在运行的两台 Mac 占满同一个中转实例时，请勿复用它们的配置。** 新配对需要另一组密钥、独立端口的中转和对应的对端节点。迁移现有节点时须先停掉旧电脑上的同一身份，确保两台设备不会同时使用同一份配置。
+2. 在 Windows 10/11 x64 上运行 `Install.cmd`，通过 UAC 后选择本机的 JSON。安装程序检查文件、保护目录，向系统注册 `XingxunLAN` 服务并启动。服务使用 LocalSystem 权限创建 `Xingxun LAN` 虚拟网卡。此版本的 Windows 转发进程也以该权限运行。仅安装可信来源的包，核对 ZIP 的 SHA-256。若组织策略禁止脚本执行，请联系管理员审核。
+3. 将安装窗口显示的本机控制码填入星巡的异地组网页。可通过 `PanelKey.cmd` 再次查看。不要将本机控制码当作 HTTPS 服务密钥。未绑定 UI 时组网服务仍可独立运行。
+4. 用 `Get-Service XingxunLAN` 查看服务状态，使用 `Get-NetIPAddress -InterfaceAlias 'Xingxun LAN' -AddressFamily IPv4` 核对地址。在星巡中确认对端在线、当前路径和往返延迟。连接已启用的服务可用 `Test-NetConnection 10.231.247.2 -Port 22`，替换为实际对端和端口。安装程序不会修改防火墙、默认网关或 DNS。
+
+`Stop.cmd` 停止客户端至下次开机，`Start.cmd` 启动已安装的客户端。`Uninstall.cmd` 经确认后关闭、注销服务并清除安装目录中的配置副本，保留原始配对文件。更新客户端前保留原始 JSON。不要在依赖该虚拟网络的远程终端里停止或卸载节点。
+
+安装目录为 `%ProgramFiles%\Xingxun LAN`，只允许管理员和系统访问其中的文件。服务启动失败时，错误码 2 表示配置不可用，4 表示驱动、网卡名或私有网段冲突，5 表示本机控制端口绑定或事件循环异常。启动前可用 `PowerShell.exe -NoProfile -File .\Manage.ps1 -Action Check` 核对安装文件。包内包含 [Wintun 官方签名驱动](https://www.wintun.net/) 和许可文件，驱动仅用于读写三层网络包。星巡自行处理配对、探测和中转。
+
+### 构建 Windows 组网包
+
+在 Windows x64 构建机的仓库根目录执行下列 PowerShell 命令。打包工具要求使用新目录，默认下载并核对 Wintun 0.14.1 的 SHA-256，离线时可传 `--wintun-zip` 指定原版 ZIP。
+
+```powershell
+cargo test --locked --manifest-path lan/Cargo.toml
+cargo build --release --locked --manifest-path lan/Cargo.toml
+python -B lan/tests/test_package_windows.py
+python lan/tools/package_windows.py --zip dist/xingxun-lan-windows-x64.zip
+PowerShell.exe -NoProfile -File dist/windows-lan/lan/Manage.ps1 -Action Check
+```
+
+按[桌面构建指南](desktop-builds.md)构建 Flutter Windows Release 后，在仓库根目录运行 `python desktop_client/tools/package_windows.py --lan-dir dist/windows-lan/lan`，将桌面应用和组网工具打进同一份 ZIP。
+
 ## 在 Ubuntu 上常驻运行中转
 
 已部署常驻服务时，继续使用原配对文件，跳过「首次配对」和「启动中转」。重复初始化会生成另一组密钥。启动两台电脑的节点仍需分别授权创建虚拟网卡。
@@ -105,7 +132,7 @@ cargo build --release --locked --manifest-path lan/Cargo.toml
 | A | `a.json` | `sudo ./xingxun-lan node a.json` |
 | B | `b.json` | `sudo ./xingxun-lan node b.json` |
 
-中转使用普通用户权限，无需网卡或运维密钥。macOS 和 Linux 节点通过 sudo 创建虚拟网卡后切换回原用户。Linux 需要可用的 `/dev/net/tun`。仅在已授权设备上运行。Windows 系统网卡尚未实机验证。
+中转使用普通用户权限，无需网卡或运维密钥。macOS 和 Linux 节点通过 sudo 创建虚拟网卡后切换回原用户。Linux 需要可用的 `/dev/net/tun`。仅在已授权设备上运行。Windows 安装和验证见上方 Windows x64 客户端章节。
 
 通过 `./xingxun-lan panel-key a.json` 或 `./xingxun-lan panel-key b.json` 获取本机控制码。桌面端验证后写入本机安全存储。控制接口仅监听 `127.0.0.1:27967`，使用一次性随机挑战和 HMAC-SHA256 对请求、响应进行认证。不要转发此端口。遗失设备或配置泄露时应停止中转和旧节点，重新生成整组配置，替换三个角色的密钥，并在桌面端忘记旧控制码。
 

@@ -52,6 +52,19 @@ jobs:
       - name: Enable Windows desktop
         if: matrix.platform == 'windows'
         run: flutter config --enable-windows-desktop
+      - name: Build and verify the Windows LAN client
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          cargo test --locked --manifest-path ../lan/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked --manifest-path ../lan/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B ../lan/tests/test_package_windows.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../lan/tools/package_windows.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -File ../dist/windows-lan/lan/Manage.ps1 -Action Check
       - name: Build macOS Release application
         if: matrix.platform == 'macos'
         run: flutter build macos --release --no-pub
@@ -84,7 +97,7 @@ jobs:
         run: python3 tools/package_macos.py --adhoc-sign
       - name: Package Windows application and runtime
         if: matrix.platform == 'windows'
-        run: python tools/package_windows.py
+        run: python tools/package_windows.py --lan-dir ../dist/windows-lan/lan
       - name: Upload application package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

@@ -70,7 +70,17 @@ async fn request(
 }
 
 pub async fn run(node: Node, tun: AsyncDevice, forced: bool) -> Result<()> {
+    run_with_ready(node, tun, forced, || Ok(())).await
+}
+
+pub async fn run_with_ready(
+    node: Node,
+    tun: AsyncDevice,
+    forced: bool,
+    ready: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:27967").await?;
+    ready()?;
     let (tx, mut rx) = watch::channel(Mode {
         paused: false,
         forced,

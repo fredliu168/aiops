@@ -6,6 +6,52 @@ import 'package:crypto/crypto.dart';
 
 enum LanCommand { status, resume, pause, automatic, relayOnly }
 
+/// Only locate tools from the unpacked desktop distribution. The user
+/// chooses which script, if any, to run in Explorer.
+class WindowsLanTools {
+  static Future<Directory?> locate(File executable) async {
+    final folder = Directory.fromUri(executable.parent.uri.resolve('lan'));
+    if (await FileSystemEntity.type(folder.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return null;
+    }
+    for (final name in const [
+      'xingxun-lan.exe',
+      'wintun.dll',
+      'WINTUN-LICENSE.txt',
+      'SHA256SUMS',
+      'Manage.ps1',
+      'Install.cmd',
+      'PanelKey.cmd',
+      'Start.cmd',
+      'Stop.cmd',
+      'Uninstall.cmd',
+    ]) {
+      final file = File.fromUri(folder.uri.resolve(name));
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+              FileSystemEntityType.file ||
+          await file.length() == 0) {
+        return null;
+      }
+    }
+    return folder;
+  }
+
+  static Future<bool> openFolder() async {
+    if (!Platform.isWindows) return false;
+    final folder = await locate(File(Platform.resolvedExecutable));
+    if (folder == null) return false;
+    final root = Platform.environment['SystemRoot'];
+    if (root == null || !Directory(root).isAbsolute) {
+      throw const FileSystemException('Windows directory unavailable');
+    }
+    await Process.start('$root\\explorer.exe', [
+      folder.path,
+    ], mode: ProcessStartMode.detached);
+    return true;
+  }
+}
+
 class LanStatus {
   LanStatus._(Map<String, dynamic> data)
     : local = data['local'] as String,

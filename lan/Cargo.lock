@@ -1647,6 +1647,7 @@ dependencies = [
  "snow",
  "tokio",
  "tun-rs",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

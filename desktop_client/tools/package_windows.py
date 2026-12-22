@@ -15,8 +15,25 @@ def main():
                         default=client / 'build/windows/x64/runner/Release')
     parser.add_argument('--output', type=pathlib.Path,
                         default=client.parent / 'dist/xingxun-desktop-windows-x64.zip')
+    parser.add_argument('--lan-dir', type=pathlib.Path,
+                        help='Separate clean output from lan/tools/package_windows.py')
     args = parser.parse_args()
     app, output = args.app.resolve(), args.output.resolve()
+    if (app / 'lan').exists():
+        raise SystemExit('Keep LAN files outside the Release tree and pass --lan-dir')
+    lan_files = []
+    if args.lan_dir:
+        expected = {'xingxun-lan.exe', 'wintun.dll', 'WINTUN-LICENSE.txt', 'SHA256SUMS',
+                    'Install.cmd', 'Start.cmd', 'Stop.cmd', 'PanelKey.cmd', 'Uninstall.cmd',
+                    'Manage.ps1', 'README.txt'}
+        lan_files = sorted(args.lan_dir.iterdir())
+        if {f.name for f in lan_files} != expected or any(
+                f.is_symlink() or not f.is_file() or not f.stat().st_size for f in lan_files):
+            raise SystemExit('Incomplete or unexpected LAN files, refusing to package')
+        sums = (args.lan_dir / 'SHA256SUMS').read_text(encoding='ascii').splitlines()
+        for f in lan_files:
+            if f.name != 'SHA256SUMS' and f'{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}' not in sums:
+                raise SystemExit(f'Invalid LAN checksum: {f.name}')
     for relative in ['xingxun_desktop.exe', 'flutter_windows.dll', 'data/icudtl.dat',
                      'flutter_inappwebview_windows_plugin.dll', 'WebView2Loader.dll',
                      'data/flutter_assets/assets/neopanic-wallpaper.svg',
@@ -36,7 +53,7 @@ def main():
     title_utf16 = '星巡 AI 智能运维'.encode('utf-16-le')
     if title_utf16 not in (app / 'xingxun_desktop.exe').read_bytes():
         raise SystemExit('Native window title is not valid UTF-16; check the runner /utf-8 setting')
-    for path in app.rglob('*'):
+    for path in [*app.rglob('*'), *lan_files]:
         if path.is_file() and path.suffix.lower() in {'.exe', '.dll'}:
             with path.open('rb') as stream:
                 if stream.read(2) != b'MZ':
@@ -53,10 +70,14 @@ def main():
             for path in sorted(app.rglob('*')):
                 if path.is_file():
                     bundle.write(path, 'xingxun-desktop/' + path.relative_to(app).as_posix())
+            for path in lan_files:
+                bundle.write(path, 'xingxun-desktop/lan/' + path.name)
+            lan_note = ('需要异地组网时，请先阅读 lan/README.txt。使用普通 HTTPS 或 SSH 连接无需安装网卡。\n\n'
+                        if lan_files else '')
             bundle.writestr('xingxun-desktop/安装说明.txt',
                             '请完整解压后运行 xingxun_desktop.exe。\n'
                             '请保留同目录的 DLL 和 data 文件夹，不要仅复制 EXE。\n\n'
-                            '内置浏览器需要 Microsoft Edge WebView2 Runtime。\n'
+                            + lan_note + '内置浏览器需要 Microsoft Edge WebView2 Runtime。\n'
                             '如果提示缺少运行时，请从微软官网下载 Evergreen 安装程序，'
                             '安装后重新打开内置浏览器。其他功能可照常使用。\n'
                             'https://developer.microsoft.com/microsoft-edge/webview2/#download-section\n')

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -123,6 +124,22 @@ void main() {
     await _select(tester, find.byTooltip('桌面与外观'));
     await _select(tester, find.byKey(const ValueKey('settings-lan')));
     expect(find.text('本机控制码'), findsOneWidget);
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    expect(find.text('打开组网工具目录'), windows ? findsOneWidget : findsNothing);
+    expect(
+      find.textContaining('Install.cmd'),
+      windows ? findsOneWidget : findsNothing,
+    );
+    expect(
+      find.textContaining('PanelKey.cmd'),
+      windows ? findsOneWidget : findsNothing,
+    );
+    expect(
+      find.textContaining('panel-key'),
+      windows ? findsNothing : findsOneWidget,
+    );
+    tester.view.physicalSize = const Size(540, 470);
+    await tester.pumpAndSettle();
     await _select(tester, find.text('绑定本机'));
     expect(find.text('请输入 64 位十六进制控制码'), findsOneWidget);
     await _select(tester, appearance);

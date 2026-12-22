@@ -15,6 +15,9 @@ class _LanPanelState extends State<_LanPanel> {
   bool busy = false;
   LanStatus? status;
   String? error;
+  String? toolsError;
+  bool openingTools = false;
+  bool get windows => defaultTargetPlatform == TargetPlatform.windows;
   String tr(String zh, String en) => _english(context) ? en : zh;
 
   @override
@@ -31,6 +34,72 @@ class _LanPanelState extends State<_LanPanel> {
     timer?.cancel();
     input.dispose();
     super.dispose();
+  }
+
+  Future<void> openTools() async {
+    setState(() {
+      openingTools = true;
+      toolsError = null;
+    });
+    try {
+      final opened = await WindowsLanTools.openFolder();
+      if (!opened && mounted) {
+        toolsError = tr(
+          '缺少 Windows 组网工具。请完整解压客户端安装包，保留与 xingxun_desktop.exe 同级的 lan 文件夹。',
+          'Network tools are missing. Extract the entire Windows package and keep the lan folder next to xingxun_desktop.exe.',
+        );
+      }
+    } on IOException {
+      if (mounted) {
+        toolsError = tr(
+          '请在文件资源管理器中打开 xingxun_desktop.exe 同级的 lan 文件夹。',
+          'Open the lan folder next to xingxun_desktop.exe in File Explorer.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => openingTools = false);
+    }
+  }
+
+  Widget windowsTools() {
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          onPressed: openingTools ? null : openTools,
+          icon: const Icon(Icons.folder_open_rounded, size: 18),
+          label: Text(tr('打开组网工具目录', 'Open network tools folder')),
+        ),
+        if (toolsError != null) ...[
+          const SizedBox(height: 8),
+          Text(toolsError!, style: TextStyle(color: colors.error)),
+        ],
+        const SizedBox(height: 10),
+        if (secret == null) ...[
+          Text(
+            tr(
+              '1. 首次安装时运行 Install.cmd，按系统提示授权并选择分配给本机的节点 JSON。组网客户端会立即启动，以后随系统启动。',
+              '1. Run Install.cmd, approve the Windows prompt and select the node JSON for this PC. The agent starts now and at boot.',
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            tr(
+              '2. 运行 PanelKey.cmd 获取本机控制码，粘贴到下方完成绑定。',
+              '2. Run PanelKey.cmd and paste the local control key below.',
+            ),
+          ),
+        ] else
+          Text(
+            tr(
+              '用 Start.cmd 启动后台客户端，Stop.cmd 停止，Uninstall.cmd 卸载。',
+              'Use Start.cmd and Stop.cmd to manage the agent, or Uninstall.cmd to remove it.',
+            ),
+            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+          ),
+      ],
+    );
   }
 
   Future<void> load() async {
@@ -73,10 +142,15 @@ class _LanPanelState extends State<_LanPanel> {
     } on SocketException {
       status = null;
       if (mounted) {
-        error = tr(
-          '未连接本机组网进程，请先启动 xingxun-lan node。',
-          'Start xingxun-lan node on this computer.',
-        );
+        error = windows
+            ? tr(
+                '无法连接本机组网客户端。已安装时请在组网工具目录中运行 Start.cmd。',
+                'The local agent is unavailable. If installed, run Start.cmd in the network tools folder.',
+              )
+            : tr(
+                '未连接本机组网进程，请先启动 xingxun-lan node。',
+                'Start xingxun-lan node on this computer.',
+              );
       }
     } on TimeoutException {
       status = null;
@@ -150,12 +224,15 @@ class _LanPanelState extends State<_LanPanel> {
         ),
         const SizedBox(height: 10),
         if (secret == null) ...[
-          Text(
-            tr(
-              '在本机启动星巡组网进程，使用 panel-key 命令获取本机控制码。绑定后可查看连接路径、暂停互访或切换中转方式。',
-              'Start the local network agent and obtain the control key with panel-key. Pair to see the path, pause traffic or change relay mode.',
+          if (windows)
+            windowsTools()
+          else
+            Text(
+              tr(
+                '在本机启动星巡组网进程，使用 panel-key 命令获取本机控制码。绑定后可查看连接路径、暂停互访或切换中转方式。',
+                'Start the local network agent and obtain the control key with panel-key. Pair to see the path, pause traffic or change relay mode.',
+              ),
             ),
-          ),
           const SizedBox(height: 14),
           TextField(
             controller: input,
@@ -260,10 +337,15 @@ class _LanPanelState extends State<_LanPanel> {
             contentPadding: EdgeInsets.zero,
             title: Text(tr('仅使用服务器中转', 'Relay only')),
             subtitle: Text(
-              tr(
-                '默认自动尝试直连。切换时会重新连接。',
-                'Automatic mode tries direct connections. Changes reconnect the link.',
-              ),
+              windows && s.path == 'relay' && !s.relayOnly
+                  ? tr(
+                      '当前流量经服务器中转，客户端仍在尝试 P2P 直连。',
+                      'Traffic is relayed while the agent tries to establish a direct P2P connection.',
+                    )
+                  : tr(
+                      '默认自动尝试直连。切换时会重新连接。',
+                      'Automatic mode tries direct connections. Changes reconnect the link.',
+                    ),
             ),
             value: s.relayOnly,
             onChanged: busy
@@ -294,6 +376,7 @@ class _LanPanelState extends State<_LanPanel> {
             ),
             style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
           ),
+          if (windows) ...[const SizedBox(height: 12), windowsTools()],
         ],
       ],
     );
