@@ -1,3 +1,5 @@
+import "dart:ui" show PointerDeviceKind;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xingxun_desktop/main.dart';
@@ -64,5 +66,53 @@ void main() {
     await tap(button);
     await tap(find.text('退出控制'));
     expect(exits, 1);
+  });
+  testWidgets('悬停展开左侧菜单，窄窗口可返回和传输文件', (t) async {
+    bool? upload;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topRight,
+            child: DesktopControls(
+              settings: const MacDesktopSettings(),
+              fullscreen: false,
+              onApply: (_) async {},
+              onToggle: () {},
+              onExit: () {},
+              onFiles: (value) => upload = value,
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(String label) async {
+      await t.tap(find.text(label));
+      await t.pumpAndSettle();
+    }
+
+    await tap('控制中心');
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(t.getCenter(find.text('分辨率')));
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    final entry = find.text('1280 × 720').last;
+    expect(t.getCenter(entry).dx, lessThan(t.getCenter(find.text('分辨率')).dx));
+    await mouse.moveTo(t.getCenter(entry));
+    await t.pumpAndSettle();
+    expect(entry, findsOneWidget);
+    await mouse.removePointer();
+    await t.tapAt(const Offset(10, 10));
+    await t.pumpAndSettle();
+    t.view.physicalSize = const Size(340, 320) * t.view.devicePixelRatio;
+    addTearDown(t.view.resetPhysicalSize);
+    await t.pumpAndSettle();
+    await tap('控制中心');
+    await tap('帧率');
+    await tap('返回');
+    await tap('文件传输');
+    await tap('复制远端文件到本机');
+    expect(upload, false);
   });
 }

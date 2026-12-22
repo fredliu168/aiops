@@ -44,6 +44,7 @@ class DesktopControls extends StatelessWidget {
     );
     var fps = initial?.fps;
     var busy = false;
+    String? page;
     String? error;
     // Keep the menu on the root navigator when the full-screen bar auto-hides.
     final action = await showDialog<VoidCallback>(
@@ -52,14 +53,14 @@ class DesktopControls extends StatelessWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) {
           final size = MediaQuery.sizeOf(ctx);
-          final width = min(294.0, size.width - 16);
-          final top = min(
-            anchor.dy + 4,
-            max(8.0, size.height - (onFiles == null ? 310 : 400)),
-          );
+          final width = min(en ? 238.0 : 212.0, max(1.0, size.width - 16));
+          final top = min(anchor.dy + 4, max(8.0, size.height - 280));
           final left = (anchor.dx - width)
-              .clamp(8.0, size.width - width - 8)
+              .clamp(8.0, max(8.0, size.width - width - 8))
               .toDouble();
+          const subWidth = 218.0;
+          final right = left + width + subWidth <= size.width - 8;
+          final compact = !right && left < subWidth + 8;
           final preset = resolution < 0
               ? null
               : _macDesktopResolutions[resolution];
@@ -71,191 +72,336 @@ class DesktopControls extends StatelessWidget {
                   fps: fps!,
                 );
           final theme = Theme.of(ctx);
-          Widget command(
-            IconData icon,
-            String title,
-            VoidCallback callback, {
-            Color? color,
-          }) => TextButton.icon(
-            style: TextButton.styleFrom(
-              alignment: Alignment.centerLeft,
-              foregroundColor: color ?? theme.colorScheme.onSurface,
-              minimumSize: const Size.fromHeight(36),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-            ),
-            onPressed: busy ? null : () => Navigator.pop(ctx, callback),
-            icon: Icon(icon, size: 18),
-            label: Text(title),
+          final dark = theme.brightness == Brightness.dark;
+          final ink = dark ? Colors.white : const Color(0xff202124);
+          final divider = Divider(
+            height: 9,
+            thickness: .5,
+            indent: 8,
+            endIndent: 8,
+            color: ink.withValues(alpha: .19),
           );
-          return Stack(
-            children: [
-              Positioned(
-                left: left,
-                top: top,
-                width: width,
-                child: Material(
-                  elevation: 10,
-                  borderRadius: BorderRadius.circular(14),
-                  color: theme.colorScheme.surface,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: size.height - top - 8,
+          void show(String? value) {
+            if (!busy && page != value) update(() => page = value);
+          }
+
+          Widget row(
+            IconData? icon,
+            String title,
+            VoidCallback tap, {
+            String? branch,
+            String? detail,
+            bool checked = false,
+            bool destructive = false,
+          }) {
+            final active = branch != null && page == branch;
+            final color = active
+                ? Colors.white
+                : destructive
+                ? (dark ? const Color(0xffff6961) : const Color(0xffd82920))
+                : ink;
+            return MouseRegion(
+              onEnter: compact || (icon == null) ? null : (_) => show(branch),
+              child: TextButton(
+                key: branch == null ? null : ValueKey(branch),
+                onPressed: busy ? null : tap,
+                style:
+                    TextButton.styleFrom(
+                      backgroundColor: active
+                          ? const Color(0xff3679f6)
+                          : Colors.transparent,
+                      foregroundColor: color,
+                      minimumSize: const Size(0, 27),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 4,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ).copyWith(
+                      overlayColor: WidgetStateProperty.resolveWith(
+                        (states) =>
+                            states.contains(WidgetState.hovered) ||
+                                states.contains(WidgetState.focused)
+                            ? const Color(0xff3679f6)
+                            : null,
+                      ),
+                      foregroundColor: WidgetStateProperty.resolveWith(
+                        (states) =>
+                            states.contains(WidgetState.hovered) ||
+                                states.contains(WidgetState.focused)
+                            ? Colors.white
+                            : color,
+                      ),
                     ),
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(9),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (initial != null) ...[
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(9, 6, 9, 10),
-                              child: Text(
-                                en ? 'Picture' : '画面',
-                                style: theme.textTheme.titleSmall,
-                              ),
-                            ),
-                            DropdownButtonFormField<int>(
-                              key: const ValueKey('desktop-resolution'),
-                              initialValue: resolution < 0 ? null : resolution,
-                              isExpanded: true,
-                              decoration: InputDecoration(
-                                isDense: true,
-                                labelText: en ? 'Resolution' : '分辨率',
-                                prefixIcon: const Icon(
-                                  Icons.photo_outlined,
-                                  size: 18,
-                                ),
-                              ),
-                              items: [
-                                for (final (i, r)
-                                    in _macDesktopResolutions.indexed)
-                                  DropdownMenuItem(
-                                    value: i,
-                                    child: Text(
-                                      _macResolutionLabel(r, en),
-                                      style: const TextStyle(fontSize: 13),
-                                    ),
-                                  ),
-                              ],
-                              onChanged: busy
-                                  ? null
-                                  : (value) {
-                                      if (value != null) {
-                                        update(() => resolution = value);
-                                      }
-                                    },
-                            ),
-                            const SizedBox(height: 10),
-                            DropdownButtonFormField<int>(
-                              key: const ValueKey('desktop-framerate'),
-                              initialValue: fps,
-                              isExpanded: true,
-                              decoration: InputDecoration(
-                                isDense: true,
-                                labelText: en ? 'Frame rate' : '帧率',
-                                prefixIcon: const Icon(Icons.speed, size: 18),
-                              ),
-                              items: [
-                                for (final value in _macDesktopFpsOptions)
-                                  DropdownMenuItem(
-                                    value: value,
-                                    child: Text(
-                                      '$value FPS',
-                                      style: const TextStyle(fontSize: 13),
-                                    ),
-                                  ),
-                              ],
-                              onChanged: busy
-                                  ? null
-                                  : (value) => update(() => fps = value),
-                            ),
-                            if (error != null)
-                              Padding(
-                                padding: const EdgeInsets.all(6),
-                                child: Text(
-                                  error!,
-                                  style: TextStyle(
-                                    color: theme.colorScheme.error,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            const SizedBox(height: 8),
-                            FilledButton(
-                              onPressed:
-                                  busy ||
-                                      selected == null ||
-                                      selected == initial
-                                  ? null
-                                  : () async {
-                                      update(() {
-                                        busy = true;
-                                        error = null;
-                                      });
-                                      try {
-                                        await onApply(selected);
-                                        if (ctx.mounted &&
-                                            ModalRoute.of(ctx)?.isCurrent ==
-                                                true) {
-                                          Navigator.pop(ctx);
-                                        }
-                                      } catch (e) {
-                                        if (ctx.mounted) {
-                                          update(() {
-                                            busy = false;
-                                            error = e.toString().replaceFirst(
-                                              'Bad state: ',
-                                              '',
-                                            );
-                                          });
-                                        }
-                                      }
-                                    },
-                              child: Text(
-                                busy
-                                    ? (en ? 'Switching…' : '切换中…')
-                                    : (en ? 'Apply' : '应用'),
-                              ),
-                            ),
-                            const Divider(height: 16),
-                          ],
-                          if (onFiles != null) ...[
-                            command(
-                              Icons.file_download_outlined,
-                              en
-                                  ? 'Copy remote files to this computer'
-                                  : '复制远端文件到本机',
-                              () => onFiles!(false),
-                            ),
-                            command(
-                              Icons.file_upload_outlined,
-                              en ? 'Paste local files on Mac' : '粘贴本机文件到远端',
-                              () => onFiles!(true),
-                            ),
-                            const Divider(height: 16),
-                          ],
-                          command(
-                            fullscreen
-                                ? Icons.fullscreen_exit
-                                : Icons.fullscreen,
-                            fullscreen
-                                ? (en ? 'Exit full screen' : '退出全屏')
-                                : (en ? 'Enter full screen' : '进入全屏'),
-                            onToggle,
-                          ),
-                          command(
-                            Icons.logout_rounded,
-                            en ? 'End session' : '退出控制',
-                            onExit,
-                            color: theme.colorScheme.error,
-                          ),
-                        ],
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 17,
+                      child: Icon(
+                        checked ? Icons.check : icon,
+                        size: 16,
+                        color: null,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(title, overflow: TextOverflow.ellipsis),
+                    ),
+                    if (detail != null)
+                      Opacity(
+                        opacity: .75,
+                        child: Text(
+                          detail,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    if (branch != null)
+                      const Icon(Icons.chevron_right, size: 16),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          Widget panel(
+            double x,
+            double y,
+            double w,
+            List<Widget> items,
+          ) => Positioned(
+            left: x,
+            top: y,
+            width: w,
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: max(0.0, size.height - y - 8),
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 22,
+                    offset: Offset(0, 7),
+                  ),
+                  BoxShadow(color: Color(0x26000000), blurRadius: 2),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color:
+                          (dark
+                                  ? const Color(0xff29292d)
+                                  : const Color(0xfff6f6fa))
+                              .withValues(alpha: .79),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: dark ? .18 : .6),
+                        width: .6,
+                      ),
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: SingleChildScrollView(
+                        key: ValueKey(x == left && !compact ? 'main' : page),
+                        padding: const EdgeInsets.all(5),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: items,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
+            ),
+          );
+          const res = 'desktop-resolution',
+              rate = 'desktop-framerate',
+              files = 'desktop-files';
+          final subTop = min(
+            top +
+                (page == rate
+                    ? 27.0
+                    : page == files && initial != null
+                    ? 90.0
+                    : 0.0),
+            max(8.0, size.height - 288),
+          );
+          return Stack(
+            children: [
+              if (!compact || page == null)
+                panel(left, top, width, [
+                  if (initial != null) ...[
+                    row(
+                      Icons.desktop_mac_outlined,
+                      en ? 'Resolution' : '分辨率',
+                      () => show(res),
+                      branch: res,
+                      detail: preset == null
+                          ? null
+                          : preset.width == 0
+                          ? (en ? 'Native' : '原始')
+                          : preset.height == 0
+                          ? '${preset.width} px'
+                          : '${preset.width} × ${preset.height}',
+                    ),
+                    row(
+                      Icons.speed,
+                      en ? 'Frame rate' : '帧率',
+                      () => show(rate),
+                      branch: rate,
+                      detail: '$fps FPS',
+                    ),
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Text(
+                          error!,
+                          style: TextStyle(
+                            color: theme.colorScheme.error,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                      onPressed: busy || selected == null || selected == initial
+                          ? null
+                          : () async {
+                              update(() {
+                                busy = true;
+                                error = null;
+                                page = null;
+                              });
+                              try {
+                                await onApply(selected);
+                                if (ctx.mounted &&
+                                    ModalRoute.of(ctx)?.isCurrent == true) {
+                                  Navigator.pop(ctx);
+                                }
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  update(() {
+                                    busy = false;
+                                    error = e.toString().replaceFirst(
+                                      'Bad state: ',
+                                      '',
+                                    );
+                                  });
+                                }
+                              }
+                            },
+                      child: Text(
+                        busy
+                            ? (en ? 'Switching…' : '切换中…')
+                            : (en ? 'Apply' : '应用'),
+                      ),
+                    ),
+                    divider,
+                  ],
+                  if (onFiles != null) ...[
+                    row(
+                      Icons.folder_open_outlined,
+                      en ? 'File transfer' : '文件传输',
+                      () => show(files),
+                      branch: files,
+                    ),
+                    divider,
+                  ],
+                  row(
+                    fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                    fullscreen
+                        ? (en ? 'Exit full screen' : '退出全屏')
+                        : (en ? 'Enter full screen' : '进入全屏'),
+                    () => Navigator.pop(ctx, onToggle),
+                  ),
+                  divider,
+                  row(
+                    Icons.logout_rounded,
+                    en ? 'End session' : '退出控制',
+                    () => Navigator.pop(ctx, onExit),
+                    destructive: true,
+                  ),
+                ]),
+              if (page != null)
+                panel(
+                  compact
+                      ? left
+                      : right
+                      ? left + width - 1
+                      : left - subWidth + 1,
+                  compact ? top : subTop,
+                  compact ? width : subWidth,
+                  [
+                    if (compact) ...[
+                      row(
+                        Icons.chevron_left,
+                        en ? 'Back' : '返回',
+                        () => show(null),
+                      ),
+                      divider,
+                    ],
+                    if (page == res)
+                      for (final (i, r) in _macDesktopResolutions.indexed)
+                        row(
+                          null,
+                          _macResolutionLabel(r, en),
+                          () => update(() {
+                            resolution = i;
+                            page = null;
+                          }),
+                          checked: i == resolution,
+                        ),
+                    if (page == rate)
+                      for (final value in _macDesktopFpsOptions.reversed)
+                        row(
+                          null,
+                          '$value FPS',
+                          () => update(() {
+                            fps = value;
+                            page = null;
+                          }),
+                          checked: value == fps,
+                        ),
+                    if (page == files) ...[
+                      row(
+                        null,
+                        en ? 'Copy remote files here' : '复制远端文件到本机',
+                        () => Navigator.pop<VoidCallback>(
+                          ctx,
+                          () => onFiles!(false),
+                        ),
+                      ),
+                      row(
+                        null,
+                        en ? 'Paste local files remotely' : '粘贴本机文件到远端',
+                        () => Navigator.pop<VoidCallback>(
+                          ctx,
+                          () => onFiles!(true),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
             ],
           );
         },
