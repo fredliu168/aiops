@@ -1,0 +1,35 @@
+name: Windows LAN client
+
+on:
+  push:
+    branches: [main, v1.1, codex/image-browser]
+    paths: ['lan/**', '.github/workflows/windows-lan.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-lan:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Run Windows node tests
+        run: cargo test --locked --manifest-path lan/Cargo.toml
+      - name: Build Windows x64 client
+        run: cargo build --release --locked --manifest-path lan/Cargo.toml
+      - name: Package the standalone Windows client
+        run: python lan/tools/package_windows.py --zip dist/xingxun-lan-windows-x64.zip
+      - name: Verify service, driver, control port and removal on an ephemeral runner
+        timeout-minutes: 4
+        run: python lan/tests/windows_service.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: xingxun-lan-windows-x64-${{ github.sha }}
+          path: |
+            dist/xingxun-lan-windows-x64.zip
+            dist/xingxun-lan-windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

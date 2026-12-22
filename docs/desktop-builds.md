@@ -29,6 +29,8 @@ Windows ARM64 原生构建尚未配置。
 
 完整解压 ZIP，运行 `xingxun_desktop.exe`。从源码启动时，安装 Flutter 和 Visual Studio 的「使用 C++ 的桌面开发」工作负载后，双击仓库根目录的 `start-pc-client.bat`。
 
+Windows 完整包附带 `lan` 目录。若要使用虚拟 IP，按[异地组网指南](lan.md#windows-x64-客户端)安装节点服务。单独使用组网功能时也可以从 [Windows LAN client 工作流](../.github/workflows/windows-lan.yml)下载独立 ZIP。工作流使用一次性 Windows 环境和临时配对，验证服务安装、网卡地址及路由、配置权限、控制码通信、重启和卸载。
+
 - 在「我的服务器」中粘贴完整 URL，例如 `https://example.com:9100/your-path`。启动时检查在线状态无需读取密钥，连接或编辑时才读取已保存的密钥。
 - 标题栏显示本机时间。点击菜单栏右侧的滑杆图标，可选择内置壁纸、导入本地图片或切换深浅色。外观偏好保存在本机。
 - 从 Dock 打开「系统配置 → MCP 接入」，可复制带路径前缀的地址、JSON 配置和 PowerShell 命令。详见 [MCP 使用说明](mcp.md)。
