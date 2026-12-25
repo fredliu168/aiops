@@ -1,4 +1,5 @@
 //! 音频和曲库只由控制线程修改。扫描、封面与网络请求在其他线程执行。
+use crate::song_lyrics::{Found, Request, Store};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -20,6 +21,7 @@ use xingxun_music::{
 pub enum Input {
     Cmd(Value),
     Import(Vec<PathBuf>),
+    LinkLyrics(u64, PathBuf),
     Shutdown,
 }
 
@@ -31,14 +33,17 @@ type Download = Result<(NamedTempFile, Option<Track>), String>;
 enum Work {
     Imported(Scan),
     Media(Value),
+    Lyrics(Token, Found),
+    LinkLyrics(u64, Option<Vec<u8>>),
     Listing(Token, String, bool, Result<(Client, Listing), String>),
     Progress(Token, f64),
     Downloaded(Token, u64, Download),
 }
 
-enum MediaRequest {
-    Cover(u64, PathBuf),
-    Lyrics(u64, PathBuf),
+struct LyricJob {
+    id: u64,
+    guard: Arc<()>,
+    response: Option<Value>,
 }
 
 #[derive(PartialEq)]
@@ -61,7 +66,8 @@ struct Controller {
     progress: f64,
     cache: Option<(u64, NamedTempFile)>,
     cache_dir: Option<TempDir>,
-    media: mpsc::Sender<MediaRequest>,
+    covers: mpsc::Sender<(u64, PathBuf)>,
+    lyrics: Option<LyricJob>,
     work: mpsc::Sender<Work>,
 }
 
@@ -69,18 +75,11 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
     let (tx, inputs) = mpsc::channel();
     thread::spawn(move || {
         let (work, done) = mpsc::channel();
-        let (media, requests) = mpsc::channel();
+        let (covers, requests) = mpsc::channel::<(u64, PathBuf)>();
         let results = work.clone();
         thread::spawn(move || {
-            for request in requests {
-                let response = match request {
-                    MediaRequest::Cover(id, file) => {
-                        json!({"event":"cover","id":id,"data":media::cover(&file)})
-                    }
-                    MediaRequest::Lyrics(id, file) => {
-                        json!({"event":"lyrics","id":id,"lines":lyrics::load(&file)})
-                    }
-                };
+            for (id, file) in requests {
+                let response = json!({"event":"cover","id":id,"data":media::cover(&file)});
                 if results.send(Work::Media(response)).is_err() {
                     break;
                 }
@@ -107,7 +106,8 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             progress: 0.0,
             cache: None,
             cache_dir: None,
-            media,
+            covers,
+            lyrics: None,
             work,
         };
         let mut tick = Instant::now();
@@ -119,6 +119,12 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
                     }
                 }
                 Ok(Input::Import(paths)) => app.import(paths),
+                Ok(Input::LinkLyrics(id, path)) => {
+                    let work = app.work.clone();
+                    thread::spawn(move || {
+                        let _ = work.send(Work::LinkLyrics(id, lyrics::read_bytes(&path)));
+                    });
+                }
                 Ok(Input::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -306,26 +312,39 @@ impl Controller {
                     self.status();
                 }
             }
-            "cover" | "lyrics" => {
+            "onlineLyrics" => {
+                self.library.online_lyrics = cmd["enabled"].as_bool().ok_or("歌词设置无效")?;
+                self.lyrics = None;
+                self.changed();
+                if self.state != State::Stopped
+                    && let Some(id) = self.library.queue.current
+                {
+                    self.find_lyrics(id);
+                }
+            }
+            "lyrics" | "refreshLyrics" | "unlinkLyrics" => {
+                let id = id()?;
+                if Some(id) != self.library.queue.current {
+                    return Ok(());
+                }
+                if action == "unlinkLyrics" {
+                    self.lyric_store(id)?.unlink()?;
+                }
+                if action != "lyrics" {
+                    self.lyrics = None;
+                }
+                self.find_lyrics(id);
+            }
+            "cover" => {
                 let id = id()?;
                 let song = self.library.song(id).ok_or("曲库中没有这首歌")?;
-                if action == "lyrics" {
-                    if song.source == Source::Local {
-                        let _ = self
-                            .media
-                            .send(MediaRequest::Lyrics(id, song.track.path.clone()));
-                    } else {
-                        (self.emit)(json!({"event":"lyrics","id":id,"lines":[]}));
-                    }
-                } else if song.source == Source::Local {
-                    let _ = self
-                        .media
-                        .send(MediaRequest::Cover(id, song.track.path.clone()));
+                if song.source == Source::Local {
+                    let _ = self.covers.send((id, song.track.path.clone()));
                 } else if let Some((current, file)) = &self.cache
                     && *current == id
                     && song.source == Source::Remote
                 {
-                    let _ = self.media.send(MediaRequest::Cover(id, file.path().into()));
+                    let _ = self.covers.send((id, file.path().into()));
                 } else {
                     (self.emit)(json!({"event":"cover","id":id,"data":null}));
                 }
@@ -378,6 +397,7 @@ impl Controller {
     }
 
     fn stop(&mut self) {
+        self.lyrics = None;
         self.downloading = None;
         self.progress = 0.0;
         self.audio.stop();
@@ -460,9 +480,10 @@ impl Controller {
             Ok(()) => {
                 self.state = State::Playing;
                 if song.source == Source::Remote {
-                    let _ = self.media.send(MediaRequest::Cover(id, path.to_owned()));
+                    let _ = self.covers.send((id, path.to_owned()));
                 }
                 self.library.played(id);
+                self.find_lyrics(id);
             }
             Err(error) => {
                 self.toast(format!("无法播放《{}》：{error}", song.track.title));
@@ -471,6 +492,57 @@ impl Controller {
         }
         self.changed();
         self.status();
+    }
+
+    fn lyric_store(&self, id: u64) -> Result<Store, String> {
+        let song = self.library.song(id).ok_or("曲库中没有这首歌")?;
+        self.path
+            .as_deref()
+            .and_then(|path| Store::new(path, song))
+            .ok_or_else(|| "无法使用歌词目录".into())
+    }
+
+    fn find_lyrics(&mut self, id: u64) {
+        if let Some(job) = &self.lyrics
+            && job.id == id
+        {
+            if let Some(response) = &job.response {
+                (self.emit)(response.clone());
+            }
+            return;
+        }
+        if self.downloading.is_some() {
+            // 下载完成后用实际标签、时长以及缓存中的内嵌歌词进行匹配。
+            (self.emit)(json!({"event":"lyrics","id":id,"source":"none",
+                "lines":[],"message":"音乐缓存完成后自动匹配歌词"}));
+            return;
+        }
+        let Some(song) = self.library.song(id).cloned() else {
+            return;
+        };
+        let request = Request {
+            store: self.lyric_store(id).ok(),
+            client: self.client.clone().filter(|c| c.url() == song.server),
+            remote_file: self
+                .cache
+                .as_ref()
+                .filter(|(other, _)| *other == id)
+                .map(|(_, file)| file.path().to_owned()),
+            song,
+            online: self.library.online_lyrics,
+        };
+        let job = self.lyrics.insert(LyricJob {
+            id,
+            guard: Arc::new(()),
+            response: None,
+        });
+        let token = Arc::downgrade(&job.guard);
+        let work = self.work.clone();
+        (self.emit)(json!({"event":"findingLyrics","id":id}));
+        thread::spawn(move || {
+            let result = request.resolve(&|| token.strong_count() == 0);
+            let _ = work.send(Work::Lyrics(token, result));
+        });
     }
 
     fn browse(&mut self, cmd: Value) {
@@ -537,6 +609,27 @@ impl Controller {
     fn result(&mut self, event: Work) {
         match event {
             Work::Media(response) => (self.emit)(response),
+            Work::Lyrics(token, result) if token.strong_count() != 0 => {
+                if let Some(job) = &mut self.lyrics {
+                    let mut response = json!(result);
+                    response["event"] = json!("lyrics");
+                    response["id"] = json!(job.id);
+                    job.response = Some(response.clone());
+                    (self.emit)(response);
+                }
+            }
+            Work::LinkLyrics(id, bytes) => {
+                let result = self.lyric_store(id).and_then(|store| {
+                    let data = bytes.ok_or("无法读取歌词，请选择不超过 1 MiB 的 LRC 文件")?;
+                    store.link(&data)
+                });
+                if let Err(err) = result {
+                    self.toast(err);
+                } else if self.library.queue.current == Some(id) {
+                    self.lyrics = None;
+                    self.find_lyrics(id);
+                }
+            }
             Work::Imported(scan) => {
                 let mut paths = self.library.paths(Source::Local, "");
                 let mut count = 0;
@@ -565,6 +658,15 @@ impl Controller {
                         self.library.server = client.url().to_owned();
                         self.client = Some(client);
                         if !connected {
+                            if self
+                                .library
+                                .queue
+                                .current
+                                .and_then(|id| self.library.song(id))
+                                .is_some_and(|song| song.source == Source::Remote)
+                            {
+                                self.lyrics = None;
+                            }
                             self.changed();
                         }
                         (self.emit)(json!({
@@ -688,21 +790,62 @@ mod tests {
         }
         assert_eq!(session.event("imported")["count"], 1);
         assert_eq!(session.event("imported")["count"], 0);
-        session.cmd(json!({"cmd":"lyrics","id":3}));
-        assert_eq!(session.event("lyrics")["lines"][0]["time"], 3.0);
         session.cmd(json!({"cmd":"favorite","id":3}));
         session.cmd(json!({"cmd":"newList","name":" 我的歌单 ","id":3}));
         session.cmd(json!({"cmd":"enqueue","id":3}));
         session.cmd(json!({"cmd":"volume","value":0.4}));
         session.close();
 
-        let library = Library::load(&path).unwrap();
+        let mut library = Library::load(&path).unwrap();
         assert_eq!(library.songs.len(), 3);
         assert_eq!(library.favorites, [3]);
         assert_eq!(library.lists[0].name, "我的歌单");
         assert_eq!(library.lists[0].ids, [3]);
         assert_eq!(library.queue.ids, [1, 2, 3]);
         assert_eq!(library.volume, 0.4);
+        library.queue.current = Some(3);
+        library.save(&path).unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"lyrics","id":3}));
+        let lyrics = session.event("lyrics");
+        assert_eq!(lyrics["source"], "local");
+        assert_eq!(lyrics["lines"][0]["time"], 3.0);
+        session.close();
+    }
+
+    #[test]
+    fn lyric_association_survives_restart_and_is_scoped_to_the_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        let picked = dir.path().join("选择.lrc");
+        fs::write(&picked, "[00:00.50]测试行").unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"onlineLyrics","enabled":true}));
+        session
+            .tx
+            .send(Input::LinkLyrics(1, picked.clone()))
+            .unwrap();
+        let response = session.event("lyrics");
+        assert_eq!(response["source"], "manual");
+        assert_eq!(response["lines"][0]["time"], 0.5);
+        session.close();
+        fs::remove_file(picked).unwrap();
+        let library = Library::load(&path).unwrap();
+        assert!(library.online_lyrics);
+        assert!(!fs::read_to_string(&path).unwrap().contains("测试行"));
+
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"lyrics","id":1}));
+        assert_eq!(session.event("lyrics")["lines"][0]["text"], "测试行");
+        session.cmd(json!({"cmd":"unlinkLyrics","id":1}));
+        assert_eq!(session.event("lyrics")["source"], "none");
+        session.cmd(json!({"cmd":"dequeue","id":1}));
+        session.cmd(json!({"cmd":"lyrics","id":1}));
+        session.cmd(json!({"cmd":"lyrics","id":2}));
+        let response = session.event("lyrics");
+        assert_eq!(response["id"], 2);
+        assert_eq!(response["lines"], json!([]));
+        session.close();
     }
 
     #[test]

@@ -1,5 +1,8 @@
 //! 星巡文件接口。仅通过 page、range 访问 FILE_ROOT 中的音乐。
-use crate::media::EXTENSIONS;
+use crate::{
+    lyrics,
+    media::{EXTENSIONS, Track},
+};
 use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hkdf::Hkdf;
@@ -10,6 +13,7 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use std::{
     io::{Read, Write},
+    ops::ControlFlow::{self, Break, Continue},
     time::Duration,
 };
 use tempfile::NamedTempFile;
@@ -51,6 +55,16 @@ struct Entry {
     bytes: Option<u64>,
 }
 
+impl Entry {
+    fn is_lyric(&self) -> bool {
+        self.kind == "file"
+            && self
+                .bytes
+                .is_some_and(|n| (1..=lyrics::MAX_BYTES as u64).contains(&n))
+            && lyrics::lrc_stem(&self.name).is_some()
+    }
+}
+
 #[derive(Deserialize)]
 struct Chunk {
     data: String,
@@ -71,6 +85,21 @@ fn extension(path: &str) -> Option<&str> {
         .iter()
         .any(|allowed| ext.eq_ignore_ascii_case(allowed))
         .then_some(ext)
+}
+
+fn audio_extension(path: &str) -> Result<&str, String> {
+    if !path.split('/').all(valid_name) {
+        return Err("远程曲目路径无效".into());
+    }
+    extension(path).ok_or_else(|| "不支持该远程音频格式".into())
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{dir}/{name}")
+    }
 }
 
 fn post<T: DeserializeOwned>(request: blocking::RequestBuilder, limit: u64) -> Result<T, String> {
@@ -203,67 +232,115 @@ impl Client {
         reply.ok.ok_or_else(|| INVALID.into())
     }
 
+    fn visit_dir(
+        &self,
+        dir: &str,
+        cancelled: &dyn Fn() -> bool,
+        mut visit: impl FnMut(Entry) -> ControlFlow<()>,
+    ) -> Result<(), String> {
+        if !dir.is_empty() && !dir.split('/').all(valid_name) {
+            return Err("请选择服务器工作目录内的文件夹".into());
+        }
+        let mut after = None;
+        loop {
+            if cancelled() {
+                return Err("已取消".into());
+            }
+            let page: Page = self.call(json!({
+                "op": "page", "path": if dir.is_empty() { "." } else { dir },
+                "hide_hidden": true, "after": after
+            }))?;
+            if cancelled() {
+                return Err("已取消".into());
+            }
+            if page.next.is_some()
+                && (page.next <= after
+                    || page.entries.last().map(|e| &e.name) != page.next.as_ref())
+            {
+                return Err("星巡目录分页游标无效".into());
+            }
+            for entry in page.entries {
+                if valid_name(&entry.name) && visit(entry).is_break() {
+                    return Ok(());
+                }
+            }
+            after = page.next;
+            if after.is_none() {
+                return Ok(());
+            }
+        }
+    }
+
     pub fn list(
         &self,
         dir: &str,
         recursive: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Listing, String> {
-        if !dir.is_empty() && !dir.split('/').all(valid_name) {
-            return Err("请选择服务器工作目录内的文件夹".into());
-        }
         let mut result = Listing::default();
         let mut pending = vec![dir.to_owned()];
         while let Some(dir) = pending.pop() {
-            let mut after = None;
-            loop {
-                if cancelled() {
-                    return Err("已取消".into());
-                }
-                let page: Page = self.call(json!({
-                    "op": "page", "path": if dir.is_empty() { "." } else { &dir },
-                    "hide_hidden": true, "after": after
-                }))?;
-                if cancelled() {
-                    return Err("已取消".into());
-                }
-                if page.next.is_some()
-                    && (page.next <= after
-                        || page.entries.last().map(|e| &e.name) != page.next.as_ref())
-                {
-                    return Err("星巡目录分页游标无效".into());
-                }
-                for Entry { name, kind, bytes } in page.entries {
-                    if !valid_name(&name) {
-                        continue;
-                    }
-                    let path = if dir.is_empty() {
-                        name
-                    } else {
-                        format!("{dir}/{name}")
-                    };
-                    match kind.as_str() {
-                        "dir" => {
-                            if recursive {
-                                pending.push(path.clone());
-                            }
-                            result.folders.push(path);
+            self.visit_dir(&dir, cancelled, |Entry { name, kind, bytes }| {
+                match kind.as_str() {
+                    "dir" => {
+                        let path = join(&dir, &name);
+                        if recursive {
+                            pending.push(path.clone());
                         }
-                        "file" if bytes.is_some_and(|n| n > 0) && extension(&path).is_some() => {
-                            result.songs.push(path)
-                        }
-                        _ => {}
+                        result.folders.push(path);
                     }
+                    "file" if bytes.is_some_and(|n| n > 0) && extension(&name).is_some() => {
+                        result.songs.push(join(&dir, &name))
+                    }
+                    _ => {}
                 }
-                after = page.next;
-                if after.is_none() {
-                    break;
-                }
-            }
+                Continue(())
+            })?;
         }
         result.folders.sort_unstable();
         result.songs.sort_unstable();
         Ok(result)
+    }
+
+    /// 只在曲目所在目录中匹配，选定文件后再读取内容。
+    pub fn lyrics(
+        &self,
+        track: &Track,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<lyrics::Line>, String> {
+        let path = track.path.to_str().ok_or("远程曲目路径无效")?;
+        audio_extension(path)?;
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let exact = track.path.with_extension("lrc");
+        let mut candidates = Vec::new();
+        self.visit_dir(dir, cancelled, |entry| {
+            if entry.is_lyric() {
+                let matched = exact
+                    .file_name()
+                    .is_some_and(|name| name == entry.name.as_str());
+                candidates.push(entry.name);
+                if matched {
+                    return Break(());
+                }
+            }
+            Continue(())
+        })?;
+        let Some(name) = lyrics::best_sidecar(track, candidates.iter().map(String::as_str)) else {
+            return Ok(vec![]);
+        };
+        if cancelled() {
+            return Err("已取消".into());
+        }
+        // 歌词上限小于单个 range，目录读取后文件仍有可能变化。
+        let chunk: Chunk =
+            self.call(json!({"op": "range", "path": join(dir, name), "offset": 0}))?;
+        if cancelled() {
+            return Err("已取消".into());
+        }
+        if chunk.total == 0 || chunk.total > lyrics::MAX_BYTES as u64 {
+            return Ok(vec![]);
+        }
+        Ok(lyrics::decode(&chunk.decode(0, &mut None)?))
     }
 
     pub fn download_in(
@@ -272,10 +349,7 @@ impl Client {
         dir: &std::path::Path,
         progress: &dyn Fn(u64, u64) -> bool,
     ) -> Result<NamedTempFile, String> {
-        if !path.split('/').all(valid_name) {
-            return Err("远程曲目路径无效".into());
-        }
-        let ext = extension(path).ok_or("不支持该远程音频格式")?;
+        let ext = audio_extension(path)?;
         let mut file = tempfile::Builder::new()
             .suffix(&format!(".{ext}"))
             .tempfile_in(dir)
@@ -351,6 +425,35 @@ mod tests {
         assert_eq!(extension("目录/测试.FLAC"), Some("FLAC"));
         assert_eq!(extension("目录.mp3/测试"), None);
         assert_eq!(extension("测试.mp3.zip"), None);
+        for path in [
+            "../测试.wav",
+            "目录/../测试.wav",
+            "/测试.wav",
+            "a//b.wav",
+            "其他.lrc",
+        ] {
+            assert!(audio_extension(path).is_err());
+        }
+    }
+
+    #[test]
+    fn lyrics_only_consider_small_regular_lrc_files() {
+        let mut entry = Entry {
+            name: "测试.LrC".into(),
+            kind: "file".into(),
+            bytes: Some(lyrics::MAX_BYTES as u64),
+        };
+        assert!(entry.is_lyric());
+        for size in [None, Some(0), Some(lyrics::MAX_BYTES as u64 + 1)] {
+            entry.bytes = size;
+            assert!(!entry.is_lyric());
+        }
+        entry.bytes = Some(8);
+        entry.kind = "other".into();
+        assert!(!entry.is_lyric());
+        entry.kind = "file".into();
+        entry.name = "测试.lrc.bak".into();
+        assert!(!entry.is_lyric());
     }
 
     #[test]

@@ -671,7 +671,7 @@ dialog {
   text-align: center;
 }
 .now .art {
-  height: min(21vh, 170px);
+  height: clamp(80px, 33vh - 100px, 150px);
   margin: 0 auto 12px;
   border-radius: 12px;
 }
@@ -683,10 +683,10 @@ dialog {
 #lines {
   text-align: center;
   color: var(--faded);
-  padding: 20px 0;
+  padding: 6px 0;
 }
-#lines button,
-#lines p {
+#lines > button,
+#lines > p {
   width: 100%;
   padding: 10px 8px;
   line-height: 1.6;
@@ -695,6 +695,36 @@ dialog {
 }
 #lines .on {
   font-weight: 660;
+}
+#lyricSource {
+  margin-left: 7px;
+}
+#lyricActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  color: var(--faded);
+  font-size: 13px;
+  padding: 13px 0 0;
+  margin-top: 8px;
+  border-top: 1px solid var(--edge);
+}
+.lyric-empty {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 14px;
+}
+.lyric-empty .pill {
+  margin-top: 5px;
+  color: var(--active);
+  background: var(--tint);
+  border-color: transparent;
 }
 #popup {
   padding: 5px;
@@ -789,6 +819,42 @@ dialog form input:focus {
 .pref .ell,
 .crumb button {
   font-size: 14px;
+}
+.lyric-pref {
+  cursor: pointer;
+  gap: 22px;
+}
+.lyric-pref small {
+  display: block;
+  line-height: 1.6;
+  margin-top: 5px;
+}
+.lyric-pref input {
+  appearance: none;
+  flex: 0 0 38px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--line);
+  cursor: pointer;
+}
+.lyric-pref input::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+}
+.lyric-pref input:checked {
+  background: var(--green);
+}
+.lyric-pref input:checked::before {
+  transform: translateX(16px);
+}
+.lyric-pref input:focus-visible {
+  outline: 2px solid var(--active);
+  outline-offset: 3px;
 }
 .crumb {
   display: flex;

@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod controller;
+mod song_lyrics;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use controller::Input;
@@ -162,6 +163,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::UserEvent(Ui::Command(cmd)) => match cmd["cmd"].as_str() {
                 Some("dragWindow") => {
                     let _ = window.drag_window();
+                }
+                Some("linkLyrics") => {
+                    if let Some(id) = cmd["id"].as_u64()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_parent(&window)
+                            .set_title("关联歌词")
+                            .add_filter("LRC 歌词", &["lrc"])
+                            .pick_file()
+                    {
+                        let _ = player.send(Input::LinkLyrics(id, path));
+                    }
                 }
                 Some("pick") => {
                     let dialog = rfd::FileDialog::new().set_parent(&window);

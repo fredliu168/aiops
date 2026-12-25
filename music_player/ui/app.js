@@ -350,8 +350,11 @@ function settings() {
     `<div class="pref"><span>外观</span><button class="pill" data-action="dark">${icon(lib.dark ? "sun" : "moon")}切换到${lib.dark ? "浅" : "深"}色</button></div>
     <div class="pref"><span class="label">AIOps 服务器<small>${connected ? esc(lib.server) : "未连接"}</small></span>
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
-    <p>空格键播放或暂停，左右方向键快退或快进 5 秒。将同名 LRC 文件放在本地歌曲旁，点击「词」查看歌词。</p>`,
+    <label class="pref lyric-pref"><span>自动联网匹配歌词<small>同目录和歌曲内都没有歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
+    <input type="checkbox" id="onlineLyrics" role="switch" ${lib.online_lyrics ? "checked" : ""}></label>
+    <p>空格键播放或暂停，左右方向键快退或快进 5 秒。点击「词」查看歌词或关联 LRC 文件。</p>`,
   );
+  $("onlineLyrics").onchange = (e) => send("onlineLyrics", { enabled: e.target.checked });
 }
 let listing, pending;
 function connect(url = lib.server) {
@@ -447,7 +450,7 @@ function renderDrawer() {
   const queue = mode === "queue";
   const { current, ids } = lib.queue;
   const t = byId.get(current);
-  drawer.innerHTML = `<div class="frame-head"><h3>${queue ? `播放队列 <small>${ids.length} 首</small>` : "歌词"}</h3>
+  drawer.innerHTML = `<div class="frame-head"><h3>${queue ? `播放队列 <small>${ids.length} 首</small>` : '歌词 <small id="lyricSource"></small>'}</h3>
   <button class="plain end" data-action="closeDrawer" title="收起">${icon("x")}</button></div>
   ${
     queue
@@ -462,12 +465,14 @@ function renderDrawer() {
             })
             .join("") || "<p>队列为空</p>"
         }</div>`
-      : `<div class="now">${art(t)}<h2>${esc(t?.title || "未选择歌曲")}</h2><p>${esc(t?.artist || "")}</p></div><div id="lines" class="scroll"></div>`
+      : `<div class="now">${art(t)}<h2 class="ell">${esc(t?.title || "未选择歌曲")}</h2><p class="ell">${esc(t?.artist || "")}</p></div>
+      <div id="lines" class="scroll"></div><div id="lyricActions" hidden></div>`
   }`;
+  lines = [];
+  activeLine = -1;
+  lyricId = queue ? null : current;
   if (!queue && t) {
-    lines = [];
-    activeLine = -1;
-    lyricId = current;
+    findingLyrics(current);
     send("lyrics", { id: current });
   }
 }
@@ -484,17 +489,52 @@ function highlight() {
     area.children[i].scrollIntoView({ block: "center", behavior: "smooth" });
   }
 }
+const lyricSources = {
+  manual: "手动关联",
+  local: "本地 LRC",
+  remote: "AIOps LRC",
+  embedded: "内嵌歌词",
+  online: "LRCLIB",
+};
+function findingLyrics(id) {
+  if (drawer.hidden || id !== lyricId || !$("lines")) return;
+  lines = [];
+  activeLine = -1;
+  $("lyricActions").hidden = true;
+  $("lyricSource").textContent = "";
+  $("lines").innerHTML = "<p>正在匹配歌词…</p>";
+}
 function showLyrics(msg) {
-  if (msg.id !== lyricId || !$("lines")) return;
+  if (drawer.hidden || msg.id !== lyricId || !$("lines")) return;
   lines = msg.lines;
-  $("lines").innerHTML =
-    lines
-      .map((line) =>
-        line.time == null
-          ? `<p>${esc(line.text)}</p>`
-          : `<button data-action="line" data-seconds="${line.time}">${esc(line.text)}</button>`,
-      )
-      .join("") || "<p>暂无歌词</p>";
+  const demo = byId.get(lyricId)?.source === "demo";
+  const manual = msg.source === "manual";
+  const format = lines[0]?.time == null ? "纯文本" : "逐行同步";
+  $("lyricSource").textContent = lines.length
+    ? `${lyricSources[msg.source]} · ${msg.message || format}`
+    : "";
+  const actions = $("lyricActions");
+  actions.hidden = false;
+  actions.innerHTML = `
+    ${
+      manual
+        ? '<button data-action="unlinkLyrics">恢复自动匹配</button>'
+        : demo
+          ? ""
+          : '<button data-action="refreshLyrics">重新匹配</button>'
+    }
+    <button data-action="linkLyrics">${manual ? "更换" : "关联"} LRC</button>`;
+  const offer = !demo && !lib.online_lyrics && !status.loading;
+  $("lines").innerHTML = lines.length
+    ? lines
+        .map((line) =>
+          line.time == null
+            ? `<p>${esc(line.text)}</p>`
+            : `<button data-action="line" data-seconds="${line.time}">${esc(line.text)}</button>`,
+        )
+        .join("")
+    : `<div class="lyric-empty">${esc(msg.message || "暂无歌词")}
+      ${offer ? '<button class="pill" data-action="enableLyrics">开启自动联网匹配</button><small>仅向 LRCLIB 发送歌名和歌手</small>' : ""}</div>`;
   activeLine = -1;
   highlight();
 }
@@ -591,6 +631,14 @@ function activate(el) {
         renderDrawer();
         observeArt();
       }
+      break;
+    case "enableLyrics":
+      send("onlineLyrics", { enabled: true });
+      break;
+    case "linkLyrics":
+    case "unlinkLyrics":
+    case "refreshLyrics":
+      send(action, { id: lyricId });
       break;
     case "line":
       send("seek", { seconds: +el.dataset.seconds });
@@ -726,6 +774,9 @@ window.receive = (msg) => {
       covers.set(msg.id, msg.data);
       if (covers.size > 128) covers.delete(covers.keys().next().value);
       if (msg.data) all(`[data-cover="${msg.id}"]`).forEach((el) => paintCover(el, msg.data));
+      break;
+    case "findingLyrics":
+      findingLyrics(msg.id);
       break;
     case "lyrics":
       showLyrics(msg);

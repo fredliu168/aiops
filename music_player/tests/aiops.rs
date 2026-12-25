@@ -6,7 +6,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
-use xingxun_music::{media, remote::Client};
+use xingxun_music::{lyrics, media, remote::Client};
 
 struct Server(Child);
 impl Drop for Server {
@@ -27,9 +27,12 @@ fn read_music_from_aiops() {
     fs::create_dir_all(root.join("专辑")).unwrap();
     for n in 0..105 {
         fs::write(root.join(format!("file-{n}.txt")), []).unwrap();
+        fs::write(root.join(format!("专辑/file-{n}.txt")), []).unwrap();
     }
     fs::write(root.join(".隐藏.mp3"), [1]).unwrap();
     fs::write(root.join("empty.wav"), []).unwrap();
+    fs::write(root.join("无声 - 测试.lrc"), "父目录占位").unwrap();
+    fs::write(root.join("专辑/无关.lrc"), "其他文件占位").unwrap();
     let name = "专辑/无声 - 测试.wav";
     // A mono 16-bit PCM file crossing the server's 4 MiB boundary.
     let n: u32 = 4 * 1024 * 1024 + 1024;
@@ -75,6 +78,28 @@ fn read_music_from_aiops() {
         .unwrap();
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     assert_eq!(fs::read(file.path()).unwrap(), wav);
-    let track = media::read_track(file.path().into()).unwrap();
+    let track = media::read_track_as(file.path(), name.as_ref()).unwrap();
     assert!(track.duration > 260.0);
+
+    assert!(client.lyrics(&track, &|| false).unwrap().is_empty());
+    assert_eq!(client.lyrics(&track, &|| true).unwrap_err(), "已取消");
+
+    // 超出上限的同名文件不应被下载，也不应阻碍查找其他候选。
+    let sidecar = root.join("专辑/无声 - 测试.lrc");
+    fs::File::create(&sidecar)
+        .unwrap()
+        .set_len(lyrics::MAX_BYTES as u64 + 1)
+        .unwrap();
+    fs::write(root.join("专辑/测试.LRC"), "[00:01.50]标题匹配占位").unwrap();
+    let lines = client.lyrics(&track, &|| false).unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].time, Some(1.5));
+    assert_eq!(lines[0].text, "标题匹配占位");
+
+    fs::write(sidecar, "[00:02.25]精确匹配占位").unwrap();
+    let lines = client.lyrics(&track, &|| false).unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].time, Some(2.25));
+    assert_eq!(lines[0].text, "精确匹配占位");
+    assert_eq!(client.list("专辑", false, &|| false).unwrap().songs, [name]);
 }
