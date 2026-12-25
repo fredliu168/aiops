@@ -43,6 +43,11 @@ pub struct FolderPaths {
 #[serde(default)]
 pub struct Library {
     pub songs: Vec<Song>,
+    /// 仅全目录导入时记录。单独导入的歌曲只在刷新时查找同级文件。
+    pub local_folders: Vec<PathBuf>,
+    /// 手动移出的歌曲不随刷新回到曲库，显式添加可恢复。
+    #[serde(skip_serializing_if = "HashSet::is_empty")]
+    pub excluded_local: HashSet<PathBuf>,
     pub favorites: Vec<u64>,
     pub recent: Vec<u64>,
     pub lists: Vec<Playlist>,
@@ -60,6 +65,8 @@ impl Default for Library {
     fn default() -> Self {
         let mut library = Self {
             songs: Vec::new(),
+            local_folders: Vec::new(),
+            excluded_local: HashSet::new(),
             favorites: Vec::new(),
             recent: Vec::new(),
             lists: Vec::new(),
@@ -125,6 +132,9 @@ impl Library {
     }
 
     pub fn add(&mut self, track: Track, source: Source, server: &str) -> u64 {
+        if source == Source::Local {
+            self.excluded_local.remove(&track.path);
+        }
         let id = self.next_id;
         self.next_id += 1;
         self.songs.push(Song {
@@ -157,6 +167,11 @@ impl Library {
     }
 
     pub fn remove(&mut self, id: u64) {
+        if let Some(song) = self.song(id)
+            && song.source == Source::Local
+        {
+            self.excluded_local.insert(song.track.path.clone());
+        }
         self.songs.retain(|s| s.id != id);
         self.recent.retain(|&i| i != id);
         self.favorites.retain(|&i| i != id);

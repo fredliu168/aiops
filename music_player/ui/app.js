@@ -44,6 +44,7 @@ const covers = new Map();
 const requested = new Set();
 let folderStatus = {};
 let coverRevision;
+let refreshingLocal = false;
 const logoNames = ["morning", "night"];
 all(".feature img").forEach((img, i) =>
   document.documentElement.style.setProperty("--" + logoNames[i], `url(${img.src})`),
@@ -166,6 +167,16 @@ function render() {
   if (!drawer.hidden) renderDrawer();
   observeArt();
 }
+function renderLocalRefresh() {
+  const button = $("refreshLocal");
+  if (!button) return;
+  const hasSources = lib.local_folders?.length || visible.length;
+  button.dataset.action = hasSources ? "refreshLocal" : "folder";
+  button.title = hasSources ? "扫描已添加的文件夹和本地歌曲所在目录" : "选择要扫描的本地音乐文件夹";
+  button.disabled = refreshingLocal;
+  button.classList.toggle("loading", refreshingLocal);
+  button.innerHTML = icon("refresh") + (refreshingLocal ? "刷新中" : "刷新");
+}
 function renderMusic() {
   visible = libraryRows();
   const searching = !!search.value.trim(),
@@ -185,7 +196,9 @@ function renderMusic() {
   $("toolbar").innerHTML = `<h2>${home ? "全部歌曲" : `<small>${visible.length} 首</small>`}</h2>
   <button class="pill primary" data-action="playAll" ${visible.length ? "" : "disabled"}>${icon("player-play-fill")}播放全部</button>
   ${list && !searching ? '<button class="plain" title="删除歌单" data-action="deleteList">' + icon("trash") + "</button>" : ""}
-  <button class="pill end" data-action="${view === "remote" && !searching ? "server" : "add"}">${icon("plus")}${addLabel}</button>`;
+  <button class="pill end" data-action="${view === "remote" && !searching ? "server" : "add"}">${icon("plus")}${addLabel}</button>
+  ${view === "local" && !searching ? '<button class="pill" id="refreshLocal"></button>' : ""}`;
+  renderLocalRefresh();
   if (!visible.length) {
     const hint = searching
       ? "没有匹配的歌曲，试试歌手或专辑名"
@@ -921,9 +934,19 @@ window.receive = (msg) => {
           `<p>${esc(msg.text)}</p><div class="actions"><button class="pill" data-action="disconnect">断开连接</button><button class="pill primary" data-action="server">返回工作目录</button></div>`,
         );
       break;
+    case "localRefresh":
+      refreshingLocal = msg.busy;
+      renderLocalRefresh();
+      if (!refreshingLocal) {
+        const result = msg.count ? `新增 ${msg.count} 首本地歌曲` : "暂无新增歌曲";
+        toast(result + (msg.failed ? `，有 ${msg.failed} 项无法读取` : ""));
+      }
+      break;
     case "imported":
       showPage(msg.source);
-      toast(msg.count ? `已添加 ${msg.count} 首歌曲` : "没有新歌曲，已跳过重复或不支持的文件");
+      if (msg.count) toast(`已添加 ${msg.count} 首歌曲`);
+      else if (msg.foldersAdded) toast("已记住文件夹，添加新歌后点击「刷新」");
+      else toast("没有新歌曲，已跳过重复或不支持的文件");
       break;
     case "toast":
       toast(msg.text);

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -29,6 +29,7 @@ pub struct Track {
 #[derive(Default)]
 pub struct Scan {
     pub tracks: Vec<Track>,
+    pub folders: Vec<PathBuf>,
     pub skipped: usize,
     pub failed: usize,
 }
@@ -47,28 +48,88 @@ fn is_audio_path(path: &Path) -> bool {
 pub fn scan(paths: Vec<PathBuf>, mut existing: HashSet<PathBuf>) -> Scan {
     let mut result = Scan::default();
     for root in paths {
-        for entry in WalkDir::new(root).sort_by_file_name() {
+        if root.is_dir()
+            && let Ok(path) = root.canonicalize()
+            && path.to_str().is_some()
+            && path.read_dir().is_ok()
+        {
+            // 即使暂时没有可播放的音乐，也记住用户明确选择的目录。
+            result.folders.push(path);
+        }
+        result.visit(WalkDir::new(root).sort_by_file_name(), &mut existing);
+    }
+    result
+}
+
+/// 手动添加的目录递归查找，单曲及旧版曲库仅查同级文件。移出的歌曲不扩展扫描范围。
+pub fn refresh(
+    folders: Vec<PathBuf>,
+    mut existing: HashSet<PathBuf>,
+    excluded: HashSet<PathBuf>,
+) -> Scan {
+    let recursive: BTreeSet<_> = folders.into_iter().collect();
+    let parents: BTreeSet<_> = existing
+        .iter()
+        .filter_map(|path| path.parent().map(Path::to_owned))
+        .collect();
+    existing.extend(excluded);
+    let mut result = Scan::default();
+    for root in recursive.union(&parents) {
+        if root.ancestors().skip(1).any(|dir| recursive.contains(dir)) {
+            continue;
+        }
+        // 已保存的根目录都是规范化绝对路径，不跟随之后替换的符号链接。
+        if !root.is_dir() || root.canonicalize().as_ref().ok() != Some(root) {
+            result.failed += 1;
+            continue;
+        }
+        let mut walker = WalkDir::new(root);
+        if !recursive.contains(root) {
+            walker = walker.max_depth(1);
+        }
+        let entries = walker
+            .follow_root_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| {
+                e.depth() == 0 || !e.file_name().as_encoded_bytes().starts_with(b".")
+            });
+        result.visit(entries, &mut existing);
+    }
+    result
+}
+
+impl Scan {
+    fn visit(
+        &mut self,
+        entries: impl IntoIterator<Item = walkdir::Result<walkdir::DirEntry>>,
+        existing: &mut HashSet<PathBuf>,
+    ) {
+        for entry in entries {
             let Ok(entry) = entry else {
-                result.failed += 1;
+                self.failed += 1;
                 continue;
             };
             if !entry.file_type().is_file() || !is_audio_path(entry.path()) {
                 continue;
             }
+            if existing.contains(entry.path()) {
+                self.skipped += 1;
+                continue;
+            }
             let Ok(path) = entry.path().canonicalize() else {
-                result.failed += 1;
+                self.failed += 1;
                 continue;
             };
             if !existing.insert(path.clone()) {
-                result.skipped += 1;
+                self.skipped += 1;
             } else if let Some(track) = read_track(path) {
-                result.tracks.push(track);
+                self.tracks.push(track);
             } else {
-                result.failed += 1;
+                self.failed += 1;
             }
         }
     }
-    result
 }
 
 pub fn read_track(path: PathBuf) -> Option<Track> {
@@ -384,6 +445,86 @@ mod tests {
         assert_eq!(song.artist, "歌手");
         assert_eq!(song.album, "未知专辑");
         assert_eq!(song.duration, 1.0);
+    }
+
+    #[test]
+    fn refresh_remembers_empty_folders_and_only_walks_overlapping_roots_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let album = root.join("专辑");
+        fs::create_dir(&album).unwrap();
+        let missing = root.join("已移除的音乐目录");
+        let initial = scan(vec![album.clone(), root.clone(), missing], HashSet::new());
+        assert_eq!(initial.folders, [album.clone(), root.clone()]);
+        assert_eq!(initial.failed, 1);
+        assert!(initial.tracks.is_empty());
+
+        let song = album.join("新曲.WAV");
+        silence(&song);
+        fs::write(album.join("bad.mp3"), b"bad").unwrap();
+        fs::create_dir(root.join(".cache")).unwrap();
+        silence(&root.join(".cache/隐藏目录.wav"));
+        silence(&root.join(".隐藏歌曲.wav"));
+        let first = refresh(initial.folders.clone(), HashSet::new(), HashSet::new());
+        assert_eq!(first.failed, 1);
+        assert_eq!(first.skipped, 0);
+        assert_eq!(first.tracks.len(), 1);
+        assert_eq!(first.tracks[0].path, song);
+
+        fs::write(&song, b"bad").unwrap();
+        let again = refresh(initial.folders, HashSet::from([song]), HashSet::new());
+        assert!(again.tracks.is_empty());
+        assert_eq!(again.skipped, 1);
+        assert_eq!(again.failed, 1);
+    }
+
+    #[test]
+    fn refresh_individual_files_only_adds_siblings_and_respects_removals() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let first = root.join("旧曲.wav");
+        let removed = root.join("已移出.wav");
+        let sibling = root.join("新曲.wav");
+        for path in [&first, &removed, &sibling] {
+            silence(path);
+        }
+        let initial = scan(vec![first.clone()], HashSet::new());
+        assert!(initial.folders.is_empty());
+        let sub = root.join("其他目录");
+        fs::create_dir(&sub).unwrap();
+        silence(&sub.join("其他.wav"));
+        let result = refresh(
+            initial.folders,
+            HashSet::from([first]),
+            HashSet::from([removed, sub.join("已移出.wav")]),
+        );
+        assert_eq!(result.tracks.len(), 1);
+        assert_eq!(result.tracks[0].path, sibling);
+        assert_eq!(result.skipped, 2);
+        assert_eq!(result.failed, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_skips_missing_directories_and_symlinks() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let music = root.join("音乐");
+        fs::create_dir(&music).unwrap();
+        let song = root.join("其他.wav");
+        silence(&song);
+        symlink(&song, music.join("链接.wav")).unwrap();
+        symlink(&root, music.join("链接目录")).unwrap();
+        let replaced = root.join("替换目录");
+        symlink(&root, &replaced).unwrap();
+        let result = refresh(
+            vec![music, replaced, root.join("缺失目录")],
+            HashSet::new(),
+            HashSet::new(),
+        );
+        assert!(result.tracks.is_empty());
+        assert_eq!(result.failed, 2);
     }
 
     #[test]

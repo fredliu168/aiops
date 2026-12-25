@@ -36,7 +36,7 @@ type Token = Weak<()>;
 type Download = Result<(NamedTempFile, Option<Track>), String>;
 
 enum Work {
-    Imported(Scan),
+    LocalScan { scan: Scan, refresh: bool },
     Indexed(Scanned),
     Cover(song_cover::Response),
     Lyrics(Token, Found),
@@ -62,6 +62,7 @@ enum State {
 struct Controller {
     emit: Box<dyn Fn(Value)>,
     library: Library,
+    refreshing_local: bool,
     indexes: Indexes,
     path: Option<PathBuf>,
     save_at: Option<Instant>,
@@ -99,6 +100,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
         let mut app = Controller {
             emit: Box::new(emit),
             library,
+            refreshing_local: false,
             indexes: Indexes::default(),
             path,
             save_at: None,
@@ -331,6 +333,7 @@ impl Controller {
                     self.status();
                 }
             }
+            "refreshLocal" => self.refresh_local(),
             "clearAssetFolder" => {
                 self.set_folder(Kind::parse(&cmd).ok_or("请选择文件夹类型")?, None);
             }
@@ -423,7 +426,7 @@ impl Controller {
                     .map(str::to_owned)
                     .collect();
                 let count = self.library.add_remote(server, paths);
-                self.imported(Source::Remote, count);
+                self.imported(Source::Remote, count, 0);
             }
             _ => return Err("无法识别此操作".into()),
         }
@@ -434,13 +437,73 @@ impl Controller {
         let known = self.library.paths(Source::Local, "");
         let work = self.work.clone();
         thread::spawn(move || {
-            let _ = work.send(Work::Imported(media::scan(paths, known)));
+            let _ = work.send(Work::LocalScan {
+                scan: media::scan(paths, known),
+                refresh: false,
+            });
         });
     }
 
-    fn imported(&mut self, source: Source, count: usize) {
+    fn refresh_local(&mut self) {
+        if self.refreshing_local {
+            return;
+        }
+        self.refreshing_local = true;
+        (self.emit)(json!({"event":"localRefresh","busy":true}));
+        let folders = self.library.local_folders.clone();
+        let known = self.library.paths(Source::Local, "");
+        let excluded = self.library.excluded_local.clone();
+        let work = self.work.clone();
+        thread::spawn(move || {
+            let _ = work.send(Work::LocalScan {
+                scan: media::refresh(folders, known, excluded),
+                refresh: true,
+            });
+        });
+    }
+
+    fn finish_local_scan(&mut self, scan: Scan, refresh: bool) {
+        // 扫描期间还可能拖入其他文件或手动移除歌曲，以当前曲库为准。
+        let mut paths = self.library.paths(Source::Local, "");
+        let mut count = 0;
+        for track in scan.tracks {
+            if refresh && self.library.excluded_local.contains(&track.path) {
+                continue;
+            }
+            if paths.insert(track.path.clone()) {
+                self.library.add(track, Source::Local, "");
+                count += 1;
+            }
+        }
+        if refresh {
+            self.refreshing_local = false;
+            if count > 0 {
+                self.changed();
+            }
+            (self.emit)(json!({
+                "event":"localRefresh","busy":false,"count":count,"failed":scan.failed
+            }));
+        } else {
+            let folders = &mut self.library.local_folders;
+            let before = folders.len();
+            for folder in scan.folders {
+                if !folders.contains(&folder) {
+                    folders.push(folder);
+                }
+            }
+            let added = folders.len() - before;
+            self.imported(Source::Local, count, added);
+            if scan.failed > 0 {
+                self.toast(format!("有 {} 个文件无法读取或格式不受支持", scan.failed));
+            }
+        }
+    }
+
+    fn imported(&mut self, source: Source, count: usize, folders_added: usize) {
         self.changed();
-        (self.emit)(json!({"event":"imported","source":source,"count":count}));
+        (self.emit)(json!({
+            "event":"imported","source":source,"count":count,"foldersAdded":folders_added
+        }));
     }
 
     fn stop(&mut self) {
@@ -774,21 +837,7 @@ impl Controller {
                     self.find_lyrics(id);
                 }
             }
-            Work::Imported(scan) => {
-                let mut paths = self.library.paths(Source::Local, "");
-                let mut count = 0;
-                for track in scan.tracks {
-                    // 拖入多批文件时，另一批扫描可能刚把同一路径加入曲库。
-                    if paths.insert(track.path.clone()) {
-                        self.library.add(track, Source::Local, "");
-                        count += 1;
-                    }
-                }
-                self.imported(Source::Local, count);
-                if scan.failed > 0 {
-                    self.toast(format!("有 {} 个文件无法读取或格式不受支持", scan.failed));
-                }
-            }
+            Work::LocalScan { scan, refresh } => self.finish_local_scan(scan, refresh),
             Work::Listing(token, dir, recursive, result) if token.strong_count() != 0 => {
                 self.browsing = None;
                 match result {
@@ -918,10 +967,97 @@ mod tests {
             }
         }
 
+        fn refresh(&self) -> Value {
+            self.cmd(json!({"cmd":"refreshLocal"}));
+            assert_eq!(self.event("localRefresh")["busy"], true);
+            let result = self.event("localRefresh");
+            assert_eq!(result["busy"], false);
+            result
+        }
+
         fn close(self) {
             self.tx.send(Input::Shutdown).unwrap();
             self.event("closed");
         }
+    }
+
+    #[test]
+    fn legacy_library_refresh_preserves_playback_and_only_uses_local_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let path = dir.join("library.json");
+        let old = dir.join("已有.mp3");
+        let remote = dir.join("服务器");
+        fs::create_dir(&remote).unwrap();
+        fs::copy(demo(1).unwrap().path(), &old).unwrap();
+        fs::copy(&old, remote.join("远程目录的歌.mp3")).unwrap();
+        let mut lib = Library::default();
+        let id = lib.add(media::read_track(old.clone()).unwrap(), Source::Local, "");
+        lib.add_remote(
+            "https://example.org",
+            vec![remote.join("远程.mp3").to_string_lossy().into_owned()],
+        );
+        lib.queue.replace(vec![id, 1], id);
+        lib.favorites.push(id);
+        lib.played(id);
+        lib.new_list("我的歌单", Some(id)).unwrap();
+        let mut legacy = json!(lib);
+        legacy.as_object_mut().unwrap().remove("local_folders");
+        fs::write(&path, legacy.to_string()).unwrap();
+
+        let new = dir.join("新增.mp3");
+        fs::rename(&old, &new).unwrap();
+        let session = Session::new(&path);
+        let result = session.refresh();
+        assert_eq!(result["count"], 1);
+        assert_eq!(result["failed"], 0);
+        assert_eq!(session.refresh()["count"], 0);
+        session.close();
+        let lib = Library::load(&path).unwrap();
+        assert_eq!(lib.paths(Source::Local, ""), HashSet::from([old, new]));
+        assert_eq!(lib.queue.current, Some(id));
+        assert_eq!(lib.queue.ids, [id, 1]);
+        assert_eq!(lib.favorites, [id]);
+        assert_eq!(lib.recent, [id]);
+        assert_eq!(lib.lists[0].ids, [id]);
+        assert!(lib.local_folders.is_empty());
+    }
+
+    #[test]
+    fn empty_folder_refresh_survives_restart_and_respects_manual_removal() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("library.json");
+        let root = temp.path().join("音乐");
+        fs::create_dir(&root).unwrap();
+        let session = Session::new(&path);
+        for expected in [1, 0] {
+            session.tx.send(Input::Import(vec![root.clone()])).unwrap();
+            let imported = session.event("imported");
+            assert_eq!(imported["count"], 0);
+            assert_eq!(imported["foldersAdded"], expected);
+        }
+        session.close();
+        let album = root.join("新专辑");
+        fs::create_dir(&album).unwrap();
+        let song = album.join("新歌.mp3");
+        fs::copy(demo(1).unwrap().path(), &song).unwrap();
+        fs::write(album.join("坏文件.mp3"), "invalid").unwrap();
+        let session = Session::new(&path);
+        let result = session.refresh();
+        assert_eq!(result["count"], 1);
+        assert_eq!(result["failed"], 1);
+        session.cmd(json!({"cmd":"remove","id":3}));
+        session.close();
+
+        let session = Session::new(&path);
+        assert_eq!(session.refresh()["count"], 0);
+        session.tx.send(Input::Import(vec![song])).unwrap();
+        assert_eq!(session.event("imported")["count"], 1);
+        session.close();
+        let lib = Library::load(&path).unwrap();
+        assert!(lib.excluded_local.is_empty());
+        assert_eq!(lib.local_folders, [root.canonicalize().unwrap()]);
+        assert_eq!(lib.paths(Source::Local, "").len(), 1);
     }
 
     #[test]
