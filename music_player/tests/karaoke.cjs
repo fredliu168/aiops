@@ -29,6 +29,13 @@ function element() {
 }
 const karaoke = runInNewContext(script + "\nkaraoke", { document: { createElement: element } });
 
+test("按实际拍点短暂点亮，支持变速、暂停后的回退和间奏", () => {
+  const beats = [0.5, 1, 1.48, 1.93, 8.4];
+  for (const time of [0.5, 1.52, 1.93, 8.4, 1.03]) assert.ok(karaoke.onBeat(beats, time));
+  for (const time of [0.49, 0.75, 1.4, 2.1, 8.39, 8.7]) assert.ok(!karaoke.onBeat(beats, time));
+  assert.ok(!karaoke.onBeat([], 0));
+});
+
 test("同步两处逐字进度，保留留白，支持回退和减少动态效果", () => {
   const rows = [element(), element()];
   const line = {

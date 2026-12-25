@@ -33,6 +33,17 @@ const karaoke = (() => {
   function usesBeats(line, units) {
     return !!line?.beats?.length && line.beats.length === (units ?? split(line.text)).length + 1;
   }
+  // 整曲拍点与行内字词时间相互独立。按当前播放位置查找，跳转后无需重置计时器。
+  function onBeat(beats, time) {
+    let lo = 0,
+      hi = beats.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (beats[mid] <= time) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && time - beats[lo - 1] < 0.11;
+  }
   function timing(line, next, duration) {
     if (line.time == null || !line.text || line.text.length > 2048) return [];
     const last = next > line.time ? next : duration > line.time ? duration : Infinity;
@@ -101,5 +112,5 @@ const karaoke = (() => {
       for (const node of part.nodes) node.style.setProperty("--lit", fill + "%");
     }
   }
-  return { timing, usesBeats, mount, paint, clear };
+  return { timing, usesBeats, onBeat, mount, paint, clear };
 })();

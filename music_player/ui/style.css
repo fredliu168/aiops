@@ -1074,7 +1074,8 @@ p.loading {
 #recordLines .karaoke {
   --unlit: var(--lyric-ink, #594639);
 }
-#lyricMode {
+#lyricMode,
+.analysis {
   border: 1px solid currentColor;
   padding: 0.14em 0.55em;
   border-radius: 1em;
@@ -1083,7 +1084,8 @@ p.loading {
   color: var(--faded);
   flex: none;
 }
-#lyricMode:hover {
+#lyricMode:hover,
+.analysis:hover {
   color: var(--active);
 }
 .record-credit {
@@ -1091,6 +1093,79 @@ p.loading {
   align-items: center;
   gap: 12px;
 }
-.record-credit #lyricMode {
+.record-credit button {
   margin-top: 0.46em;
+}
+.analysis {
+  gap: 0.4em;
+  font-variant-numeric: tabular-nums;
+}
+.analysis svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+.analysis.has-tempo::before {
+  content: "";
+  border-radius: 50%;
+  width: 0.52em;
+  height: 0.52em;
+  background: var(--active);
+  opacity: 0.5;
+  transition: opacity 0.18s, transform 0.18s;
+}
+.on-beat .analysis.has-tempo::before {
+  opacity: 1;
+  transform: scale(1.45);
+  transition-duration: 0.035s;
+}
+#drawer .frame-head:has(.analysis) h3 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-right: 8px;
+}
+#drawer .analysis {
+  margin-left: auto;
+}
+#drawer .analysis + .end {
+  margin-left: 6px;
+}
+.pod-status {
+  position: relative;
+}
+#podAnalysis {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  max-width: 68%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  font-size: 1em;
+  font-weight: 620;
+  text-shadow: inherit;
+  color: inherit;
+}
+dialog:has(#analysisPrompt) {
+  width: min(384px, calc(100vw - 20px));
+  max-width: none;
+}
+#analysisPrompt h4 {
+  margin: 0 0 6px;
+  font-weight: 550;
+}
+#analysisPrompt p + p {
+  margin-top: 10px;
+}
+@media (max-width: 340px) {
+  dialog:has(#analysisPrompt) {
+    padding: 14px;
+  }
+  #analysisPrompt p {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  #analysisPrompt .actions {
+    margin-top: 14px;
+  }
 }

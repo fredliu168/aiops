@@ -4,7 +4,7 @@
 
 ## 启动
 
-在仓库根目录使用支持 Rust 2024 的稳定版工具链。macOS 需要 Xcode Command Line Tools。
+在仓库根目录使用支持 Rust 2024 的稳定版工具链。编译本机识别引擎还需要 CMake 和 C++ 编译器。macOS 可安装 Xcode Command Line Tools 和 CMake（`brew install cmake`）。运行打包好的应用无需这些工具。
 
 ```sh
 cargo run --locked --manifest-path music_player/Cargo.toml
@@ -24,7 +24,7 @@ open dist/星巡音乐.app
 默认打开随身听。点右上角的列表图标可收起或展开右侧「我的音乐」。在 macOS 普通窗口里，收起后银色机身就是窗口，拖动金属外壳可移动窗口。左上角可关闭或最小化，右上角可重新展开列表。全屏或最大化时，收起列表会将播放器居中。
 
 - 点击转盘左右两侧切歌，下方播放或暂停。在外圈沿圆周拖动或滚动鼠标滚轮可调节音量，也可按上下方向键。拖动屏幕底部的进度条可跳转。
-- 点中键查看播放队列，点 MENU 打开菜单或返回上一级。在菜单中转动外圈选择条目，按中键确认，也可直接点选。随机、循环和手动关联歌词在「播放设置」中。
+- 点中键查看播放队列，点 MENU 打开菜单或返回上一级。在菜单中转动外圈选择条目，按中键确认，也可直接点选。随机、循环、AI 识别和手动关联歌词在「播放设置」中。
 - 找到歌词时，小屏幕会缩小封面并显示歌词。同步歌词默认逐字点亮，点击歌词可跳转，纯文本可滚动阅读。没有歌词时保留大封面。
 - 在「设置 → 外观」或机身的「MENU → 播放设置」中切换深浅色。深色模式使用黑色机身、转盘和屏幕。
 - 点右上角「完整曲库」进入原有界面，管理歌单、刷新本地音乐或打开唱机模式。点顶部「随身听」可切回。播放器会记住上次选择的界面。
@@ -77,6 +77,16 @@ open dist/星巡音乐.app
 
 支持不超过 1 MiB 的 UTF-8、GBK 以及带 BOM 的 UTF-16 歌词文件。手动关联的副本及联网匹配结果放在曲库文件旁的 `lyrics/` 目录，原音频和原歌词文件保持不变。相同远程路径按服务器地址区分。
 
+## AI 识别歌词和节奏
+
+在随身听选「MENU → 播放设置 → AI 识别歌词和节奏」，也可以点唱机歌手旁或歌词面板顶部的「AI 识别」。已有节奏时，点击 BPM 数值可重新识别。
+
+- **歌词和节奏**会用多语种 Whisper 识别人声，根据模型返回的时间显示同步歌词。成功后优先显示 AI 歌词，原文件保持不变。点「恢复自动匹配」可清除这首歌的 AI 歌词并保留节拍。伴奏、和声和咬字会影响识别效果，歌词和时间都可能有误。
+- **仅节奏**用 Beat This! 检测实际拍点，显示代表整首歌速度的 BPM（每分钟拍数）。旁边的圆点随播放拍点闪动，暂停或开启系统「减少动态效果」时停止闪动。未找到稳定节拍时不生成新拍速。内置纯音乐或已手动关联歌词的歌曲只提供此选项。
+- **后台运行**支持 1 秒至 10 分钟的歌曲。AIOps 歌曲需先播放并完成缓存。点识别进度旁的 × 或切换曲目可取消。识别失败时保留原结果。重播时直接读取曲库文件旁 `lyrics/` 中的识别缓存。
+
+首次选择时按需下载[节奏模型](https://github.com/danigb/beat-this-rs/tree/089b509247e6fdcec666511c0dcf0d5f39c21e73/models)（约 11 MB）和[歌词模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin)（约 190 MB），校验后保存在曲库文件旁的 `models/` 目录。之后可离线识别。模型下载请求不包含歌曲、文件路径或 AIOps 信息，音频只在本机处理。也可将 `mel_spectrogram.onnx`、`beat_this_small.onnx` 和 `ggml-small-q5_1.bin` 预先放入该目录，文件版本与校验值见 [models.rs](src/models.rs)。
+
 ## 逐字点亮
 
 同步歌词默认从左到右逐字点亮。点击唱机里歌手旁的按钮、歌词面板底部的模式按钮，或在随身听的「MENU → 播放设置 → 同步歌词」中切换逐字和逐行。三个界面共用这一设置，重启后仍然生效。
@@ -100,7 +110,17 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-如已安装 Node.js 20 或更高版本，可以在同一目录用 `node --test tests/karaoke.cjs` 验证逐字填色、回退和节奏估算，无需安装额外依赖。
+如已安装 Node.js 20 或更高版本，可以在同一目录用 `node --test tests/karaoke.cjs` 验证逐字填色、回退、节奏估算和拍点提示，无需安装额外依赖。
+
+默认测试不会下载识别模型。将上述三个模型放到 `music_player/target/test-models/`，再从 `music_player/` 运行以下实测。最后一项用含清晰人声与稳定伴奏的测试录音检查识别、重启和恢复自动匹配。在该项中设置 `XINGXUN_TEST_DOWNLOAD=1` 可改为在临时目录验证首次下载。
+
+```sh
+cargo test --locked --release --bin xingxun-music recognizes_bundled_instrumentals -- --ignored
+XINGXUN_WHISPER_MODEL=target/test-models/ggml-small-q5_1.bin XINGXUN_SPEECH_PCM=/path/voice-16k-mono.s16le \
+  cargo test --locked --release --bin xingxun-music local_speech -- --ignored
+XINGXUN_TEST_TRACK=/path/voice-with-music.wav \
+  cargo test --locked --release --bin xingxun-music analyze_and_reopen_song -- --ignored
+```
 
 需要联调时先在仓库根目录构建当前星巡服务端。下列测试会启动一个使用临时密钥、临时文件目录和随机回环端口的实例，检查分页、中文文件名和跨块读取，无需已有服务器账号。
 

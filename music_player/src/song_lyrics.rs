@@ -1,11 +1,13 @@
-//! 手动关联和联网结果保存在应用目录。曲库索引及原音乐目录都不写入歌词。
-use serde::Serialize;
+//! 手动关联、AI 识别和联网结果分别保存在应用目录。曲库和原音乐目录都不写入歌词。
+use crate::tempo::Tempo;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::SystemTime,
 };
 use xingxun_music::{
     asset_folder::AssetFolder,
@@ -19,6 +21,15 @@ use xingxun_music::{
 pub struct Store {
     manual: PathBuf,
     online: PathBuf,
+    analysis: PathBuf,
+    local: Option<PathBuf>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Cached {
+    file: Option<(u64, SystemTime)>,
+    lines: Vec<Line>,
+    tempo: Option<Tempo>,
 }
 
 impl Store {
@@ -32,6 +43,8 @@ impl Store {
         Some(Self {
             manual: dir.join(format!("{manual}.lrc")),
             online: dir.join(format!("{online}.lrc")),
+            analysis: dir.join(format!("{online}.ai.json")),
+            local: (song.source == Source::Local).then(|| song.track.path.clone()),
         })
     }
 
@@ -52,11 +65,63 @@ impl Store {
     }
 
     pub fn unlink(&self) -> Result<(), String> {
+        let mut cached = self.cached();
+        if !cached.lines.is_empty() {
+            cached.lines.clear();
+            self.save(&cached)?;
+        }
         match fs::remove_file(&self.manual) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err("无法解除歌词关联".into()),
         }
+    }
+
+    fn stamp(&self) -> Option<(u64, SystemTime)> {
+        let meta = self.local.as_ref()?.metadata().ok()?;
+        Some((meta.len(), meta.modified().ok()?))
+    }
+
+    fn cached(&self) -> Cached {
+        lyrics::read_bytes(&self.analysis)
+            .and_then(|data| serde_json::from_slice::<Cached>(&data).ok())
+            .filter(|cache| cache.file == self.stamp())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, cached: &Cached) -> Result<(), String> {
+        let data = serde_json::to_vec(cached).map_err(|_| "无法编码识别结果")?;
+        if data.len() > lyrics::MAX_BYTES {
+            return Err("识别结果过长，未能缓存".into());
+        }
+        Self::write(&self.analysis, &data).map_err(|_| "无法保存识别结果".into())
+    }
+
+    pub fn is_manual(&self) -> bool {
+        !self.read(true).is_empty()
+    }
+
+    // 仅在控制线程确认任务仍有效后写入。单项重试失败时保留上一次成功的结果。
+    pub fn save_analysis(
+        &self,
+        lines: Vec<Line>,
+        tempo: Option<Tempo>,
+        file: Option<(u64, SystemTime)>,
+    ) -> Result<(), String> {
+        let mut cached = self.cached();
+        if self.local.is_some() {
+            if file.is_none() || file != self.stamp() {
+                return Err("歌曲文件已变更，请重新识别".into());
+            }
+            cached.file = file;
+        }
+        if !lines.is_empty() {
+            cached.lines = lines;
+        }
+        if tempo.is_some() {
+            cached.tempo = tempo;
+        }
+        self.save(&cached)
     }
 
     fn read(&self, manual: bool) -> Vec<Line> {
@@ -70,6 +135,7 @@ pub struct Found {
     source: &'static str,
     lines: Vec<Line>,
     message: String,
+    tempo: Option<Tempo>,
 }
 
 impl Found {
@@ -78,6 +144,7 @@ impl Found {
             source,
             lines,
             message: String::new(),
+            tempo: None,
         }
     }
 
@@ -86,6 +153,7 @@ impl Found {
             source: "none",
             lines: vec![],
             message: message.into(),
+            tempo: None,
         }
     }
 }
@@ -119,6 +187,18 @@ impl Request {
         cancelled: &dyn Fn() -> bool,
         lookup: impl FnOnce(&Track) -> Result<Option<String>, String>,
     ) -> Found {
+        let cached = self.store.as_ref().map(Store::cached).unwrap_or_default();
+        let mut result = self.match_lyrics(cached.lines, cancelled, lookup);
+        result.tempo = cached.tempo;
+        result
+    }
+
+    fn match_lyrics(
+        &self,
+        ai: Vec<Line>,
+        cancelled: &dyn Fn() -> bool,
+        lookup: impl FnOnce(&Track) -> Result<Option<String>, String>,
+    ) -> Found {
         let song = &self.song;
         let track = &song.track;
         if let Some(store) = &self.store {
@@ -126,6 +206,9 @@ impl Request {
             if !lines.is_empty() {
                 return Found::new("manual", lines);
             }
+        }
+        if !ai.is_empty() {
+            return Found::new("ai", ai);
         }
         if let Some(folder) = &self.preferred {
             let lines = folder.lyrics(track);
@@ -236,6 +319,42 @@ mod tests {
 
     fn scan(dir: &Path) -> Arc<AssetFolder> {
         Arc::new(AssetFolder::scan(dir, &|| false).unwrap())
+    }
+
+    #[test]
+    fn analysis_is_reversible_and_keeps_beat_times_separate_from_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = request(dir.path());
+        let store = req.store.as_ref().unwrap();
+        fs::write(&req.song.track.path, [0; 10]).unwrap();
+        let sidecar = req.song.track.path.with_extension("lrc");
+        fs::write(&sidecar, "原歌词").unwrap();
+        let words = lyrics::parse("[00:01]<00:01>甲<00:01.23>乙<00:02>");
+        let stamp = store.stamp();
+        store.save_analysis(words, None, stamp).unwrap();
+        let tempo = Tempo {
+            bpm: 120.,
+            beats: vec![0.1, 0.6, 1.1, 1.6],
+        };
+        store.save_analysis(vec![], Some(tempo), stamp).unwrap();
+        let ai = offline(&request(dir.path()));
+        assert_eq!(ai.source, "ai");
+        assert_eq!(ai.lines[0].words[1].start, 1.23);
+        assert!(ai.lines[0].beats.is_empty());
+        assert_eq!(ai.tempo.unwrap().beats[2], 1.1);
+        store.link("手动关联".as_bytes()).unwrap();
+        assert_eq!(offline(&req).source, "manual");
+        store.unlink().unwrap();
+        let reset = offline(&req);
+        assert_eq!(reset.source, "local");
+        assert_eq!(reset.tempo.unwrap().bpm, 120.);
+        assert_eq!(fs::read_to_string(sidecar).unwrap(), "原歌词");
+        fs::write(&req.song.track.path, [0; 11]).unwrap();
+        assert!(offline(&req).tempo.is_none());
+        assert!(store.save_analysis(ai.lines, None, stamp).is_err());
+        assert_eq!(offline(&req).source, "local");
+        fs::write(&store.analysis, b"corrupt").unwrap();
+        assert_eq!(offline(&req).source, "local");
     }
 
     #[test]

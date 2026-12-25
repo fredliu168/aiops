@@ -648,6 +648,63 @@ let lines = [],
   activeLine = -1,
   lyricId,
   followTimer;
+let models = {},
+  analysis,
+  tempo,
+  lyricSource;
+
+// 三个界面共用同一项识别任务。小屏幕仅在识别中或有拍速时替换“正在播放”。
+function renderAnalysis() {
+  const progress = analysis?.progress == null ? "" : ` ${Math.round(analysis.progress)}%`;
+  const label = analysis
+    ? analysis.stage + progress
+    : tempo
+      ? `${tempo.bpm} BPM`
+      : "AI 识别";
+  for (const button of all(".analysis")) {
+    const portable = button.id === "podAnalysis";
+    button.hidden = portable && (!$("podMenu").hidden || (!analysis && !tempo));
+    if (button.hidden) continue;
+    button.dataset.action = analysis ? "cancelAnalysis" : "analysis";
+    button.classList.toggle("has-tempo", !!tempo && !analysis);
+    button.title = analysis ? `${label}，点击取消识别` : "AI 识别歌词和节奏";
+    button.setAttribute("aria-label", tempo && !analysis ? `${label}，${button.title}` : button.title);
+    button.innerHTML = `<span class="ell">${esc(label)}</span>${analysis ? icon("x") : ""}`;
+  }
+  $("podHeading").hidden = !$("podAnalysis").hidden;
+}
+function openAnalysis() {
+  const id = lib.queue.current;
+  const song = byId.get(id);
+  if (!song) return toast("请先选择歌曲");
+  if (analysis) return send("cancelAnalysis", { id });
+  if (song.source === "remote" && (status.id !== id || !status.cached))
+    return toast("请先播放这首 AIOps 歌曲，等待缓存完成");
+  if (!lyricSource) return toast("正在匹配歌词，请稍后再试");
+
+  const demo = song.source === "demo";
+  const allowLyrics = !demo && lyricSource !== "manual";
+  const downloads = [];
+  if (!models.tempo) downloads.push("节奏 · GitHub · 约 11 MB");
+  if (allowLyrics && !models.lyrics) downloads.push("歌词 · Hugging Face · 约 190 MB");
+  const note = demo
+    ? "试听曲为纯音乐，可识别节奏。"
+    : !allowLyrics
+      ? "已保留手动关联的歌词。恢复自动匹配后可识别歌词。"
+      : "识别到歌词后会优先显示，可随时恢复自动匹配。";
+  dialog(
+    "AI 识别",
+    `<section id="analysisPrompt" data-id="${id}">
+      <h4 class="ell">${esc(song.title)}</h4>
+      <p>${note}音频仅在本机分析，结果可能有误。切歌会取消识别。</p>
+      ${downloads.length ? `<p>选择后按需下载模型<br>${downloads.join("<br>")}</p>` : ""}
+      <div class="actions">
+        <button id="analyzeTempo" data-action="analyze" data-download="${!models.tempo}" class="pill${allowLyrics ? "" : " primary"}">仅节奏</button>
+        ${allowLyrics ? `<button id="analyzeLyrics" data-action="analyze" data-download="${!models.tempo || !models.lyrics}" class="pill primary">歌词和节奏</button>` : ""}
+      </div>
+    </section>`,
+  );
+}
 function lyricsOpen() {
   return !drawer.hidden && drawer.dataset.mode === "lyrics";
 }
@@ -661,6 +718,7 @@ function renderDrawer() {
   const { current, ids } = lib.queue;
   const t = byId.get(current);
   drawer.innerHTML = `<div class="frame-head"><h3>${queue ? `播放队列 <small>${ids.length} 首</small>` : '歌词 <small id="lyricSource"></small>'}</h3>
+  ${!queue && t ? '<button class="analysis" hidden></button>' : ""}
   <button class="plain end" data-action="closeDrawer" title="收起">${icon("x")}</button></div>
   ${
     queue
@@ -720,13 +778,19 @@ function describeLyricMode(line) {
 function highlight(smooth = true) {
   cancelAnimationFrame(lyricFrame);
   if (!lib.portable && turntable.hidden && !lyricsOpen()) return;
-  if (lyricId !== status.id || lines[0]?.time == null) return;
+  if (lyricId !== status.id) return;
   // Rust 每 250 ms 校正一次播放位置。两个消息之间用单调时钟插值，
   // 暂停、缓冲或丢失更新时不继续跑，跳转后直接按新进度重画。
   const elapsed = status.playing && !status.loading ? (performance.now() - statusAt) / 1000 : 0;
   const time = status.position + Math.min(0.4, elapsed);
-  if (!lib.lyrics_by_line && status.playing && !status.loading && elapsed < 0.4)
+  const timed = lines[0]?.time != null;
+  const playing = status.playing && !status.loading && elapsed < 0.4;
+  const pulse = tempo && !reducedMotion.matches;
+  if (playing && (pulse || (timed && !lib.lyrics_by_line)))
     lyricFrame = requestAnimationFrame(() => highlight());
+  if (tempo)
+    document.body.classList.toggle("on-beat", playing && pulse && karaoke.onBeat(tempo.beats, time));
+  if (!timed) return;
   let i = activeLine;
   while (i >= 0 && lines[i].time > time) i--;
   while (i + 1 < lines.length && lines[i + 1].time <= time) i++;
@@ -764,6 +828,7 @@ function highlight(smooth = true) {
 }
 const lyricSources = {
   manual: "手动关联",
+  ai: "AI 识别",
   folder: "指定文件夹",
   local: "本地文件",
   remote: "AIOps 文件",
@@ -772,6 +837,7 @@ const lyricSources = {
 };
 function findingLyrics(id) {
   if (id !== lyricId) return;
+  renderAnalysis();
   cancelAnimationFrame(lyricFrame);
   karaoke.clear();
   $("lyricMode").hidden = true;
@@ -796,6 +862,9 @@ function showLyrics(msg) {
   cancelAnimationFrame(lyricFrame);
   karaoke.clear();
   lines = msg.lines;
+  lyricSource = msg.source;
+  tempo = msg.tempo;
+  renderAnalysis();
   const demo = byId.get(lyricId)?.source === "demo";
   const manual = msg.source === "manual";
   const timed = lines[0]?.time != null;
@@ -819,7 +888,7 @@ function showLyrics(msg) {
     actions.hidden = false;
     actions.innerHTML = `
     ${
-      manual
+      manual || msg.source === "ai"
         ? '<button data-action="unlinkLyrics">恢复自动匹配</button>'
         : demo
           ? ""
@@ -957,6 +1026,15 @@ function activate(el) {
       break;
     case "enableLyrics":
       send("onlineLyrics", { enabled: true });
+      break;
+    case "analysis":
+    case "cancelAnalysis":
+      openAnalysis();
+      break;
+    case "analyze":
+      modal.close();
+      if (id === lib.queue.current)
+        send(action, { id, lyrics: el.id === "analyzeLyrics", download: el.dataset.download === "true" });
       break;
     case "linkLyrics":
     case "unlinkLyrics":
@@ -1097,6 +1175,12 @@ $("seek").onpointercancel = () => (busySeek = false);
 window.receive = (msg) => {
   switch (msg.event) {
     case "library": {
+      if (lib?.queue.current !== msg.data.queue.current) {
+        if ($("analysisPrompt")) modal.close();
+        analysis = tempo = lyricSource = undefined;
+        document.body.classList.remove("on-beat");
+        renderAnalysis();
+      }
       const retryLyrics =
         (lib?.portable || !turntable.hidden) &&
         lyricId != null &&
@@ -1133,6 +1217,17 @@ window.receive = (msg) => {
       break;
     case "status":
       updateStatus(msg);
+      break;
+    case "models":
+      models = msg;
+      break;
+    case "analysis":
+      if (msg.id === lib.queue.current) {
+        const changed = !!analysis !== msg.busy;
+        analysis = msg.busy ? msg : undefined;
+        if (changed) pod.refreshOptions();
+        renderAnalysis();
+      }
       break;
     case "cover":
       requested.delete(msg.id);

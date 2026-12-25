@@ -9,7 +9,7 @@ pub const MAX_BYTES: usize = 1024 * 1024;
 const MAX_LINES: usize = 10_000;
 const MAX_WORDS: usize = 50_000;
 
-#[derive(serde::Serialize, Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct Word {
     pub text: String,
     /// 相对于整首歌曲的秒数。增强 LRC 可能省略最后一个词的结束时间。
@@ -17,13 +17,13 @@ pub struct Word {
     pub end: Option<f64>,
 }
 
-#[derive(serde::Serialize, Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct Line {
     pub time: Option<f64>,
     pub text: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<Word>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beats: Vec<f64>,
 }
 

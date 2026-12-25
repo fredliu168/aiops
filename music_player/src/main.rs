@@ -1,9 +1,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod analysis;
 mod controller;
 mod folders;
+mod models;
 mod song_cover;
 mod song_lyrics;
+mod tempo;
+mod transcribe;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use controller::Input;

@@ -217,6 +217,7 @@ function createPortable() {
       { main: "主菜单", queue: "播放队列", all: "全部歌曲", liked: "我喜欢", options: "播放设置" }[
         name
       ] || "正在播放";
+    renderAnalysis();
     if (name) renderMenu();
     else {
       items = [];
@@ -235,6 +236,7 @@ function createPortable() {
         "随机播放　" + (lib.queue.shuffle ? "开" : "关"),
         "循环播放　" + ["关", "列表", "单曲"][lib.queue.repeat],
         "同步歌词　" + (lib.lyrics_by_line ? "逐行" : "逐字"),
+        analysis ? "取消 AI 识别" : "AI 识别歌词和节奏",
         lib.dark ? "切换到浅色" : "切换到深色",
         favorites.has(songId) ? "取消喜欢" : "加入我喜欢",
         "关联歌词文件",
@@ -269,11 +271,16 @@ function createPortable() {
         "shuffle",
         "repeat",
         "lyricMode",
+        "analysis",
         "dark",
         "favorite",
         "linkLyrics",
         "unlinkLyrics",
       ][selection];
+      if (action === "analysis") {
+        showMenu("");
+        return openAnalysis();
+      }
       if (["favorite", "linkLyrics", "unlinkLyrics"].includes(action) && !songId)
         return toast("请先选择歌曲");
       send(action, { id: songId });
@@ -388,5 +395,8 @@ function createPortable() {
     else return false;
     return true;
   }
-  return { render, update, lyrics, keydown, resetList };
+  function refreshOptions() {
+    if (page === "options") renderMenu();
+  }
+  return { render, update, lyrics, keydown, resetList, refreshOptions };
 }

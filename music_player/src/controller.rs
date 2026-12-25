@@ -1,12 +1,15 @@
 //! 音频和曲库只由控制线程修改。扫描、封面与网络请求在其他线程执行。
 use crate::{
+    analysis,
     folders::{Indexes, Kind, Scanned},
+    models::{BEAT, MEL, WHISPER},
     song_cover::{self, Mode as CoverMode},
     song_lyrics::{Found, Request, Store},
 };
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    fs::File,
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Weak, mpsc},
@@ -41,6 +44,8 @@ enum Work {
     Cover(song_cover::Response),
     Lyrics(Token, Found),
     LinkLyrics(u64, Option<Vec<u8>>),
+    Analyzing(Token, &'static str, Option<i32>),
+    Analyzed(Token, Result<analysis::Output, String>),
     Listing(Token, String, bool, Result<(Client, Listing), String>),
     Progress(Token, f64),
     Downloaded(Token, u64, Download),
@@ -78,6 +83,7 @@ struct Controller {
     cover_jobs: HashMap<u64, (CoverMode, Arc<()>)>,
     cover_revision: u64,
     lyrics: Option<LyricJob>,
+    analysis: Option<(u64, Arc<()>)>,
     work: mpsc::Sender<Work>,
 }
 
@@ -116,6 +122,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             cover_jobs: HashMap::new(),
             cover_revision: 0,
             lyrics: None,
+            analysis: None,
             work,
         };
         app.sync_folders(false);
@@ -190,6 +197,7 @@ impl Controller {
         (self.emit)(json!({
             "event":"status","id":id,"playing":self.state == State::Playing,
             "loading":self.downloading.is_some(),"progress":self.progress,
+            "cached":self.cache.as_ref().is_some_and(|(other,_)| Some(*other)==id),
             "position":self.audio.position(),"duration":duration
         }));
     }
@@ -230,6 +238,7 @@ impl Controller {
             "ready" => {
                 self.snapshot();
                 self.status();
+                self.model_status();
                 if self.path.is_none() {
                     self.toast("无法读取曲库，本次操作不会覆盖原文件");
                 }
@@ -353,6 +362,17 @@ impl Controller {
                 self.library.lyrics_by_line = !self.library.lyrics_by_line;
                 self.changed();
             }
+            "analyze" | "cancelAnalysis" => {
+                let id = id()?;
+                if Some(id) != self.library.queue.current {
+                    return Ok(());
+                }
+                if action == "cancelAnalysis" {
+                    self.end_analysis();
+                } else if self.analysis.is_none() {
+                    self.analyze(id, cmd["lyrics"] == true, cmd["download"] == true)?;
+                }
+            }
             "onlineLyrics" => {
                 self.library.online_lyrics = cmd["enabled"].as_bool().ok_or("歌词设置无效")?;
                 self.lyrics = None;
@@ -369,6 +389,7 @@ impl Controller {
                     return Ok(());
                 }
                 if action == "unlinkLyrics" {
+                    self.end_analysis();
                     self.lyric_store(id)?.unlink()?;
                 }
                 if action != "lyrics" {
@@ -416,6 +437,7 @@ impl Controller {
                     .and_then(|id| self.library.song(id))
                     .is_some_and(|s| s.source == Source::Remote)
                 {
+                    self.end_analysis();
                     self.stop();
                     self.status();
                 }
@@ -512,6 +534,14 @@ impl Controller {
     }
 
     fn stop(&mut self) {
+        // 单曲自然播完时仍允许识别完成；切到其他曲目或移除时丢弃旧任务。
+        if self
+            .analysis
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) != self.library.queue.current)
+        {
+            self.end_analysis();
+        }
         self.lyrics = None;
         self.downloading = None;
         self.progress = 0.0;
@@ -697,6 +727,107 @@ impl Controller {
             .ok_or_else(|| "无法使用歌词目录".into())
     }
 
+    fn model_dir(&self) -> Option<PathBuf> {
+        self.path.as_deref()?.parent().map(|p| p.join("models"))
+    }
+
+    fn model_status(&self) {
+        if let Some(dir) = self.model_dir() {
+            (self.emit)(json!({"event":"models", "lyrics":WHISPER.present(&dir),
+                "tempo":MEL.present(&dir) && BEAT.present(&dir)}));
+        }
+    }
+
+    fn end_analysis(&mut self) {
+        if let Some((id, _)) = self.analysis.take() {
+            (self.emit)(json!({"event":"analysis","id":id,"busy":false}));
+            self.model_status();
+        }
+    }
+
+    fn analyze(&mut self, id: u64, lyrics: bool, download: bool) -> Result<(), String> {
+        let song = self.library.song(id).ok_or("请先选择歌曲")?;
+        let store = self.lyric_store(id)?;
+        if lyrics && (song.source == Source::Demo || store.is_manual()) {
+            return Err("纯音乐或已手动关联歌词，请选择仅识别节奏".into());
+        }
+        let path = song.track.path.clone();
+        let source = song.source;
+        let audio = if source == Source::Remote {
+            // 重新打开播放缓存，独立于播放游标，不重新下载远程歌曲。
+            Some(
+                self.cache
+                    .as_ref()
+                    .filter(|(other, _)| *other == id)
+                    .ok_or("请先播放这首 AIOps 歌曲并等待缓存完成")?
+                    .1
+                    .reopen()
+                    .map_err(|_| "无法读取播放缓存")?,
+            )
+        } else {
+            None
+        };
+        let guard = Arc::new(());
+        let token = Arc::downgrade(&guard);
+        let request = analysis::Request {
+            models: self.model_dir().ok_or("无法使用模型目录")?,
+            lyrics,
+            download,
+            token: token.clone(),
+        };
+        self.analysis = Some((id, guard));
+        (self.emit)(json!({"event":"analysis","id":id,"busy":true,"stage":"准备识别"}));
+        let work = self.work.clone();
+        thread::spawn(move || {
+            let run = || {
+                let audio = match audio {
+                    Some(file) => file,
+                    None if source == Source::Demo => {
+                        demo(id)?.reopen().map_err(|_| "无法读取试听曲")?
+                    }
+                    None => File::open(path).map_err(|_| "无法打开要识别的歌曲")?,
+                };
+                let tx = work.clone();
+                let progress = token.clone();
+                request.run(audio, move |stage, percent| {
+                    let _ = tx.send(Work::Analyzing(progress.clone(), stage, percent));
+                })
+            };
+            let _ = work.send(Work::Analyzed(token.clone(), run()));
+        });
+        Ok(())
+    }
+
+    fn apply_analysis(
+        &mut self,
+        id: u64,
+        result: Result<analysis::Output, String>,
+    ) -> Result<(), String> {
+        let output = result?;
+        if output.tempo.is_some() || !output.lines.is_empty() {
+            let only_tempo = output.lines.is_empty();
+            let tempo = json!(output.tempo);
+            self.lyric_store(id)?
+                .save_analysis(output.lines, output.tempo, output.file)?;
+            // 仅更新节拍时复用已有歌词，避免再次发起 AIOps 或联网歌词请求。
+            if only_tempo
+                && let Some(response) = self
+                    .lyrics
+                    .as_mut()
+                    .filter(|job| job.id == id)
+                    .and_then(|job| job.response.as_mut())
+            {
+                response["tempo"] = tempo;
+                (self.emit)(response.clone());
+            } else {
+                self.lyrics = None;
+                self.find_lyrics(id);
+            }
+        }
+        self.toast(output.notice);
+        Ok(())
+    }
+
     fn find_lyrics(&mut self, id: u64) {
         let Ok(preferred) = self.indexes.get(&self.library.asset_folders.lyrics) else {
             (self.emit)(json!({"event":"findingLyrics","id":id}));
@@ -830,6 +961,18 @@ impl Controller {
                     (self.emit)(response);
                 }
             }
+            Work::Analyzing(token, stage, progress) if token.strong_count() != 0 => {
+                (self.emit)(json!({"event":"analysis","id":self.library.queue.current,
+                    "busy":true,"stage":stage,"progress":progress}));
+            }
+            Work::Analyzed(token, result) if token.strong_count() != 0 => {
+                self.end_analysis();
+                if let Some(id) = self.library.queue.current
+                    && let Err(error) = self.apply_analysis(id, result)
+                {
+                    self.toast(error);
+                }
+            }
             Work::LinkLyrics(id, bytes) => {
                 let result = self.lyric_store(id).and_then(|store| {
                     let data = bytes.ok_or("无法读取歌词，请选择不超过 1 MiB 的歌词文件")?;
@@ -838,6 +981,7 @@ impl Controller {
                 if let Err(err) = result {
                     self.toast(err);
                 } else if self.library.queue.current == Some(id) {
+                    self.end_analysis();
                     self.lyrics = None;
                     self.find_lyrics(id);
                 }
@@ -984,6 +1128,110 @@ mod tests {
             self.tx.send(Input::Shutdown).unwrap();
             self.event("closed");
         }
+    }
+
+    #[test]
+    fn analysis_cancels_on_track_change_and_rejects_unavailable_audio() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("library.json");
+        let mut library = Library::default();
+        library.add_remote("https://example.org", vec!["test.mp3".to_owned()]);
+        library.queue.replace(vec![1, 3], 1);
+        library.save(&path).unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        let models = session.event("models");
+        assert_eq!(models["tempo"], false);
+        assert_eq!(models["lyrics"], false);
+        session.cmd(json!({"cmd":"analyze","id":1,"lyrics":true}));
+        assert!(
+            session.event("toast")["text"]
+                .as_str()
+                .unwrap()
+                .contains("纯音乐")
+        );
+        for action in ["cancelAnalysis", "dequeue"] {
+            session.cmd(json!({"cmd":"analyze","id":1,"lyrics":false}));
+            assert_eq!(session.event("analysis")["busy"], true);
+            session.cmd(json!({"cmd":action,"id":1}));
+            loop {
+                let state = session.event("analysis");
+                assert_eq!(state["id"], 1);
+                if state["busy"] == false {
+                    break;
+                }
+            }
+        }
+        assert_eq!(session.event("status")["cached"], false);
+        session.cmd(json!({"cmd":"analyze","id":3,"lyrics":true}));
+        assert!(
+            session.event("toast")["text"]
+                .as_str()
+                .unwrap()
+                .contains("AIOps")
+        );
+        assert!(!temp.path().join("lyrics").exists());
+        session.close();
+    }
+
+    #[test]
+    #[ignore = "需要指定同时含人声和节拍的测试录音与模型目录"]
+    fn analyze_and_reopen_song() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let path = dir.join("library.json");
+        let file = PathBuf::from(std::env::var_os("XINGXUN_TEST_TRACK").unwrap());
+        let models = dir.join("models");
+        let download = std::env::var("XINGXUN_TEST_DOWNLOAD").as_deref() == Ok("1");
+        if !download {
+            fs::create_dir(&models).unwrap();
+            for name in [
+                "mel_spectrogram.onnx",
+                "beat_this_small.onnx",
+                "ggml-small-q5_1.bin",
+            ] {
+                fs::copy(
+                    Path::new("target/test-models").join(name),
+                    models.join(name),
+                )
+                .unwrap();
+            }
+        }
+        let mut library = Library::default();
+        let id = library.add(media::read_track(file).unwrap(), Source::Local, "");
+        library.queue.replace(vec![id], id);
+        library.save(&path).unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"analyze","id":id,"lyrics":true,"download":download}));
+        let mut stages = HashSet::new();
+        let result = loop {
+            let msg = session.rx.recv_timeout(Duration::from_secs(330)).unwrap();
+            if msg["event"] == "analysis" && msg["busy"] == true {
+                let stage = msg["stage"].as_str().unwrap();
+                if stages.insert(stage.to_owned()) {
+                    eprintln!("{stage}");
+                }
+            } else if msg["event"] == "toast" {
+                eprintln!("{}", msg["text"]);
+                assert!(msg["text"].as_str().unwrap().contains("行歌词"));
+                assert!(msg["text"].as_str().unwrap().contains("BPM"));
+            } else if msg["event"] == "lyrics" {
+                break msg;
+            }
+        };
+        assert!(stages.contains("分析节奏") && stages.contains("识别歌词"));
+        assert_eq!(result["source"], "ai");
+        assert!(result["tempo"]["beats"].as_array().unwrap().len() >= 6);
+        assert!(result["lines"][0]["words"].is_array());
+        session.close();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"lyrics","id":id}));
+        assert_eq!(session.event("lyrics"), result);
+        session.cmd(json!({"cmd":"unlinkLyrics","id":id}));
+        let reset = session.event("lyrics");
+        assert_ne!(reset["source"], "ai");
+        assert_eq!(reset["tempo"], result["tempo"]);
+        session.close();
     }
 
     #[test]
