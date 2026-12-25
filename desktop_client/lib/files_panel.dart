@@ -1922,65 +1922,75 @@ class _FilesPanelState extends State<_FilesPanel>
   /// 行操作菜单：行尾 ⋮ 与鼠标右键共用一份，避免两处走样。
   /// 行右键菜单；[icon] 为 true 时带上图标（工具栏「更多操作」用）。
   List<MacMenuEntry<String>> rowMenuItems({
+    required String parent,
     required bool file,
     required bool dir,
     required bool editable,
     required String name,
     bool icon = false,
-  }) => [
-    if (file)
+  }) {
+    final copyPath = copyPathEntry(
+      absolute(join(parent, name)),
+      directory: dir,
+      icon: icon,
+    );
+    if (relativeToWorkspace(parent) == null) return [copyPath];
+    return [
+      if (file)
+        MacMenuEntry<String>.item(
+          '预览',
+          value: 'preview',
+          icon: icon ? Icons.visibility_outlined : null,
+        ),
+      if (file && isArchiveName(name))
+        MacMenuEntry<String>.item(
+          '解压到…',
+          value: 'extract',
+          icon: icon ? Icons.unarchive_outlined : null,
+        ),
+      if (file && excelExtension.contains(extensionOf(name)))
+        MacMenuEntry<String>.item(
+          '编辑表格',
+          value: 'sheet',
+          icon: icon ? Icons.table_chart_outlined : null,
+        ),
+      if (editable) ...[
+        MacMenuEntry<String>.item(
+          '编辑文本',
+          value: 'edit',
+          icon: icon ? Icons.edit_outlined : null,
+        ),
+        MacMenuEntry<String>.item(
+          '追加文本',
+          value: 'append',
+          icon: icon ? Icons.playlist_add : null,
+        ),
+      ],
+      if (file || dir)
+        MacMenuEntry<String>.item(
+          '重命名',
+          value: 'rename',
+          icon: icon ? Icons.drive_file_rename_outline : null,
+        ),
+      MacMenuEntry<String>.divider(),
+      copyPath,
       MacMenuEntry<String>.item(
-        '预览',
-        value: 'preview',
-        icon: icon ? Icons.visibility_outlined : null,
-      ),
-    if (file && isArchiveName(name))
-      MacMenuEntry<String>.item(
-        '解压到…',
-        value: 'extract',
-        icon: icon ? Icons.unarchive_outlined : null,
-      ),
-    if (file && excelExtension.contains(extensionOf(name)))
-      MacMenuEntry<String>.item(
-        '编辑表格',
-        value: 'sheet',
-        icon: icon ? Icons.table_chart_outlined : null,
-      ),
-    if (editable) ...[
-      MacMenuEntry<String>.item(
-        '编辑文本',
-        value: 'edit',
-        icon: icon ? Icons.edit_outlined : null,
+        '复制到本机',
+        value: 'copy-local',
+        icon: icon ? Icons.copy_all_outlined : null,
       ),
       MacMenuEntry<String>.item(
-        '追加文本',
-        value: 'append',
-        icon: icon ? Icons.playlist_add : null,
+        '下载',
+        value: 'download',
+        icon: icon ? Icons.download_outlined : null,
       ),
-    ],
-    if (file || dir)
       MacMenuEntry<String>.item(
-        '重命名',
-        value: 'rename',
-        icon: icon ? Icons.drive_file_rename_outline : null,
+        '删除',
+        value: 'delete',
+        icon: icon ? Icons.delete_outline : null,
       ),
-    MacMenuEntry<String>.divider(),
-    MacMenuEntry<String>.item(
-      '复制到本机',
-      value: 'copy-local',
-      icon: icon ? Icons.copy_all_outlined : null,
-    ),
-    MacMenuEntry<String>.item(
-      '下载',
-      value: 'download',
-      icon: icon ? Icons.download_outlined : null,
-    ),
-    MacMenuEntry<String>.item(
-      '删除',
-      value: 'delete',
-      icon: icon ? Icons.delete_outline : null,
-    ),
-  ];
+    ];
+  }
 
   Future<void> rowAction(
     String action,
@@ -2004,7 +2014,7 @@ class _FilesPanelState extends State<_FilesPanel>
         await copyForLocalPaste([row]);
       case 'download':
         await download([row]);
-      default:
+      case 'delete':
         await remove([row]);
     }
   }
@@ -2021,11 +2031,12 @@ class _FilesPanelState extends State<_FilesPanel>
   }) async {
     // 右键按住时行的手势可能先于文本框响应，避免文件菜单盖住选区菜单。
     if (parent == path && renaming == name) return;
-    if (relativeToWorkspace(parent) == null || busy) return;
+    if (busy) return;
     final picked = await showMacMenu<String>(
       context: context,
       position: globalPosition,
       entries: rowMenuItems(
+        parent: parent,
         file: file,
         dir: dir,
         editable: editable,
@@ -2687,8 +2698,10 @@ class _FilesPanelState extends State<_FilesPanel>
   );
 
   /// 服务端绝对路径：`home` 是 `home_label`（绝对路径），`path` 相对它。
-  String absolute(String relative) =>
-      home.startsWith('/') ? join(home, relative) : relative;
+  String absolute(String relative) {
+    if (!home.startsWith('/')) return relative;
+    return "${home.replaceFirst(RegExp(r'/+$'), '')}/$relative";
+  }
 
   /// 解压归档到指定目录（在目标主机后台执行，客户端轮询进度）。
   Future<void> extract(String name) async {
@@ -3309,10 +3322,16 @@ class _FilesPanelState extends State<_FilesPanel>
               if (limited) const _UiLabel('已达到搜索上限，可缩小搜索范围'),
               if (skipped > 0) Text('跳过 $skipped 个无法读取的目录'),
               for (final item in found)
-                ListTile(
-                  leading: fileIcon(item.row, item.parent, size: 32),
-                  title: Text('/${join(item.parent, item.row['name'])}'),
-                  onTap: () => Navigator.pop(ctx, item.parent),
+                GestureDetector(
+                  onSecondaryTapUp: (event) => showPathMenu(
+                    event.globalPosition,
+                    absolute(join(item.parent, item.row['name'])),
+                  ),
+                  child: ListTile(
+                    leading: fileIcon(item.row, item.parent, size: 32),
+                    title: Text('/${join(item.parent, item.row['name'])}'),
+                    onTap: () => Navigator.pop(ctx, item.parent),
+                  ),
                 ),
             ],
           ),

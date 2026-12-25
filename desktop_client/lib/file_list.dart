@@ -20,6 +20,39 @@ mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
   _FileColumn sortColumn = _FileColumn.name;
   bool sortAscending = true;
 
+  // 保存打开菜单时的路径，复制文本无需下载或切换到条目所在目录。
+  MacMenuEntry<String> copyPathEntry(
+    String fullPath, {
+    required bool directory,
+    bool icon = false,
+  }) => MacMenuEntry<String>.item(
+    directory ? '复制文件夹路径' : '复制文件路径',
+    icon: icon ? Icons.content_copy_outlined : null,
+    onSelected: () async {
+      var message = '路径已复制';
+      try {
+        await Clipboard.setData(ClipboardData(text: fullPath));
+      } catch (_) {
+        message = '复制失败';
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(_ui(context, message))));
+    },
+  );
+
+  void showPathMenu(
+    Offset position,
+    String fullPath, {
+    bool directory = false,
+  }) {
+    showMacMenu<String>(
+      context: context,
+      position: position,
+      entries: [copyPathEntry(fullPath, directory: directory)],
+    );
+  }
+
   void sortFiles(List<Map<String, dynamic>> list) {
     final en = _english(context);
     String name(Map<String, dynamic> row) => '${row['name']}'.toLowerCase();
@@ -485,7 +518,7 @@ mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
     required VoidCallback? open,
     required VoidCallback toggle,
     required Widget content,
-    required Widget menu,
+    Widget? menu,
   }) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final secondary = finderSecondary(picked);
@@ -515,7 +548,7 @@ mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
                 child: _checkbox(picked, active ? (_) => toggle() : null),
               ),
               Expanded(child: content),
-              if (active)
+              if (menu != null)
                 Opacity(opacity: hover ? 1 : 0, child: menu)
               else
                 const SizedBox(width: 22),
@@ -632,9 +665,10 @@ extension _FinderList on _FilesPanelState {
     );
     final secondary = finderSecondary(picked);
     final menu = MacMenuButton<String>(
-      enabled: active,
+      enabled: !busy && (file || dir),
       tooltip: _ui(context, '更多操作'),
       entries: () => rowMenuItems(
+        parent: path,
         file: file,
         dir: dir,
         editable: file && (row['bytes'] ?? 0) <= _FilesPanelState.chunk,
@@ -661,7 +695,7 @@ extension _FinderList on _FilesPanelState {
           open: open,
           toggle: () => selectEntry(name, toggle: true),
           content: content,
-          menu: menu,
+          menu: menu.enabled ? menu : null,
         ),
         folder: dir,
         entry: row,

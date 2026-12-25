@@ -599,6 +599,11 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
                 : null,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
+              onSecondaryTapUp: (event) => showPathMenu(
+                event.globalPosition,
+                File(entry.path).absolute.path,
+                directory: entry.isDirectory,
+              ),
               onDoubleTap: !busy && preview ? open : null,
               onTap: busy || preview
                   ? null
@@ -619,7 +624,6 @@ class _LocalBrowserPanelState extends State<LocalBrowserPanel>
               ),
             ),
           ),
-          menu: const SizedBox(width: 22),
         );
       },
     );
