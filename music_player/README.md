@@ -79,13 +79,16 @@ open dist/星巡音乐.app
 
 ## AI 识别歌词和节奏
 
-在随身听选「MENU → 播放设置 → AI 识别歌词和节奏」，也可以点唱机歌手旁或歌词面板顶部的「AI 识别」。已有节奏时，点击 BPM 数值可重新识别。
+播放时默认自动识别，无需打开歌词面板或点击按钮。要关闭，可在完整曲库的「设置」中关闭「播放时自动识别节奏和缺失歌词」。关闭后仍能查看已保存的结果。
 
-- **歌词和节奏**会用多语种 Whisper 识别人声，根据模型返回的时间显示同步歌词。成功后优先显示 AI 歌词，原文件保持不变。点「恢复自动匹配」可清除这首歌的 AI 歌词并保留节拍。伴奏、和声和咬字会影响识别效果，歌词和时间都可能有误。
-- **仅节奏**用 Beat This! 检测实际拍点，显示代表整首歌速度的 BPM（每分钟拍数）。旁边的圆点随播放拍点闪动，暂停或开启系统「减少动态效果」时停止闪动。未找到稳定节拍时不生成新拍速。内置纯音乐或已手动关联歌词的歌曲只提供此选项。
-- **后台运行**支持 1 秒至 10 分钟的歌曲。AIOps 歌曲需先播放并完成缓存。点识别进度旁的 × 或切换曲目可取消。识别失败时保留原结果。重播时直接读取曲库文件旁 `lyrics/` 中的识别缓存。
+- **节奏**由 Beat This! 检测。算好后立即显示 BPM（每分钟拍数），旁边的圆点按实际拍点闪动。暂停或开启系统「减少动态效果」时停止闪动。
+- **歌词**优先使用已有来源，包括手动关联、指定目录、同目录、内嵌和已有缓存。启用联网匹配时还会先尝试 LRCLIB。都找不到时，才用多语种 Whisper 在本机转写同步歌词。以后补入的歌词文件优先于自动转写。内置纯音乐只分析节奏。伴奏、和声和咬字会影响识别效果。
+- **自动保存**会将歌词、字词时间、BPM 和拍点写入曲库文件旁的 `lyrics/*.ai.json`，不改动原音频或歌词。两项独立保存，重启后只补缺失项。已完成但没有稳定节拍或清晰人声的结果也会记住。本地文件大小或修改时间变化后，旧结果失效。
+- **后台运行**支持 1 秒至 10 分钟的歌曲，AIOps 歌曲使用本机播放缓存。点击进度旁的 × 或切歌可取消，已完成的部分会保留。取消或失败的部分可在下次播放时重试。
 
-首次选择时按需下载[节奏模型](https://github.com/danigb/beat-this-rs/tree/089b509247e6fdcec666511c0dcf0d5f39c21e73/models)（约 11 MB）和[歌词模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin)（约 190 MB），校验后保存在曲库文件旁的 `models/` 目录。之后可离线识别。模型下载请求不包含歌曲、文件路径或 AIOps 信息，音频只在本机处理。也可将 `mel_spectrogram.onnx`、`beat_this_small.onnx` 和 `ggml-small-q5_1.bin` 预先放入该目录，文件版本与校验值见 [models.rs](src/models.rs)。
+要主动重试，可在随身听选「MENU → 播放设置 → AI 识别歌词和节奏」，或点击唱机、歌词面板中的「AI 识别」或 BPM。主动识别的歌词成功后优先显示，点「恢复自动匹配」可清除 AI 歌词并保留节拍。
+
+首次识别时按需自动下载[节奏模型](https://github.com/danigb/beat-this-rs/tree/089b509247e6fdcec666511c0dcf0d5f39c21e73/models)（约 11 MB）和[歌词模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin)（约 190 MB），校验后保存在曲库文件旁的 `models/` 目录。之后可离线识别。模型下载请求不包含歌曲、文件路径或 AIOps 信息，音频只在本机处理。也可将 `mel_spectrogram.onnx`、`beat_this_small.onnx` 和 `ggml-small-q5_1.bin` 预先放入该目录，文件版本与校验值见 [models.rs](src/models.rs)。
 
 ## 逐字点亮
 
@@ -112,7 +115,7 @@ cargo test --locked
 
 如已安装 Node.js 20 或更高版本，可以在同一目录用 `node --test tests/karaoke.cjs` 验证逐字填色、回退、节奏估算和拍点提示，无需安装额外依赖。
 
-默认测试不会下载识别模型。将上述三个模型放到 `music_player/target/test-models/`，再从 `music_player/` 运行以下实测。最后一项用含清晰人声与稳定伴奏的测试录音检查识别、重启和恢复自动匹配。在该项中设置 `XINGXUN_TEST_DOWNLOAD=1` 可改为在临时目录验证首次下载。
+默认测试不会下载识别模型。将上述三个模型放到 `music_player/target/test-models/`，再从 `music_player/` 运行以下实测。后两项使用含清晰人声与稳定伴奏的测试录音。`analyze_and_reopen_song` 可设 `XINGXUN_TEST_DOWNLOAD=1` 在临时目录验证首次下载。最后一项需要音频输出设备，播放器音量设为零，验证自动识别、分项保存和重启复用。
 
 ```sh
 cargo test --locked --release --bin xingxun-music recognizes_bundled_instrumentals -- --ignored
@@ -120,6 +123,8 @@ XINGXUN_WHISPER_MODEL=target/test-models/ggml-small-q5_1.bin XINGXUN_SPEECH_PCM=
   cargo test --locked --release --bin xingxun-music local_speech -- --ignored
 XINGXUN_TEST_TRACK=/path/voice-with-music.wav \
   cargo test --locked --release --bin xingxun-music analyze_and_reopen_song -- --ignored
+XINGXUN_TEST_TRACK=/path/voice-with-music.wav \
+  cargo test --locked --release --bin xingxun-music playback_fills_only_missing_results -- --ignored
 ```
 
 需要联调时先在仓库根目录构建当前星巡服务端。下列测试会启动一个使用临时密钥、临时文件目录和随机回环端口的实例，检查分页、中文文件名和跨块读取，无需已有服务器账号。

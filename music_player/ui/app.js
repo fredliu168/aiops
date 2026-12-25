@@ -485,6 +485,8 @@ function settings() {
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
     <div class="pref"><span class="label">歌词与封面<small id="folderSummary"></small></span>
     <button class="pill" data-action="assetFolders">${icon("folder")}优先查找文件夹</button></div>
+    <label class="pref auto-pref"><span>播放时自动识别节奏和缺失歌词<small>音频留在本机。首次自动下载节奏模型（GitHub，约 11&nbsp;MB），缺少歌词时再下载歌词模型（Hugging Face，约 190&nbsp;MB）。</small></span>
+    <input type="checkbox" id="autoAnalysis" role="switch" ${lib.auto_analysis !== false ? "checked" : ""}></label>
     <label class="pref auto-pref"><span>自动联网匹配歌词<small>找不到本地或 AIOps 歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
     <input type="checkbox" id="onlineLyrics" role="switch" ${lib.online_lyrics ? "checked" : ""}></label>
     <label class="pref auto-pref"><span>自动联网获取封面<small>缺少封面时，用歌手、歌名和专辑名查询酷狗音乐或 MusicBrainz，不上传音频。</small></span>
@@ -492,7 +494,7 @@ function settings() {
     <p>空格键播放或暂停，左右方向键快退或快进 5 秒。点击「词」切换逐字或逐行显示，也可以关联歌词文件。</p>`,
   );
   renderFolderSettings();
-  for (const option of ["onlineLyrics", "onlineCovers"]) {
+  for (const option of ["autoAnalysis", "onlineLyrics", "onlineCovers"]) {
     $(option).onchange = (e) => send(option, { enabled: e.target.checked });
   }
 }
@@ -655,20 +657,22 @@ let models = {},
 
 // 三个界面共用同一项识别任务。小屏幕仅在识别中或有拍速时替换“正在播放”。
 function renderAnalysis() {
-  const progress = analysis?.progress == null ? "" : ` ${Math.round(analysis.progress)}%`;
-  const label = analysis
-    ? analysis.stage + progress
-    : tempo
-      ? `${tempo.bpm} BPM`
-      : "AI 识别";
+  document.body.classList.toggle("recognizing-lyrics", !!analysis?.lyrics);
+  const progress = analysis?.progress == null ? "" : `${Math.round(analysis.progress)}%`;
+  const stage = analysis ? [analysis.stage, progress].filter(Boolean).join(" ") : "";
+  // 节奏通常更早识别出来。下载或分析歌词时继续显示拍点，完整阶段名可悬停查看。
+  const bpm = tempo ? `${tempo.bpm} BPM` : "";
+  const label = bpm && analysis ? `${bpm} · ${progress || "分析中"}` : bpm || stage || "AI 识别";
   for (const button of all(".analysis")) {
     const portable = button.id === "podAnalysis";
     button.hidden = portable && (!$("podMenu").hidden || (!analysis && !tempo));
     if (button.hidden) continue;
     button.dataset.action = analysis ? "cancelAnalysis" : "analysis";
-    button.classList.toggle("has-tempo", !!tempo && !analysis);
-    button.title = analysis ? `${label}，点击取消识别` : "AI 识别歌词和节奏";
-    button.setAttribute("aria-label", tempo && !analysis ? `${label}，${button.title}` : button.title);
+    button.classList.toggle("has-tempo", !!tempo);
+    button.title = analysis
+      ? `${stage}，点击取消${analysis.automatic ? "本次自动" : ""}识别`
+      : "AI 识别歌词和节奏";
+    button.setAttribute("aria-label", bpm ? `${bpm}，${button.title}` : button.title);
     button.innerHTML = `<span class="ell">${esc(label)}</span>${analysis ? icon("x") : ""}`;
   }
   $("podHeading").hidden = !$("podAnalysis").hidden;
@@ -877,8 +881,10 @@ function showLyrics(msg) {
             : `<button data-action="line" data-seconds="${line.time}">${esc(line.text)}</button>`,
         )
         .join("")
-    : `<div class="lyric-empty">${esc(msg.message || "暂无歌词")}
-      ${offer ? '<button class="pill" data-action="enableLyrics">开启自动联网匹配</button><small>仅向 LRCLIB 发送歌名和歌手</small>' : ""}</div>`;
+    : `<div class="lyric-empty">
+      <span class="lyric-pending" role="status">正在识别歌词…</span>
+      <div class="lyric-fallback">${esc(msg.message || "暂无歌词")}
+      ${offer ? '<button class="pill" data-action="enableLyrics">开启自动联网匹配</button><small>仅向 LRCLIB 发送歌名和歌手</small>' : ""}</div></div>`;
   if (lib.portable) pod.lyrics(lines.length ? content : "", timed);
   if (lyricsOpen()) {
     $("lyricSource").textContent = lines.length
@@ -1220,6 +1226,13 @@ window.receive = (msg) => {
       break;
     case "models":
       models = msg;
+      break;
+    case "tempo":
+      if (msg.id === lib.queue.current) {
+        tempo = msg.tempo;
+        renderAnalysis();
+        highlight(false);
+      }
       break;
     case "analysis":
       if (msg.id === lib.queue.current) {

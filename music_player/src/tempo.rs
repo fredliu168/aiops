@@ -183,6 +183,7 @@ mod tests {
         let guard = Arc::new(());
         let request = Request {
             models: "target/test-models".into(),
+            tempo: true,
             lyrics: false,
             download: false,
             token: Arc::downgrade(&guard),
@@ -193,11 +194,15 @@ mod tests {
             let last = Arc::new(AtomicI32::new(0));
             let progress = Arc::clone(&last);
             let output = request
-                .run(file, move |_, pct| {
-                    if let Some(pct) = pct {
-                        assert!(pct >= progress.swap(pct, Ordering::Relaxed));
-                    }
-                })
+                .run(
+                    file,
+                    move |_, pct| {
+                        if let Some(pct) = pct {
+                            assert!(pct >= progress.swap(pct, Ordering::Relaxed));
+                        }
+                    },
+                    |_| panic!("仅节奏时应直接返回结果"),
+                )
                 .unwrap();
             let result = output.tempo.expect(&output.notice);
             assert_eq!(last.load(Ordering::Relaxed), 100);

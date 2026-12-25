@@ -726,6 +726,13 @@ dialog {
   background: var(--tint);
   border-color: transparent;
 }
+.lyric-fallback {
+  display: contents;
+}
+.recognizing-lyrics .lyric-fallback,
+body:not(.recognizing-lyrics) .lyric-pending {
+  display: none;
+}
 #popup {
   padding: 5px;
   z-index: 7;

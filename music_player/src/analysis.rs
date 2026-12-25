@@ -19,6 +19,7 @@ const TOO_LONG: &str = "AI 识别支持 10 分钟以内的歌曲";
 
 pub struct Request {
     pub models: PathBuf,
+    pub tempo: bool,
     pub lyrics: bool,
     pub download: bool,
     pub token: Weak<()>,
@@ -29,6 +30,10 @@ pub struct Output {
     pub file: Option<(u64, SystemTime)>,
     pub tempo: Option<Tempo>,
     pub lines: Vec<Line>,
+    // 仅模型正常执行完毕却没有结果时记录，出错或取消可以继续重试。
+    pub no_tempo: bool,
+    pub no_lyrics: bool,
+    pub failed: bool,
     pub notice: String,
 }
 
@@ -37,6 +42,7 @@ impl Request {
         &self,
         audio: File,
         report: impl Fn(&'static str, Option<i32>) + Send + Sync + 'static,
+        publish_tempo: impl FnOnce(Output),
     ) -> Result<Output, String> {
         let cancelled = || self.token.strong_count() == 0;
         report("解码音频", None);
@@ -46,15 +52,17 @@ impl Request {
             .ok()
             .and_then(|m| Some((m.len(), m.modified().ok()?)));
         let samples = decode(audio, &cancelled)?;
-        if samples.iter().all(|x| x.abs() < 0.0001) {
-            return Err("音频为静音，未识别到人声或节拍".into());
-        }
-
         // 某一模型失败或没有可靠结果时，仍然返回另一项的有效结果。
         let mut output = Output {
             file,
             ..Output::default()
         };
+        if samples.iter().all(|x| x.abs() < 0.0001) {
+            output.no_tempo = self.tempo;
+            output.no_lyrics = self.lyrics;
+            output.notice = "音频为静音，未识别到人声或节拍".into();
+            return Ok(output);
+        }
         let mut notes = vec![];
         let rhythm = || {
             report("校验节奏模型", None);
@@ -68,13 +76,31 @@ impl Request {
                 report("分析节奏", Some(p))
             })
         };
-        match rhythm() {
-            Ok(Some(tempo)) => {
-                notes.push(format!("{} BPM", tempo.bpm));
-                output.tempo = Some(tempo);
+        if self.tempo {
+            match rhythm() {
+                Ok(tempo) => {
+                    notes.push(
+                        tempo.as_ref().map_or_else(
+                            || "未识别到稳定节拍".into(),
+                            |t| format!("{} BPM", t.bpm),
+                        ),
+                    );
+                    output.no_tempo = tempo.is_none();
+                    output.tempo = tempo;
+                    // 转写耗时可能较长，节拍先交给播放器显示和缓存。
+                    if self.lyrics {
+                        publish_tempo(output);
+                        output = Output {
+                            file,
+                            ..Output::default()
+                        };
+                    }
+                }
+                Err(err) => {
+                    notes.push(err);
+                    output.failed = true;
+                }
             }
-            Ok(None) => notes.push("未识别到稳定节拍".into()),
-            Err(err) => notes.push(err),
         }
         if self.lyrics && !cancelled() {
             report("校验歌词模型", None);
@@ -93,8 +119,14 @@ impl Request {
                     notes.push(format!("已识别 {} 行歌词", lines.len()));
                     output.lines = lines;
                 }
-                Ok(_) => notes.push("未识别到清晰人声".into()),
-                Err(err) => notes.push(err),
+                Ok(_) => {
+                    output.no_lyrics = true;
+                    notes.push("未识别到清晰人声".into());
+                }
+                Err(err) => {
+                    notes.push(err);
+                    output.failed = true;
+                }
             }
         }
         output.notice = notes.join(" · ");
@@ -178,12 +210,14 @@ mod tests {
         let guard = Arc::new(());
         let request = Request {
             models: dir.path().to_owned(),
+            tempo: true,
             lyrics: true,
             download: false,
             token: Arc::downgrade(&guard),
         };
-        let result = request.run(audio(), |_, _| {}).unwrap();
+        let result = request.run(audio(), |_, _| {}, |_| panic!()).unwrap();
         assert!(result.tempo.is_none() && result.lines.is_empty());
+        assert!(result.failed && !result.no_tempo && !result.no_lyrics);
         assert!(result.notice.contains("确认下载"));
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }

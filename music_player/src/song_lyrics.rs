@@ -1,5 +1,5 @@
 //! 手动关联、AI 识别和联网结果分别保存在应用目录。曲库和原音乐目录都不写入歌词。
-use crate::tempo::Tempo;
+use crate::{analysis::Output, tempo::Tempo};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -29,7 +29,15 @@ pub struct Store {
 struct Cached {
     file: Option<(u64, SystemTime)>,
     lines: Vec<Line>,
+    // 旧版本只支持用户主动识别，缺少字段时保留原来的优先级。
+    #[serde(default)]
+    automatic: bool,
     tempo: Option<Tempo>,
+    // 只记录模型已完成但无结果的情况。取消、未运行和加载失败都应允许下次重试。
+    #[serde(default)]
+    no_tempo: bool,
+    #[serde(default)]
+    no_lyrics: bool,
 }
 
 impl Store {
@@ -66,8 +74,10 @@ impl Store {
 
     pub fn unlink(&self) -> Result<(), String> {
         let mut cached = self.cached();
-        if !cached.lines.is_empty() {
+        if !cached.lines.is_empty() || cached.no_lyrics {
             cached.lines.clear();
+            cached.automatic = false;
+            cached.no_lyrics = false;
             self.save(&cached)?;
         }
         match fs::remove_file(&self.manual) {
@@ -102,25 +112,33 @@ impl Store {
     }
 
     // 仅在控制线程确认任务仍有效后写入。单项重试失败时保留上一次成功的结果。
-    pub fn save_analysis(
-        &self,
-        lines: Vec<Line>,
-        tempo: Option<Tempo>,
-        file: Option<(u64, SystemTime)>,
-    ) -> Result<(), String> {
+    pub fn save_analysis(&self, output: Output, automatic: bool) -> Result<(), String> {
+        if output.lines.is_empty()
+            && output.tempo.is_none()
+            && !output.no_tempo
+            && !output.no_lyrics
+        {
+            return Ok(());
+        }
         let mut cached = self.cached();
         if self.local.is_some() {
-            if file.is_none() || file != self.stamp() {
+            if output.file.is_none() || output.file != self.stamp() {
                 return Err("歌曲文件已变更，请重新识别".into());
             }
-            cached.file = file;
+            cached.file = output.file;
         }
-        if !lines.is_empty() {
-            cached.lines = lines;
+        // 自动任务执行期间可能已有手动关联或主动识别的结果。仍可单独更新节拍。
+        if !output.lines.is_empty()
+            && (!automatic || ((cached.lines.is_empty() || cached.automatic) && !self.is_manual()))
+        {
+            cached.lines = output.lines;
+            cached.automatic = automatic;
         }
-        if tempo.is_some() {
-            cached.tempo = tempo;
+        if output.tempo.is_some() {
+            cached.tempo = output.tempo;
         }
+        cached.no_tempo = cached.tempo.is_none() && (cached.no_tempo || output.no_tempo);
+        cached.no_lyrics = cached.lines.is_empty() && (cached.no_lyrics || output.no_lyrics);
         self.save(&cached)
     }
 
@@ -136,6 +154,8 @@ pub struct Found {
     lines: Vec<Line>,
     message: String,
     tempo: Option<Tempo>,
+    no_tempo: bool,
+    no_lyrics: bool,
 }
 
 impl Found {
@@ -145,15 +165,15 @@ impl Found {
             lines,
             message: String::new(),
             tempo: None,
+            no_tempo: false,
+            no_lyrics: false,
         }
     }
 
     pub fn empty(message: impl Into<String>) -> Self {
         Self {
-            source: "none",
-            lines: vec![],
             message: message.into(),
-            tempo: None,
+            ..Self::new("none", vec![])
         }
     }
 }
@@ -188,28 +208,40 @@ impl Request {
         lookup: impl FnOnce(&Track) -> Result<Option<String>, String>,
     ) -> Found {
         let cached = self.store.as_ref().map(Store::cached).unwrap_or_default();
-        let mut result = self.match_lyrics(cached.lines, cancelled, lookup);
+        let manual = self
+            .store
+            .as_ref()
+            .map(|s| s.read(true))
+            .unwrap_or_default();
+        let mut result = if !manual.is_empty() {
+            Found::new("manual", manual)
+        } else if !cached.automatic && !cached.lines.is_empty() {
+            Found::new("ai", cached.lines)
+        } else {
+            // 每次都先匹配已有歌词，包括用户允许的联网查询。自动转写只作兜底。
+            let matched = self.match_lyrics(cancelled, lookup);
+            if matched.lines.is_empty() && !cached.lines.is_empty() {
+                Found::new("ai", cached.lines)
+            } else {
+                matched
+            }
+        };
         result.tempo = cached.tempo;
+        result.no_tempo = cached.no_tempo;
+        result.no_lyrics = cached.no_lyrics && result.lines.is_empty();
+        if result.no_lyrics {
+            result.message = "未识别到清晰人声".into();
+        }
         result
     }
 
     fn match_lyrics(
         &self,
-        ai: Vec<Line>,
         cancelled: &dyn Fn() -> bool,
         lookup: impl FnOnce(&Track) -> Result<Option<String>, String>,
     ) -> Found {
         let song = &self.song;
         let track = &song.track;
-        if let Some(store) = &self.store {
-            let lines = store.read(true);
-            if !lines.is_empty() {
-                return Found::new("manual", lines);
-            }
-        }
-        if !ai.is_empty() {
-            return Found::new("ai", ai);
-        }
         if let Some(folder) = &self.preferred {
             let lines = folder.lyrics(track);
             if !lines.is_empty() {
@@ -321,6 +353,91 @@ mod tests {
         Arc::new(AssetFolder::scan(dir, &|| false).unwrap())
     }
 
+    fn output(file: Option<(u64, SystemTime)>, lines: Vec<Line>, tempo: Option<Tempo>) -> Output {
+        Output {
+            file,
+            lines,
+            tempo,
+            ..Output::default()
+        }
+    }
+
+    #[test]
+    fn completed_empty_results_survive_restart_but_not_file_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = request(dir.path());
+        fs::write(&req.song.track.path, [0; 10]).unwrap();
+        let store = req.store.as_ref().unwrap();
+        let file = store.stamp();
+        let attempt = |no_tempo, no_lyrics| Output {
+            file,
+            no_tempo,
+            no_lyrics,
+            notice: "临时提示".into(),
+            ..Output::default()
+        };
+        store.save_analysis(attempt(false, false), true).unwrap();
+        assert!(!store.analysis.exists());
+        store.save_analysis(attempt(true, false), true).unwrap();
+        let partial = offline(&request(dir.path()));
+        assert!(partial.no_tempo && !partial.no_lyrics);
+        store.save_analysis(attempt(false, true), true).unwrap();
+        let value = serde_json::to_value(offline(&request(dir.path()))).unwrap();
+        assert_eq!(value["no_tempo"], true);
+        assert_eq!(value["no_lyrics"], true);
+        assert_eq!(value["message"], "未识别到清晰人声");
+        assert!(
+            !fs::read_to_string(&store.analysis)
+                .unwrap()
+                .contains("临时提示")
+        );
+
+        store.link("手动关联".as_bytes()).unwrap();
+        let manual = offline(&req);
+        assert!(!manual.no_lyrics && manual.message.is_empty());
+        store.unlink().unwrap();
+        let reset = offline(&req);
+        assert!(reset.no_tempo && !reset.no_lyrics);
+        store.save_analysis(attempt(false, true), true).unwrap();
+        fs::write(&req.song.track.path, [0; 11]).unwrap();
+        assert!(store.save_analysis(attempt(true, true), true).is_err());
+        let replaced = offline(&req);
+        assert!(!replaced.no_tempo && !replaced.no_lyrics);
+    }
+
+    #[test]
+    fn successful_retries_clear_only_their_own_flags_and_survive_empty_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = request(dir.path());
+        fs::write(&req.song.track.path, [0; 10]).unwrap();
+        let store = req.store.as_ref().unwrap();
+        let file = store.stamp();
+        let empty = || Output {
+            file,
+            no_lyrics: true,
+            no_tempo: true,
+            ..Output::default()
+        };
+        store.save_analysis(empty(), true).unwrap();
+        store
+            .save_analysis(output(file, lyrics::parse("识别成功"), None), false)
+            .unwrap();
+        let partial = offline(&req);
+        assert!(partial.no_tempo && !partial.no_lyrics);
+        let tempo = Tempo {
+            bpm: 100.,
+            beats: vec![0., 0.6],
+        };
+        store
+            .save_analysis(output(file, vec![], Some(tempo)), false)
+            .unwrap();
+        store.save_analysis(empty(), false).unwrap();
+        let found = offline(&request(dir.path()));
+        assert!(!found.no_tempo && !found.no_lyrics);
+        assert_eq!(found.tempo.unwrap().bpm, 100.);
+        assert_eq!(found.lines[0].text, "识别成功");
+    }
+
     #[test]
     fn analysis_is_reversible_and_keeps_beat_times_separate_from_words() {
         let dir = tempfile::tempdir().unwrap();
@@ -331,12 +448,16 @@ mod tests {
         fs::write(&sidecar, "原歌词").unwrap();
         let words = lyrics::parse("[00:01]<00:01>甲<00:01.23>乙<00:02>");
         let stamp = store.stamp();
-        store.save_analysis(words, None, stamp).unwrap();
+        store
+            .save_analysis(output(stamp, words, None), false)
+            .unwrap();
         let tempo = Tempo {
             bpm: 120.,
             beats: vec![0.1, 0.6, 1.1, 1.6],
         };
-        store.save_analysis(vec![], Some(tempo), stamp).unwrap();
+        store
+            .save_analysis(output(stamp, vec![], Some(tempo)), true)
+            .unwrap();
         let ai = offline(&request(dir.path()));
         assert_eq!(ai.source, "ai");
         assert_eq!(ai.lines[0].words[1].start, 1.23);
@@ -351,10 +472,113 @@ mod tests {
         assert_eq!(fs::read_to_string(sidecar).unwrap(), "原歌词");
         fs::write(&req.song.track.path, [0; 11]).unwrap();
         assert!(offline(&req).tempo.is_none());
-        assert!(store.save_analysis(ai.lines, None, stamp).is_err());
+        assert!(
+            store
+                .save_analysis(output(stamp, ai.lines, None), false)
+                .is_err()
+        );
         assert_eq!(offline(&req).source, "local");
         fs::write(&store.analysis, b"corrupt").unwrap();
         assert_eq!(offline(&req).source, "local");
+    }
+
+    #[test]
+    fn automatic_transcription_yields_to_all_local_sources() {
+        use lofty::prelude::{ItemKey, TagExt};
+        use lofty::tag::{Tag, TagType};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut req = request(dir.path());
+        let audio = &req.song.track.path;
+        fs::copy("../desktop_client/assets/music/daybreak.mp3", audio).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::UnsyncLyrics, "内嵌歌词".into());
+        tag.save_to_path(audio, Default::default()).unwrap();
+        let store = req.store.as_ref().unwrap();
+        let stamp = store.stamp();
+        store
+            .save_analysis(output(stamp, lyrics::parse("兜底"), None), true)
+            .unwrap();
+        // 手动仅分析节拍，不应把之前自动生成的歌词升为优先。
+        let tempo = Tempo {
+            bpm: 120.,
+            beats: vec![0.1, 0.6],
+        };
+        store
+            .save_analysis(output(stamp, vec![], Some(tempo)), false)
+            .unwrap();
+        let found = offline(&req);
+        assert_eq!(found.source, "embedded");
+        assert_eq!(found.tempo.unwrap().bpm, 120.);
+        fs::write(audio.with_extension("lrc"), "同目录歌词").unwrap();
+        assert_eq!(offline(&req).source, "local");
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("录音.lrc"), "指定目录歌词").unwrap();
+        req.preferred = Some(scan(folder.path()));
+        assert_eq!(offline(&req).source, "folder");
+        store.link("手动关联".as_bytes()).unwrap();
+        store
+            .save_analysis(output(stamp, lyrics::parse("迟到的自动结果"), None), true)
+            .unwrap();
+        assert_eq!(offline(&req).source, "manual");
+        assert_eq!(store.cached().lines[0].text, "兜底");
+    }
+
+    #[test]
+    fn online_lookup_can_supersede_automatic_lyrics_without_erasing_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut req = request(dir.path());
+        fs::write(&req.song.track.path, [0; 10]).unwrap();
+        let store = req.store.as_ref().unwrap();
+        store
+            .save_analysis(output(store.stamp(), lyrics::parse("兜底"), None), true)
+            .unwrap();
+        assert_eq!(offline(&request(dir.path())).source, "ai");
+        req.online = true;
+        for response in [
+            Err("网络错误".into()),
+            Ok(None),
+            Ok(Some("[ar:metadata]".into())),
+        ] {
+            assert_eq!(req.find(&|| false, |_| response).source, "ai");
+        }
+        let cancelled = Cell::new(false);
+        let fallback = req.find(&|| cancelled.get(), |_| {
+            cancelled.set(true);
+            Ok(Some("过期结果".into()))
+        });
+        assert_eq!(fallback.lines[0].text, "兜底");
+        assert!(!store.online.exists());
+        let matched = req.find(&|| false, |_| Ok(Some("[00:01]匹配结果".into())));
+        assert_eq!(matched.source, "online");
+        assert_eq!(offline(&req).lines[0].text, "匹配结果");
+        assert_eq!(store.cached().lines[0].text, "兜底");
+    }
+
+    #[test]
+    fn explicit_and_legacy_transcriptions_keep_precedence_over_late_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = request(dir.path());
+        fs::write(&req.song.track.path, [0; 10]).unwrap();
+        fs::write(req.song.track.path.with_extension("lrc"), "同目录歌词").unwrap();
+        let store = req.store.as_ref().unwrap();
+        let stamp = store.stamp();
+        store
+            .save_analysis(output(stamp, lyrics::parse("兜底"), None), true)
+            .unwrap();
+        store
+            .save_analysis(output(stamp, lyrics::parse("主动识别"), None), false)
+            .unwrap();
+        assert_eq!(offline(&req).lines[0].text, "主动识别");
+        let mut legacy = serde_json::to_value(store.cached()).unwrap();
+        for field in ["automatic", "no_tempo", "no_lyrics"] {
+            legacy.as_object_mut().unwrap().remove(field);
+        }
+        fs::write(&store.analysis, legacy.to_string()).unwrap();
+        store
+            .save_analysis(output(stamp, lyrics::parse("迟到的自动结果"), None), true)
+            .unwrap();
+        assert_eq!(offline(&req).lines[0].text, "主动识别");
     }
 
     #[test]
