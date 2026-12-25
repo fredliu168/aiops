@@ -160,6 +160,8 @@
   color-scheme: normal;
 }
 .frameless #podFrame {
+  /* 单独合成机身，避免 WebKit 将外壳图片的圆角外侧填成黑色。 */
+  isolation: isolate;
   height: 100%;
   width: 100%;
   box-shadow: none;

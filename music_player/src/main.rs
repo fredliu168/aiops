@@ -153,6 +153,8 @@ fn resize_player(
         use tao::platform::macos::WindowExtMacOS;
         window.set_resizable(!compact);
         window.set_decorations(!compact);
+        // 系统投影会在透明机身外额外描一圈黑线。
+        window.set_has_shadow(!compact);
         if compact {
             window.set_minimizable(true);
             window.set_closable(true);
