@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod controller;
+mod song_cover;
 mod song_lyrics;
 
 use base64::{Engine, engine::general_purpose::STANDARD};

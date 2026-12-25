@@ -1,5 +1,9 @@
 //! Starts this repository's server with a disposable FILE_ROOT, key and port.
 #![cfg(unix)]
+use image::{
+    ExtendedColorType, ImageEncoder, RgbImage,
+    codecs::png::{CompressionType, FilterType, PngEncoder},
+};
 use std::{
     fs,
     io::{BufRead, BufReader},
@@ -101,5 +105,51 @@ fn read_music_from_aiops() {
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].time, Some(2.25));
     assert_eq!(lines[0].text, "精确匹配占位");
+
+    let fallback = root.join("专辑/cover.jpg");
+    let exact = root.join("专辑/无声 - 测试.png");
+    // 不向上查找封面，不读取目录中的无关图片。
+    RgbImage::new(16, 16).save(root.join("cover.jpg")).unwrap();
+    RgbImage::new(16, 16)
+        .save(root.join("专辑/无关.png"))
+        .unwrap();
+    assert!(client.cover(&track, &|| false).unwrap().is_none());
+    assert_eq!(client.cover(&track, &|| true).unwrap_err(), "已取消");
+
+    RgbImage::new(32, 32).save(&fallback).unwrap();
+    let fallback_image = media::thumbnail(&fs::read(&fallback).unwrap()).unwrap();
+    fs::File::create(&exact)
+        .unwrap()
+        .set_len(media::MAX_COVER_BYTES + 1)
+        .unwrap();
+    assert_eq!(
+        client.cover(&track, &|| false).unwrap().unwrap(),
+        fallback_image
+    );
+    fs::write(&exact, b"invalid image").unwrap();
+    assert_eq!(
+        client.cover(&track, &|| false).unwrap().unwrap(),
+        fallback_image
+    );
+
+    // 生成跨越 4 MiB 分块边界的合法 PNG。同名图片应优先于 cover.jpg。
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(
+        &mut png,
+        CompressionType::Uncompressed,
+        FilterType::NoFilter,
+    )
+    .write_image(
+        &vec![255; 4 * 1024 * 1024],
+        1024,
+        1024,
+        ExtendedColorType::Rgba8,
+    )
+    .unwrap();
+    assert!(png.len() > 4 * 1024 * 1024);
+    fs::write(exact, &png).unwrap();
+    let cover = client.cover(&track, &|| false).unwrap().unwrap();
+    assert_eq!(cover, media::thumbnail(&png).unwrap());
+    assert_ne!(cover, fallback_image);
     assert_eq!(client.list("专辑", false, &|| false).unwrap().songs, [name]);
 }

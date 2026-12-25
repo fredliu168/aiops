@@ -57,17 +57,30 @@ function art(t) {
   if (t?.source === "demo") return `<span class="art ${logoNames[t.id - 1]}"></span>`;
   return `<span class="art" ${t ? `data-cover="${t.id}"` : ""}>${icon("disc")}</span>`;
 }
+// 同一首歌可能同时出现在播放栏、歌单、列表和歌词面板里。
+const visibleArt = new Set();
+function requestCovers() {
+  const ids = new Set([...visibleArt].map((el) => Number(el.dataset.cover)));
+  for (const id of requested) {
+    if (!ids.has(id)) {
+      requested.delete(id);
+      send("cancelCover", { id });
+    }
+  }
+  for (const id of ids) {
+    if (!covers.has(id) && !requested.has(id) && byId.has(id)) {
+      requested.add(id);
+      send("cover", { id });
+    }
+  }
+}
 const observer = new IntersectionObserver(
   (entries) => {
     for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      const id = Number(entry.target.dataset.cover);
-      observer.unobserve(entry.target);
-      if (!covers.has(id) && !requested.has(id) && byId.get(id)?.source === "local") {
-        requested.add(id);
-        send("cover", { id });
-      }
+      if (entry.isIntersecting && entry.target.isConnected) visibleArt.add(entry.target);
+      else visibleArt.delete(entry.target);
     }
+    requestCovers();
   },
   { rootMargin: "120px" },
 );
@@ -77,11 +90,17 @@ function paintCover(el, url) {
 }
 function observeArt() {
   observer.disconnect();
+  visibleArt.clear();
+  let waiting = false;
   all("[data-cover]").forEach((el) => {
     const id = Number(el.dataset.cover);
     if (covers.get(id)) paintCover(el, covers.get(id));
-    else if (!covers.has(id)) observer.observe(el);
+    else if (!covers.has(id)) {
+      waiting = true;
+      observer.observe(el);
+    }
   });
+  if (!waiting) requestCovers();
 }
 function love(id) {
   const on = favorites.has(id);
@@ -306,6 +325,7 @@ function more(anchor, id) {
       l.ids.includes(id) ? "circle-check" : "playlist",
       `${attrs} data-index="${i}"`,
     ]),
+    ...(byId.get(id)?.source === "demo" ? [] : [["refreshCover", "重新获取封面", "disc", attrs]]),
     ["remove", "从曲库移除", "trash", attrs],
   ];
   menu(anchor, entries);
@@ -350,11 +370,15 @@ function settings() {
     `<div class="pref"><span>外观</span><button class="pill" data-action="dark">${icon(lib.dark ? "sun" : "moon")}切换到${lib.dark ? "浅" : "深"}色</button></div>
     <div class="pref"><span class="label">AIOps 服务器<small>${connected ? esc(lib.server) : "未连接"}</small></span>
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
-    <label class="pref lyric-pref"><span>自动联网匹配歌词<small>同目录和歌曲内都没有歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
+    <label class="pref auto-pref"><span>自动联网匹配歌词<small>同目录和歌曲内都没有歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
     <input type="checkbox" id="onlineLyrics" role="switch" ${lib.online_lyrics ? "checked" : ""}></label>
+    <label class="pref auto-pref"><span>自动联网获取封面<small>浏览本地歌曲或播放 AIOps 音乐时，缺少封面才向 MusicBrainz 查询歌手和专辑。没有专辑时改用歌名。</small></span>
+    <input type="checkbox" id="onlineCovers" role="switch" ${lib.online_covers ? "checked" : ""}></label>
     <p>空格键播放或暂停，左右方向键快退或快进 5 秒。点击「词」查看歌词或关联 LRC 文件。</p>`,
   );
-  $("onlineLyrics").onchange = (e) => send("onlineLyrics", { enabled: e.target.checked });
+  for (const option of ["onlineLyrics", "onlineCovers"]) {
+    $(option).onchange = (e) => send(option, { enabled: e.target.checked });
+  }
 }
 let listing, pending;
 function connect(url = lib.server) {
@@ -656,6 +680,10 @@ function activate(el) {
       });
       break;
     }
+    case "refreshCover":
+      toast("正在查找封面…");
+      send(action, { id });
+      break;
     case "remove":
       confirmAction("从曲库移除", `移除「${byId.get(id).title}」？原始文件会保留。`, () =>
         send(action, { id }),
@@ -762,6 +790,14 @@ $("seek").onpointercancel = () => (busySeek = false);
 window.receive = (msg) => {
   switch (msg.event) {
     case "library":
+      if (
+        lib?.online_covers !== msg.data.online_covers ||
+        connected !== msg.connected ||
+        lib?.server !== msg.data.server
+      ) {
+        requested.clear();
+        for (const [id, data] of covers) if (!data) covers.delete(id);
+      }
       lib = msg.data;
       connected = msg.connected;
       render();
@@ -771,9 +807,19 @@ window.receive = (msg) => {
       break;
     case "cover":
       requested.delete(msg.id);
+      if (!byId.has(msg.id)) break;
+      covers.delete(msg.id);
       covers.set(msg.id, msg.data);
       if (covers.size > 128) covers.delete(covers.keys().next().value);
-      if (msg.data) all(`[data-cover="${msg.id}"]`).forEach((el) => paintCover(el, msg.data));
+      all(`[data-cover="${msg.id}"]`).forEach((el) => {
+        observer.unobserve(el);
+        visibleArt.delete(el);
+        if (msg.data) paintCover(el, msg.data);
+        else {
+          el.style.backgroundImage = "";
+          el.innerHTML = icon("disc");
+        }
+      });
       break;
     case "findingLyrics":
       findingLyrics(msg.id);

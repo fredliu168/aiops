@@ -1,8 +1,11 @@
 //! 音频和曲库只由控制线程修改。扫描、封面与网络请求在其他线程执行。
-use crate::song_lyrics::{Found, Request, Store};
+use crate::{
+    song_cover::{self, Mode as CoverMode},
+    song_lyrics::{Found, Request, Store},
+};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Weak, mpsc},
@@ -32,7 +35,7 @@ type Download = Result<(NamedTempFile, Option<Track>), String>;
 
 enum Work {
     Imported(Scan),
-    Media(Value),
+    Cover(song_cover::Response),
     Lyrics(Token, Found),
     LinkLyrics(u64, Option<Vec<u8>>),
     Listing(Token, String, bool, Result<(Client, Listing), String>),
@@ -66,7 +69,8 @@ struct Controller {
     progress: f64,
     cache: Option<(u64, NamedTempFile)>,
     cache_dir: Option<TempDir>,
-    covers: mpsc::Sender<(u64, PathBuf)>,
+    covers: mpsc::Sender<song_cover::Request>,
+    cover_jobs: HashMap<u64, (CoverMode, Arc<()>)>,
     lyrics: Option<LyricJob>,
     work: mpsc::Sender<Work>,
 }
@@ -75,15 +79,9 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
     let (tx, inputs) = mpsc::channel();
     thread::spawn(move || {
         let (work, done) = mpsc::channel();
-        let (covers, requests) = mpsc::channel::<(u64, PathBuf)>();
         let results = work.clone();
-        thread::spawn(move || {
-            for (id, file) in requests {
-                let response = json!({"event":"cover","id":id,"data":media::cover(&file)});
-                if results.send(Work::Media(response)).is_err() {
-                    break;
-                }
-            }
+        let covers = song_cover::start(move |response| {
+            let _ = results.send(Work::Cover(response));
         });
 
         // 无法解析原曲库时，允许临时播放，但不覆盖原文件。
@@ -107,6 +105,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             cache: None,
             cache_dir: None,
             covers,
+            cover_jobs: HashMap::new(),
             lyrics: None,
             work,
         };
@@ -302,7 +301,10 @@ impl Controller {
                         queue.current.get_or_insert(id);
                     }
                     "dequeue" => self.library.queue.remove(id),
-                    _ => self.library.remove(id),
+                    _ => {
+                        self.cover_jobs.remove(&id);
+                        self.library.remove(id);
+                    }
                 }
                 if self.library.queue.current != previous {
                     self.stop();
@@ -335,18 +337,31 @@ impl Controller {
                 }
                 self.find_lyrics(id);
             }
-            "cover" => {
-                let id = id()?;
-                let song = self.library.song(id).ok_or("曲库中没有这首歌")?;
-                if song.source == Source::Local {
-                    let _ = self.covers.send((id, song.track.path.clone()));
-                } else if let Some((current, file)) = &self.cache
-                    && *current == id
-                    && song.source == Source::Remote
+            "onlineCovers" => {
+                self.library.online_covers = cmd["enabled"].as_bool().ok_or("封面设置无效")?;
+                self.cover_jobs.clear();
+                self.changed();
+                if self.state != State::Stopped
+                    && let Some(id) = self.library.queue.current
                 {
-                    let _ = self.covers.send((id, file.path().into()));
-                } else {
-                    (self.emit)(json!({"event":"cover","id":id,"data":null}));
+                    self.find_cover(id, CoverMode::Playing);
+                }
+            }
+            "cover" | "refreshCover" => {
+                let id = id()?;
+                self.find_cover(
+                    id,
+                    if action == "cover" {
+                        CoverMode::Visible
+                    } else {
+                        CoverMode::Refresh
+                    },
+                );
+            }
+            "cancelCover" => {
+                let id = id()?;
+                if let Some((CoverMode::Visible, _)) = self.cover_jobs.get(&id) {
+                    self.cover_jobs.remove(&id);
                 }
             }
             "connect" | "browse" => self.browse(cmd),
@@ -354,6 +369,7 @@ impl Controller {
             "disconnect" => {
                 self.client = None;
                 self.browsing = None;
+                self.cover_jobs.clear();
                 if self
                     .library
                     .queue
@@ -479,10 +495,8 @@ impl Controller {
         match self.audio.play(path) {
             Ok(()) => {
                 self.state = State::Playing;
-                if song.source == Source::Remote {
-                    let _ = self.covers.send((id, path.to_owned()));
-                }
                 self.library.played(id);
+                self.find_cover(id, CoverMode::Playing);
                 self.find_lyrics(id);
             }
             Err(error) => {
@@ -492,6 +506,45 @@ impl Controller {
         }
         self.changed();
         self.status();
+    }
+
+    fn find_cover(&mut self, id: u64, mode: CoverMode) {
+        if mode == CoverMode::Visible && self.cover_jobs.contains_key(&id) {
+            return;
+        }
+        let Some(song) = self.library.song(id).filter(|s| s.source != Source::Demo) else {
+            return;
+        };
+        let remote = song.source == Source::Remote;
+        let audio = self
+            .cache
+            .as_ref()
+            .filter(|(current, _)| remote && *current == id)
+            .map(|(_, file)| file.path().to_owned());
+        // 列表不会为封面下载远端音频。播放和主动刷新时才访问 AIOps 目录。
+        let client = self
+            .client
+            .as_ref()
+            .filter(|c| remote && mode != CoverMode::Visible && c.url() == song.server)
+            .cloned();
+        let online = self.library.online_covers
+            && (!remote || mode == CoverMode::Refresh || audio.is_some());
+        let guard = Arc::new(());
+        let job = song_cover::Request {
+            song: song.clone(),
+            mode,
+            directory: self
+                .path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(|dir| dir.join("covers")),
+            audio,
+            client,
+            online,
+            token: Arc::downgrade(&guard),
+        };
+        self.cover_jobs.insert(id, (mode, guard));
+        let _ = self.covers.send(job);
     }
 
     fn lyric_store(&self, id: u64) -> Result<Store, String> {
@@ -608,7 +661,13 @@ impl Controller {
 
     fn result(&mut self, event: Work) {
         match event {
-            Work::Media(response) => (self.emit)(response),
+            Work::Cover(response) if response.token.strong_count() != 0 => {
+                self.cover_jobs.remove(&response.id);
+                (self.emit)(json!({"event":"cover","id":response.id,"data":response.data}));
+                if let Some(notice) = response.notice {
+                    self.toast(notice);
+                }
+            }
             Work::Lyrics(token, result) if token.strong_count() != 0 => {
                 if let Some(job) = &mut self.lyrics {
                     let mut response = json!(result);
@@ -658,6 +717,7 @@ impl Controller {
                         self.library.server = client.url().to_owned();
                         self.client = Some(client);
                         if !connected {
+                            self.cover_jobs.clear();
                             if self
                                 .library
                                 .queue
@@ -872,6 +932,52 @@ mod tests {
         assert_eq!(data["data"]["queue"]["ids"], json!([1, 3]));
         assert_eq!(session.event("status")["id"], 1);
         session.close();
+    }
+
+    #[test]
+    fn old_library_gets_covers_without_contacting_third_parties() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        let mut library = Library::default();
+        library.add(
+            Track {
+                path: dir.path().join("曲目.wav"),
+                artist: "占位歌手".into(),
+                album: "测试专辑".into(),
+                title: "曲目".into(),
+                duration: 60.0,
+            },
+            Source::Local,
+            "",
+        );
+        let mut legacy = json!(library);
+        legacy.as_object_mut().unwrap().remove("online_covers");
+        fs::write(&path, legacy.to_string()).unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(session.event("library")["data"]["online_covers"], false);
+        session.cmd(json!({"cmd":"cover","id":3}));
+        assert!(session.event("cover")["data"].is_null());
+
+        image::RgbImage::new(64, 64)
+            .save(dir.path().join("Folder.PNG"))
+            .unwrap();
+        session.cmd(json!({"cmd":"refreshCover","id":3}));
+        let image = session.event("cover");
+        assert_eq!(image["id"], 3);
+        assert!(
+            image["data"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/jpeg;base64,")
+        );
+        assert_eq!(session.event("toast")["text"], "已更新封面");
+        session.cmd(json!({"cmd":"onlineCovers","enabled":true}));
+        session.close();
+        let saved = Library::load(&path).unwrap();
+        assert!(saved.online_covers);
+        assert!(!saved.online_lyrics);
+        assert!(!fs::read_to_string(&path).unwrap().contains("data:image"));
     }
 
     #[test]

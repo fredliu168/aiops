@@ -1,3 +1,4 @@
+pub mod artwork;
 pub mod audio;
 pub mod library;
 pub mod lyrics;

@@ -1,7 +1,7 @@
 //! 星巡文件接口。仅通过 page、range 访问 FILE_ROOT 中的音乐。
 use crate::{
     lyrics,
-    media::{EXTENSIONS, Track},
+    media::{self, EXTENSIONS, Track},
 };
 use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -21,6 +21,7 @@ use tempfile::NamedTempFile;
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 const MAX_TOTAL: u64 = 10 * 1024 * 1024 * 1024;
 const INVALID: &str = "星巡服务端响应格式无效";
+const CANCELLED: &str = "已取消";
 
 #[derive(Clone)]
 pub struct Client {
@@ -56,12 +57,16 @@ struct Entry {
 }
 
 impl Entry {
+    fn is_file_within(&self, max: u64) -> bool {
+        self.kind == "file" && self.bytes.is_some_and(|n| (1..=max).contains(&n))
+    }
+
     fn is_lyric(&self) -> bool {
-        self.kind == "file"
-            && self
-                .bytes
-                .is_some_and(|n| (1..=lyrics::MAX_BYTES as u64).contains(&n))
-            && lyrics::lrc_stem(&self.name).is_some()
+        self.is_file_within(lyrics::MAX_BYTES as u64) && lyrics::lrc_stem(&self.name).is_some()
+    }
+
+    fn is_cover(&self) -> bool {
+        self.is_file_within(media::MAX_COVER_BYTES) && media::is_cover_name(&self.name)
     }
 }
 
@@ -92,6 +97,12 @@ fn audio_extension(path: &str) -> Result<&str, String> {
         return Err("远程曲目路径无效".into());
     }
     extension(path).ok_or_else(|| "不支持该远程音频格式".into())
+}
+
+fn track_dir(track: &Track) -> Result<&str, String> {
+    let path = track.path.to_str().ok_or("远程曲目路径无效")?;
+    audio_extension(path)?;
+    Ok(path.rsplit_once('/').map_or("", |(dir, _)| dir))
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -244,14 +255,14 @@ impl Client {
         let mut after = None;
         loop {
             if cancelled() {
-                return Err("已取消".into());
+                return Err(CANCELLED.into());
             }
             let page: Page = self.call(json!({
                 "op": "page", "path": if dir.is_empty() { "." } else { dir },
                 "hide_hidden": true, "after": after
             }))?;
             if cancelled() {
-                return Err("已取消".into());
+                return Err(CANCELLED.into());
             }
             if page.next.is_some()
                 && (page.next <= after
@@ -308,9 +319,7 @@ impl Client {
         track: &Track,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<lyrics::Line>, String> {
-        let path = track.path.to_str().ok_or("远程曲目路径无效")?;
-        audio_extension(path)?;
-        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let dir = track_dir(track)?;
         let exact = track.path.with_extension("lrc");
         let mut candidates = Vec::new();
         self.visit_dir(dir, cancelled, |entry| {
@@ -328,19 +337,67 @@ impl Client {
         let Some(name) = lyrics::best_sidecar(track, candidates.iter().map(String::as_str)) else {
             return Ok(vec![]);
         };
-        if cancelled() {
-            return Err("已取消".into());
+        let bytes = self.sidecar_bytes(&join(dir, name), lyrics::MAX_BYTES as u64, cancelled)?;
+        Ok(lyrics::decode(&bytes))
+    }
+
+    pub fn cover(
+        &self,
+        track: &Track,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<String>, String> {
+        let dir = track_dir(track)?;
+        let mut candidates = Vec::new();
+        self.visit_dir(dir, cancelled, |entry| {
+            if entry.is_cover() {
+                candidates.push(entry.name);
+            }
+            Continue(())
+        })?;
+        // 先选再下载。首选封面损坏或已被移走时，继续尝试同目录的下一级候选。
+        let mut last_error = None;
+        for name in media::ranked_covers(track, candidates) {
+            let path = join(dir, &name);
+            match self.sidecar_bytes(&path, media::MAX_COVER_BYTES, cancelled) {
+                Ok(bytes) => {
+                    if let Some(image) = media::thumbnail(&bytes) {
+                        return Ok(Some(image));
+                    }
+                }
+                Err(error) if error == CANCELLED => return Err(error),
+                Err(error) => last_error = Some(error),
+            }
         }
-        // 歌词上限小于单个 range，目录读取后文件仍有可能变化。
-        let chunk: Chunk =
-            self.call(json!({"op": "range", "path": join(dir, name), "offset": 0}))?;
-        if cancelled() {
-            return Err("已取消".into());
+        last_error.map_or(Ok(None), Err)
+    }
+
+    fn sidecar_bytes(
+        &self,
+        path: &str,
+        limit: u64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        let mut expected = None;
+        loop {
+            if cancelled() {
+                return Err(CANCELLED.into());
+            }
+            let offset = bytes.len() as u64;
+            let chunk: Chunk = self.call(json!({"op": "range", "path": path, "offset": offset}))?;
+            if cancelled() {
+                return Err(CANCELLED.into());
+            }
+            // 目录读取后文件有可能变化，逐块复核大小、版本和分块长度。
+            let total = chunk.total;
+            if total == 0 || total > limit {
+                return Ok(vec![]);
+            }
+            bytes.extend(chunk.decode(offset, &mut expected)?);
+            if bytes.len() as u64 == total {
+                return Ok(bytes);
+            }
         }
-        if chunk.total == 0 || chunk.total > lyrics::MAX_BYTES as u64 {
-            return Ok(vec![]);
-        }
-        Ok(lyrics::decode(&chunk.decode(0, &mut None)?))
     }
 
     pub fn download_in(
@@ -364,7 +421,7 @@ impl Client {
                 .map_err(|_| "无法写入音频临时文件，请检查剩余空间")?;
             offset += bytes.len() as u64;
             if !progress(offset, total) {
-                return Err("已取消".into());
+                return Err(CANCELLED.into());
             }
             if offset == total {
                 return Ok(file);
@@ -376,16 +433,16 @@ impl Client {
 impl Chunk {
     fn decode(self, offset: u64, expected: &mut Option<(u64, String)>) -> Result<Vec<u8>, String> {
         if self.version.is_empty() || self.total > MAX_TOTAL || offset >= self.total {
-            return Err("远程音频为空或文件大小无效".into());
+            return Err("远程文件为空或大小无效".into());
         }
         let identity = (self.total, self.version);
         if expected.as_ref().is_some_and(|first| first != &identity) {
-            return Err("下载期间远程音频已更改，请重新播放".into());
+            return Err("下载期间远程文件已更改，请重试".into());
         }
         *expected = Some(identity);
         let bytes = STANDARD.decode(self.data).map_err(|_| INVALID)?;
         if bytes.len() as u64 != (self.total - offset).min(CHUNK_SIZE) {
-            return Err("远程音频分块长度不匹配".into());
+            return Err("远程文件分块长度不匹配".into());
         }
         Ok(bytes)
     }
@@ -454,6 +511,26 @@ mod tests {
         entry.kind = "file".into();
         entry.name = "测试.lrc.bak".into();
         assert!(!entry.is_lyric());
+    }
+
+    #[test]
+    fn covers_only_consider_regular_images_within_the_limit() {
+        let mut entry = Entry {
+            name: "Cover.JPG".into(),
+            kind: "file".into(),
+            bytes: Some(media::MAX_COVER_BYTES),
+        };
+        assert!(entry.is_cover());
+        for size in [None, Some(0), Some(media::MAX_COVER_BYTES + 1)] {
+            entry.bytes = size;
+            assert!(!entry.is_cover());
+        }
+        entry.bytes = Some(1);
+        entry.kind = "other".into();
+        assert!(!entry.is_cover());
+        entry.kind = "file".into();
+        entry.name = "Cover.jpg.bak".into();
+        assert!(!entry.is_cover());
     }
 
     #[test]

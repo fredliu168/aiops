@@ -141,10 +141,13 @@ impl Track {
     }
 }
 
-const MAX_COVER_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_COVER_BYTES: u64 = 16 * 1024 * 1024;
 
-/// 仅在界面请求封面时解析图片，优先使用内嵌正面封面。
-pub fn cover(path: &Path) -> Option<String> {
+/// 远程音频缓存的文件名与原曲无关，只读取音频中的图片。
+pub fn embedded_cover(path: &Path) -> Option<String> {
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
     let file = Probe::open(path)
         .ok()?
         .options(ParseOptions::new().read_properties(false))
@@ -152,27 +155,106 @@ pub fn cover(path: &Path) -> Option<String> {
         .ok()?
         .read()
         .ok()?;
-    let picture = file
-        .tags()
+    let pictures = file.tags().iter().flat_map(|tag| tag.pictures());
+    let (front, others) =
+        pictures.partition::<Vec<_>, _>(|p| p.pic_type() == PictureType::CoverFront);
+    front
+        .into_iter()
+        .chain(others)
+        .find_map(|p| thumbnail(p.data()))
+}
+
+fn cover_stem(name: &str) -> Option<&str> {
+    if name.contains(['/', '\\', '\0', ':']) || name.starts_with("._") {
+        return None;
+    }
+    let (stem, extension) = name.rsplit_once('.')?;
+    let supported = ["jpg", "jpeg", "png", "webp"]
         .iter()
-        .find_map(|tag| tag.get_picture_type(PictureType::CoverFront))
-        .or_else(|| file.tags().iter().find_map(|tag| tag.pictures().first()));
-    if let Some(image) = picture.and_then(|p| thumbnail(p.data())) {
+        .any(|ext| extension.eq_ignore_ascii_case(ext));
+    (supported && !stem.trim().is_empty()).then_some(stem)
+}
+
+pub fn is_cover_name(name: &str) -> bool {
+    cover_stem(name).is_some()
+}
+
+pub fn best_cover<'a>(
+    track: &Track,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    ranked_covers(track, candidates).next()
+}
+
+/// 同目录内只保留各优先级的唯一文件。多个同级候选有歧义时跳过该级。
+pub(crate) fn ranked_covers<T: AsRef<str>>(
+    track: &Track,
+    candidates: impl IntoIterator<Item = T>,
+) -> impl Iterator<Item = T> {
+    let normalize = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let audio = track
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let album = if track.album == "未知专辑" {
+        ""
+    } else {
+        &track.album
+    };
+    let mut levels = [
+        audio,
+        &track.title,
+        album,
+        "cover",
+        "folder",
+        "front",
+        "album",
+    ]
+    .map(|key| (normalize(key), None::<T>, false));
+    for name in candidates {
+        let Some(stem) = cover_stem(name.as_ref()) else {
+            continue;
+        };
+        let key = normalize(stem);
+        if let Some((_, choice, ambiguous)) = levels.iter_mut().find(|(k, _, _)| *k == key) {
+            if let Some(previous) = choice {
+                *ambiguous |= previous.as_ref() != name.as_ref();
+            } else {
+                *choice = Some(name);
+            }
+        }
+    }
+    levels
+        .into_iter()
+        .filter_map(|(_, choice, ambiguous)| choice.filter(|_| !ambiguous))
+}
+
+pub fn local_cover(track: &Track) -> Option<String> {
+    if let Some(image) = embedded_cover(&track.path) {
         return Some(image);
     }
-    let parent = path.parent()?;
-    [
-        "cover.jpg",
-        "cover.jpeg",
-        "cover.png",
-        "folder.jpg",
-        "folder.png",
-        "cover.webp",
-    ]
-    .iter()
-    .find_map(|name| {
+    let parent = track.path.parent()?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let names = parent.read_dir().ok()?.flatten().filter_map(|entry| {
+        if !entry.file_type().ok()?.is_file() {
+            return None;
+        }
+        entry.file_name().into_string().ok()
+    });
+    // 只打开目录中实际存在的普通文件，不用标签内容拼接路径。
+    ranked_covers(track, names).find_map(|name| {
         let path = parent.join(name);
-        let metadata = path.metadata().ok()?;
+        let metadata = path.symlink_metadata().ok()?;
         if !metadata.is_file() || metadata.len() > MAX_COVER_BYTES {
             return None;
         }
@@ -185,7 +267,7 @@ pub fn cover(path: &Path) -> Option<String> {
     })
 }
 
-fn thumbnail(bytes: &[u8]) -> Option<String> {
+pub fn thumbnail(bytes: &[u8]) -> Option<String> {
     if bytes.len() as u64 > MAX_COVER_BYTES {
         return None;
     }
@@ -258,10 +340,12 @@ mod tests {
         assert_eq!(remote.artist, "歌手");
         assert_eq!(remote.title, "远程曲名");
         assert_eq!(remote.path, Path::new("专辑/歌手 - 远程曲名.wav"));
-        assert!(cover(&path).is_none());
-        let external = dir.path().join("cover.png");
+        let local = read_track(path.clone()).unwrap();
+        assert!(local_cover(&local).is_none());
+        let external = dir.path().join("Cover.PnG");
         RgbImage::new(800, 400).save(&external).unwrap();
-        assert_eq!(cover_size(&path), (512, 256));
+        assert!(embedded_cover(&path).is_none());
+        assert_eq!(cover_size(local_cover(&local)), (512, 256));
 
         let mut tag = Tag::new(TagType::Id3v2);
         tag.set_artist("歌手".into());
@@ -278,7 +362,57 @@ mod tests {
         assert_eq!(song.title, "曲名");
         assert_eq!(song.artist, "歌手");
         assert_eq!(song.album, "专辑");
-        assert_eq!(cover_size(&path), (32, 32));
+        assert_eq!(cover_size(embedded_cover(&path)), (32, 32));
+        assert_eq!(cover_size(local_cover(&song)), (32, 32));
+    }
+
+    #[test]
+    fn cover_match_uses_unique_sibling_names_in_priority_order() {
+        let mut track = Track {
+            path: "目录/01 Demo.flac".into(),
+            title: "曲名".into(),
+            artist: "歌手".into(),
+            album: "专辑".into(),
+            duration: 1.0,
+        };
+        let names = [
+            "01   demo.PNG",
+            "曲名.jPg",
+            "专辑.webp",
+            "COVER.jpeg",
+            "Folder.PNG",
+            "FRONT.webp",
+            "album.jpg",
+        ];
+        for i in 0..names.len() {
+            assert_eq!(
+                best_cover(&track, names[i..].iter().rev().copied()),
+                Some(names[i])
+            );
+        }
+        assert_eq!(
+            best_cover(&track, ["01 demo.jpg", "01 Demo.png", "专辑.jpg"]),
+            Some("专辑.jpg")
+        );
+        assert_eq!(best_cover(&track, ["cover.png", "Cover.JPG"]), None);
+        assert_eq!(
+            best_cover(&track, ["cover.png", "cover.png"]),
+            Some("cover.png")
+        );
+        track.album = "未知专辑".into();
+        assert_eq!(best_cover(&track, ["未知专辑.jpg", "歌曲.jpg"]), None);
+        for name in [
+            "../cover.jpg",
+            r"..\front.jpg",
+            "/folder.png",
+            "C:album.jpg",
+            "._cover.jpg",
+            ".jpg",
+            "cover.png.bak",
+            "cover.gif",
+        ] {
+            assert!(!is_cover_name(name));
+        }
     }
 
     #[test]
@@ -286,15 +420,41 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.wav");
         silence(&path);
-        fs::write(dir.path().join("cover.jpg"), b"bad").unwrap();
+        let track = read_track(path.clone()).unwrap();
+        fs::write(dir.path().join("test.jpg"), b"bad").unwrap();
         RgbImage::new(4097, 1)
             .save(dir.path().join("cover.png"))
             .unwrap();
-        assert!(cover(&path).is_none());
+        File::create(dir.path().join("folder.jpg"))
+            .unwrap()
+            .set_len(MAX_COVER_BYTES + 1)
+            .unwrap();
+        assert!(local_cover(&track).is_none());
+        RgbImage::new(30, 30)
+            .save(dir.path().join("front.jpg"))
+            .unwrap();
+        assert_eq!(cover_size(local_cover(&track)), (30, 30));
     }
 
-    fn cover_size(path: &Path) -> (u32, u32) {
-        let data = cover(path).unwrap();
+    #[cfg(unix)]
+    #[test]
+    fn cover_lookup_ignores_symlinks_and_subdirectories() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("专辑");
+        fs::create_dir(&folder).unwrap();
+        let song = folder.join("01.wav");
+        silence(&song);
+        let track = read_track(song).unwrap();
+        let cover = dir.path().join("cover.png");
+        RgbImage::new(20, 20).save(&cover).unwrap();
+        std::os::unix::fs::symlink(&cover, folder.join("01.png")).unwrap();
+        fs::create_dir(folder.join("其他")).unwrap();
+        fs::copy(cover, folder.join("其他/cover.png")).unwrap();
+        assert!(local_cover(&track).is_none());
+    }
+
+    fn cover_size(data: Option<String>) -> (u32, u32) {
+        let data = data.unwrap();
         let jpeg = STANDARD
             .decode(data.strip_prefix("data:image/jpeg;base64,").unwrap())
             .unwrap();
