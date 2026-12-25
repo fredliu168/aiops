@@ -21,7 +21,7 @@
   align-items: center;
   justify-content: center;
   gap: min(4vw, 6.4vh);
-  padding: 22px 3vw 10px;
+  padding: 22px 3vw min(4vh, 48px);
   background-color: var(--paper);
   color: #202023;
 }
@@ -150,7 +150,17 @@
     --pod-width: min(92vw, 52.6vh, 590px);
   }
 }
-.compact .pod-bar {
+#podWaveform {
+  position: absolute;
+  bottom: min(1.35vh, 18px);
+  width: min(86vw, 142vh, 1580px);
+  height: min(5.2vh, 58px);
+  color: var(--blue);
+  pointer-events: none;
+  mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+}
+.compact .pod-bar,
+.compact #podWaveform {
   display: none;
 }
 .frameless,

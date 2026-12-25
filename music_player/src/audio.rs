@@ -1,9 +1,13 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source, mixer::Mixer};
+
+mod waveform;
+use waveform::Waveform;
 
 pub struct Audio {
     current: Option<Playback>,
@@ -16,6 +20,7 @@ struct Playback {
     path: PathBuf,
     mixer: Mixer,
     sink: Sink,
+    waveform: Arc<Waveform>,
     offset: Duration,
     duration: Option<Duration>,
 }
@@ -41,11 +46,12 @@ impl Playback {
         let duration = source.total_duration();
         let sink = Sink::connect_new(mixer);
         sink.set_volume(volume);
-        sink.append(source);
+        let waveform = Waveform::append(&sink, source);
         Self {
             path: path.to_owned(),
             mixer: mixer.clone(),
             sink,
+            waveform,
             offset: Duration::ZERO,
             duration,
         }
@@ -133,8 +139,13 @@ impl Audio {
         }
         track.sink = sink;
         track.offset = pos;
-        track.sink.append(source);
+        track.waveform = Waveform::append(&track.sink, source);
         Ok(())
+    }
+
+    /// 自开始播放或最近一次跳转以来的 10 ms 采样段数，以及最近 4 秒的音量波形。
+    pub fn waveform(&self) -> Option<(u64, Vec<u8>)> {
+        Some(self.current.as_ref()?.waveform.snapshot(self.volume))
     }
 
     pub fn position(&self) -> f64 {
@@ -208,6 +219,9 @@ mod tests {
         assert!(!audio.finished());
         samples.by_ref().take(RATE as usize / 4).for_each(drop);
         assert!((audio.position() - 0.25).abs() < 0.02);
+        let (count, levels) = audio.waveform().unwrap();
+        assert!((count as f64 * 0.01 - audio.position()).abs() < 0.02);
+        assert_eq!(levels, vec![0; count as usize]);
 
         audio.set_paused(true);
         audio.set_volume(1.2);
@@ -217,6 +231,7 @@ mod tests {
         audio.seek(0.5).unwrap();
         samples.by_ref().take(RATE as usize).for_each(drop);
         assert_eq!(audio.position(), 0.5);
+        assert_eq!(audio.waveform(), Some((0, vec![])));
         assert_eq!(audio.current.as_ref().unwrap().sink.volume(), 1.0);
         assert!(!audio.finished());
 
@@ -226,6 +241,7 @@ mod tests {
         samples.by_ref().take(1_000).for_each(drop);
         assert!(audio.finished());
         audio.stop();
+        assert_eq!(audio.waveform(), None);
         assert!(!audio.finished());
         assert_eq!(audio.position(), 0.0);
         assert!(audio.duration().is_none());

@@ -1221,6 +1221,9 @@ window.receive = (msg) => {
     case "compactWindow":
       document.documentElement.classList.toggle("frameless", msg.active);
       break;
+    case "waveform":
+      pod.waveform(msg);
+      break;
     case "status":
       updateStatus(msg);
       break;

@@ -17,6 +17,7 @@ function createPortable() {
   let page = "",
     selection = 0,
     items = [];
+  const wave = createWaveform($("podWaveform"));
 
   function compact(value) {
     $("podLibrary").hidden = value;
@@ -162,6 +163,7 @@ function createPortable() {
       if (song) requestLyrics(song.id);
       else lyrics("");
     }
+    wave.refresh(songId);
     if (page) renderMenu();
     update();
     return true;
@@ -398,5 +400,110 @@ function createPortable() {
   function refreshOptions() {
     if (page === "options") renderMenu();
   }
-  return { render, update, lyrics, keydown, resetList, refreshOptions };
+  return { render, update, lyrics, keydown, resetList, refreshOptions, waveform: wave.receive };
+}
+
+// 最近 4 秒，每 10ms 一个音量值。波峰和波谷锚定在音频时间轴上。
+function createWaveform(canvas) {
+  const ctx = canvas.getContext("2d");
+  let visible = false,
+    track,
+    levels = [],
+    end = 0,
+    cursor = 0,
+    frame;
+
+  function draw() {
+    if (!visible) return;
+    const { width, height } = canvas;
+    const mid = height / 2;
+    const first = end - levels.length;
+    ctx.clearRect(0, 0, width, height);
+
+    function curve(span, scale, opacity, weight) {
+      ctx.lineWidth = weight * devicePixelRatio;
+      ctx.globalAlpha = opacity;
+      ctx.beginPath();
+      let x = -span * width / 400;
+      let y = mid;
+      ctx.moveTo(x, y);
+      for (let i = Math.floor((cursor - 400) / span) * span; i <= cursor + span; i += span) {
+        let peak = 0;
+        let peakAt = i;
+        for (let j = i; j < i + span; j++) {
+          if (levels[j - first] > peak) {
+            peak = levels[j - first];
+            peakAt = j;
+          }
+        }
+        // 用峰值所在位置微调波宽，避免相邻两个重音挤成尖角。
+        const nextX = width * (1 + ((i + peakAt) / 2 - cursor) / 400);
+        const strength = (peak / 44) ** 3;
+        const amp = (mid - ctx.lineWidth) * scale * strength / (1 + strength);
+        const nextY = mid + (i % (span * 2) ? amp : -amp);
+        const handle = (x + nextX) / 2;
+        ctx.bezierCurveTo(handle, y, handle, nextY, nextX, nextY);
+        x = nextX;
+        y = nextY;
+      }
+      ctx.stroke();
+    }
+    if (levels.length) curve(19, 0.68, 0.32, 1.35);
+    curve(12, 1, levels.length ? 0.96 : 0.22, levels.length ? 2 : 1);
+  }
+  function receive(msg) {
+    if (!visible || msg.id !== track) return;
+    cancelAnimationFrame(frame);
+    levels = msg.levels.some(Boolean) ? msg.levels : [];
+    end = levels.length ? msg.end : 0;
+    const start = cursor;
+    const at = performance.now();
+    // 只在连续播放时补间位置，暂停、跳转和恢复窗口都直接显示最新快照。
+    if (!status.playing || reducedMotion.matches || end <= start || end - start > 15) {
+      cursor = end;
+      draw();
+      return;
+    }
+    function scroll(now) {
+      cursor = start + (end - start) * Math.min(1, Math.max(0, (now - at) / 50));
+      draw();
+      if (cursor < end) frame = requestAnimationFrame(scroll);
+    }
+    frame = requestAnimationFrame(scroll);
+  }
+  function refresh(id) {
+    if (id !== track) {
+      cancelAnimationFrame(frame);
+      track = id;
+      levels = [];
+      end = cursor = 0;
+    }
+    if (visible) {
+      const tint = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      tint.addColorStop(0, "#50cafa");
+      tint.addColorStop(0.5, getComputedStyle(canvas).color);
+      tint.addColorStop(1, "#4fbffc");
+      ctx.strokeStyle = tint;
+      draw();
+    }
+  }
+  function resize() {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const active = !document.hidden && width > 0 && height > 0;
+    if (visible !== active) {
+      visible = active;
+      send("watchWaveform", { enabled: active });
+    }
+    if (!active) {
+      cancelAnimationFrame(frame);
+      return;
+    }
+    canvas.width = Math.round(width * devicePixelRatio);
+    canvas.height = Math.round(height * devicePixelRatio);
+    refresh(track);
+  }
+  new ResizeObserver(resize).observe(canvas);
+  document.addEventListener("visibilitychange", resize);
+  return { receive, refresh };
 }

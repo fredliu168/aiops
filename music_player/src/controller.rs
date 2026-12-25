@@ -101,6 +101,7 @@ struct Controller {
     save_at: Option<Instant>,
     audio: Audio,
     state: State,
+    waveform_visible: bool,
     client: Option<Client>,
     browsing: Option<Arc<()>>,
     downloading: Option<Arc<()>>,
@@ -141,6 +142,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             save_at: None,
             audio,
             state: State::Stopped,
+            waveform_visible: false,
             client: None,
             browsing: None,
             downloading: None,
@@ -157,6 +159,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
         };
         app.sync_folders(false);
         let mut tick = Instant::now();
+        let mut wave_tick = Instant::now();
         loop {
             match inputs.recv_timeout(Duration::from_millis(50)) {
                 Ok(Input::Cmd(cmd)) => {
@@ -186,6 +189,10 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             }
             if app.state == State::Playing && app.audio.finished() {
                 app.advance(false, true);
+            }
+            if app.state == State::Playing && wave_tick.elapsed() >= Duration::from_millis(50) {
+                app.waveform();
+                wave_tick = Instant::now();
             }
             if tick.elapsed() >= Duration::from_millis(250) {
                 if app.state == State::Playing {
@@ -230,6 +237,19 @@ impl Controller {
             "cached":self.cache.as_ref().is_some_and(|(other,_)| Some(*other)==id),
             "position":self.audio.position(),"duration":duration
         }));
+        if self.state != State::Playing {
+            self.waveform();
+        }
+    }
+
+    fn waveform(&self) {
+        if !self.waveform_visible || !self.library.portable {
+            return;
+        }
+        let (end, levels) = self.audio.waveform().unwrap_or_default();
+        (self.emit)(json!({
+            "event":"waveform","id":self.library.queue.current,"end":end,"levels":levels
+        }));
     }
 
     fn snapshot(&self) {
@@ -265,6 +285,10 @@ impl Controller {
                 .ok_or("歌单不存在")
         };
         match action {
+            "watchWaveform" => {
+                self.waveform_visible = cmd["enabled"] == true;
+                self.waveform();
+            }
             "ready" => {
                 self.snapshot();
                 self.status();
@@ -321,6 +345,9 @@ impl Controller {
                 let value = cmd["value"].as_f64().ok_or("音量无效")?.clamp(0., 1.) as f32;
                 self.library.volume = value;
                 self.audio.set_volume(value);
+                if self.state == State::Paused {
+                    self.waveform();
+                }
                 self.save_at = Some(Instant::now() + Duration::from_millis(300));
             }
             "shuffle" | "repeat" | "dark" | "portable" => {
@@ -1257,6 +1284,27 @@ mod tests {
         fn close(self) {
             self.tx.send(Input::Shutdown).unwrap();
             self.event("closed");
+        }
+    }
+
+    #[test]
+    fn waveform_updates_only_while_the_portable_view_is_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::new(&dir.path().join("library.json"));
+        session.cmd(json!({"cmd":"watchWaveform","enabled":true}));
+        let wave = session.event("waveform");
+        assert_eq!(wave["end"], 0);
+        assert_eq!(wave["levels"], json!([]));
+
+        session.cmd(json!({"cmd":"watchWaveform","enabled":false}));
+        session.cmd(json!({"cmd":"ready"}));
+        session.tx.send(Input::Shutdown).unwrap();
+        loop {
+            let event = session.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_ne!(event["event"], "waveform");
+            if event["event"] == "closed" {
+                break;
+            }
         }
     }
 
