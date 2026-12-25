@@ -503,7 +503,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  font-size: clamp(14px, min(1.62vw, 2.62vh), 26px);
+  font-size: clamp(13px, min(1.36vw, 2.2vh), 22px);
 }
 .pod-title,
 #podTabs,
