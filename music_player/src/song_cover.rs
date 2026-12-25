@@ -55,7 +55,8 @@ impl Request {
         let track = &self.song.track;
         // 服务器目录图和内嵌封面是曲目私有的，公开专辑封面可以在同张专辑内复用。
         let key = match origin {
-            Origin::Remote => serde_json::to_vec(&("remote", &self.song.server, &track.path)),
+            // 旧版本可能把混放目录中的通用图片存进缓存，不能继续沿用。
+            Origin::Remote => serde_json::to_vec(&("remote-v2", &self.song.server, &track.path)),
             Origin::Online if artwork::known_album(track) => {
                 serde_json::to_vec(&("album", &track.artist, &track.album))
             }

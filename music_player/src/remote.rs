@@ -61,6 +61,10 @@ impl Entry {
         self.kind == "file" && self.bytes.is_some_and(|n| (1..=max).contains(&n))
     }
 
+    fn is_audio(&self) -> bool {
+        self.is_file_within(MAX_TOTAL) && extension(&self.name).is_some()
+    }
+
     fn is_lyric(&self) -> bool {
         self.is_file_within(lyrics::MAX_BYTES as u64) && lyrics::lrc_stem(&self.name).is_some()
     }
@@ -291,19 +295,15 @@ impl Client {
         let mut result = Listing::default();
         let mut pending = vec![dir.to_owned()];
         while let Some(dir) = pending.pop() {
-            self.visit_dir(&dir, cancelled, |Entry { name, kind, bytes }| {
-                match kind.as_str() {
-                    "dir" => {
-                        let path = join(&dir, &name);
-                        if recursive {
-                            pending.push(path.clone());
-                        }
-                        result.folders.push(path);
+            self.visit_dir(&dir, cancelled, |entry| {
+                if entry.kind == "dir" {
+                    let path = join(&dir, &entry.name);
+                    if recursive {
+                        pending.push(path.clone());
                     }
-                    "file" if bytes.is_some_and(|n| n > 0) && extension(&name).is_some() => {
-                        result.songs.push(join(&dir, &name))
-                    }
-                    _ => {}
+                    result.folders.push(path);
+                } else if entry.is_audio() {
+                    result.songs.push(join(&dir, &entry.name));
                 }
                 Continue(())
             })?;
@@ -348,15 +348,19 @@ impl Client {
     ) -> Result<Option<String>, String> {
         let dir = track_dir(track)?;
         let mut candidates = Vec::new();
+        let mut audio_count = 0;
         self.visit_dir(dir, cancelled, |entry| {
-            if entry.is_cover() {
+            if entry.is_audio() {
+                audio_count += 1;
+            } else if entry.is_cover() {
                 candidates.push(entry.name);
             }
             Continue(())
         })?;
+        let allow_generic = media::allow_generic_cover(track, audio_count);
         // 先选再下载。首选封面损坏或已被移走时，继续尝试同目录的下一级候选。
         let mut last_error = None;
-        for name in media::ranked_covers(track, candidates) {
+        for name in media::ranked_covers(track, candidates, allow_generic) {
             let path = join(dir, &name);
             match self.sidecar_bytes(&path, media::MAX_COVER_BYTES, cancelled) {
                 Ok(bytes) => {
@@ -491,6 +495,26 @@ mod tests {
         ] {
             assert!(audio_extension(path).is_err());
         }
+    }
+
+    #[test]
+    fn count_only_playable_audio_entries_for_covers() {
+        let mut entry = Entry {
+            name: "曲目.WAV".into(),
+            kind: "file".into(),
+            bytes: Some(MAX_TOTAL),
+        };
+        assert!(entry.is_audio());
+        for size in [None, Some(0), Some(MAX_TOTAL + 1)] {
+            entry.bytes = size;
+            assert!(!entry.is_audio());
+        }
+        entry.bytes = Some(1024);
+        entry.kind = "dir".into();
+        assert!(!entry.is_audio());
+        entry.kind = "file".into();
+        entry.name = "曲目.lrc".into();
+        assert!(!entry.is_audio());
     }
 
     #[test]

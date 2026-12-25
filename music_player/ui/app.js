@@ -372,7 +372,7 @@ function settings() {
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
     <label class="pref auto-pref"><span>自动联网匹配歌词<small>同目录和歌曲内都没有歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
     <input type="checkbox" id="onlineLyrics" role="switch" ${lib.online_lyrics ? "checked" : ""}></label>
-    <label class="pref auto-pref"><span>自动联网获取封面<small>浏览本地歌曲或播放 AIOps 音乐时，缺少封面才向 MusicBrainz 查询歌手和专辑。没有专辑时改用歌名。</small></span>
+    <label class="pref auto-pref"><span>自动联网获取封面<small>缺少封面时，用歌手、歌名和专辑名查询酷狗音乐或 MusicBrainz，不上传音频。</small></span>
     <input type="checkbox" id="onlineCovers" role="switch" ${lib.online_covers ? "checked" : ""}></label>
     <p>空格键播放或暂停，左右方向键快退或快进 5 秒。点击「词」查看歌词或关联 LRC 文件。</p>`,
   );

@@ -28,9 +28,11 @@ open dist/星巡音乐.app
 
 ## 自动获取封面
 
-- 浏览本地歌曲时先读取音频内嵌封面，再在同目录依次查找与音频文件、歌名或专辑同名的图片，以及 `cover`、`folder`、`front`、`album`。支持 JPG、JPEG、PNG 和 WebP，忽略大小写。单张图片最大 16 MiB，长宽各不超过 4096 像素。
+- 浏览本地歌曲时先读取音频内嵌封面，再在同目录依次查找与音频文件、歌名或专辑同名的图片。支持 JPG、JPEG、PNG 和 WebP，忽略大小写。单张图片最大 16 MiB，长宽各不超过 4096 像素。
+- 下载、桌面、文档、音乐等混放目录忽略 `cover`、`folder`、`front`、`album` 等通用图片。其他目录只有一首歌或目录名与专辑名一致时才会使用这些图片。本地和 AIOps 使用相同的规则。
 - 播放 AIOps 音乐时读取音频内嵌图片，缺失时查找远程同目录封面。再次打开曲库会使用本机缩略图，浏览列表时不会为获取封面下载整首远程歌曲。
-- 「设置」中的「自动联网获取封面」默认关闭。开启后，浏览本地歌曲或播放 AIOps 歌曲时如果缺少封面，播放器会向 [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API/Search) 查询歌手和专辑。缺少专辑时改用歌手和歌名，在本机核对时长。确定版本后用发行组 ID 从 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) 获取正面缩略图。音频、路径和 AIOps 连接信息不会发给这两项服务。
+- 「设置」中的「自动联网获取封面」默认关闭。开启后，浏览本地歌曲或播放 AIOps 歌曲时如果缺少封面，播放器会按曲目标签查找。带中文和完整专辑信息的曲目优先向[酷狗音乐](https://www.kugou.com/)查询歌手、歌名和专辑。在本机核对时长、演唱者和专辑 ID，区分现场合辑和录音室版本。
+- 其他歌曲或未匹配的曲目通过 [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API/Search) 查询歌手和专辑。缺少专辑时改用歌手和歌名，在本机核对时长。确定版本后用发行组 ID 从 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) 获取正面缩略图。音频、文件路径和 AIOps 连接信息不会发送给封面服务。
 - 联网和远程封面以最长边 512 像素的 JPEG 缓存在曲库文件旁的 `covers/` 目录，不会改写歌曲。右键歌曲或点行末的更多按钮，选「重新获取封面」可重试查找，适合更换了目录图片或网络恢复后使用。
 
 ## 自动关联歌词

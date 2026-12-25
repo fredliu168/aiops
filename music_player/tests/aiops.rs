@@ -116,6 +116,8 @@ fn read_music_from_aiops() {
     assert!(client.cover(&track, &|| false).unwrap().is_none());
     assert_eq!(client.cover(&track, &|| true).unwrap_err(), "已取消");
 
+    // 空音频不计入可播放曲目，单曲目录仍可使用通用图片。
+    fs::write(root.join("专辑/空.wav"), []).unwrap();
     RgbImage::new(32, 32).save(&fallback).unwrap();
     let fallback_image = media::thumbnail(&fs::read(&fallback).unwrap()).unwrap();
     fs::File::create(&exact)
@@ -132,7 +134,33 @@ fn read_music_from_aiops() {
         fallback_image
     );
 
-    // 生成跨越 4 MiB 分块边界的合法 PNG。同名图片应优先于 cover.jpg。
+    // 两首不同专辑的音频分布在第一页和第二页，均不应使用通用封面。
+    let other_name = "专辑/001.WAV";
+    fs::write(root.join(other_name), &wav).unwrap();
+    RgbImage::new(24, 24)
+        .save(root.join("专辑/front.png"))
+        .unwrap();
+    let mut other = media::read_track_as(file.path(), other_name.as_ref()).unwrap();
+    other.album = "另一张专辑".into();
+    assert!(client.cover(&track, &|| false).unwrap().is_none());
+    assert!(client.cover(&other, &|| false).unwrap().is_none());
+    let mut album_track = track.clone();
+    album_track.album = "专辑".into();
+    assert_eq!(
+        client.cover(&album_track, &|| false).unwrap().unwrap(),
+        fallback_image
+    );
+
+    // 明确匹配专辑名或音频文件名的图片仍然有效。
+    let album_art = root.join("专辑/另一张专辑.jpg");
+    RgbImage::new(48, 48).save(&album_art).unwrap();
+    assert_eq!(
+        client.cover(&other, &|| false).unwrap().unwrap(),
+        media::thumbnail(&fs::read(album_art).unwrap()).unwrap()
+    );
+    assert!(client.cover(&track, &|| false).unwrap().is_none());
+
+    // 生成跨越 4 MiB 分块边界的合法 PNG。
     let mut png = Vec::new();
     PngEncoder::new_with_quality(
         &mut png,
@@ -151,5 +179,8 @@ fn read_music_from_aiops() {
     let cover = client.cover(&track, &|| false).unwrap().unwrap();
     assert_eq!(cover, media::thumbnail(&png).unwrap());
     assert_ne!(cover, fallback_image);
-    assert_eq!(client.list("专辑", false, &|| false).unwrap().songs, [name]);
+    assert_eq!(
+        client.list("专辑", false, &|| false).unwrap().songs,
+        [other_name, name]
+    );
 }

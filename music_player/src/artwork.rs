@@ -1,4 +1,5 @@
-//! MusicBrainz 只接收歌手和专辑名（缺专辑时用曲名），封面服务只接收发行组 ID。
+//! 只对外查询曲目的公开元数据，音频、路径和服务器信息保留在本机。
+mod kugou;
 use crate::media::{self, Track};
 use rand::Rng;
 use reqwest::{
@@ -287,20 +288,16 @@ fn fetch(
     Ok(Some(bytes))
 }
 
-pub fn lookup(track: &Track, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, String> {
-    static GATE: Mutex<Cooldown> = Mutex::new(None);
-    if cancelled() {
-        return Ok(None);
-    }
-    let Some(query) = Query::new(track) else {
-        return Ok(None);
-    };
-    let client = HTTP.as_ref().map_err(|_| "无法初始化封面服务")?;
+fn limited(
+    gate: &Mutex<Cooldown>,
+    cancelled: &dyn Fn() -> bool,
+    query: impl FnOnce(&mut Cooldown) -> Result<Option<String>, String>,
+) -> Result<Option<String>, String> {
     let mut gate = loop {
         if cancelled() {
             return Ok(None);
         }
-        match GATE.try_lock() {
+        match gate.try_lock() {
             Ok(lock) => {
                 let left =
                     lock.map_or(Duration::ZERO, |(at, gap)| gap.saturating_sub(at.elapsed()));
@@ -317,7 +314,16 @@ pub fn lookup(track: &Track, cancelled: &dyn Fn() -> bool) -> Result<Option<Stri
         }
         thread::sleep(Duration::from_millis(50));
     };
-    let Some(json) = fetch(query.request(client), 2 * 1024 * 1024, &mut gate, cancelled)? else {
+    query(&mut gate)
+}
+
+fn musicbrainz(
+    query: &Query,
+    client: &Client,
+    gate: &mut Cooldown,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<String>, String> {
+    let Some(json) = fetch(query.request(client), 2 * 1024 * 1024, gate, cancelled)? else {
         return Ok(None);
     };
     let data = serde_json::from_slice(&json).map_err(|_| INVALID)?;
@@ -325,12 +331,33 @@ pub fn lookup(track: &Track, cancelled: &dyn Fn() -> bool) -> Result<Option<Stri
         return Ok(None);
     };
     let url = format!("https://coverartarchive.org/release-group/{id}/front-500");
-    let bytes = fetch(client.get(url), 4 * 1024 * 1024, &mut gate, cancelled)?;
-    drop(gate);
+    let bytes = fetch(client.get(url), 4 * 1024 * 1024, gate, cancelled)?;
     if cancelled() {
         return Ok(None);
     }
     Ok(bytes.as_deref().and_then(media::thumbnail))
+}
+
+pub fn lookup(track: &Track, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+    static ARCHIVE: Mutex<Cooldown> = Mutex::new(None);
+    static KUGOU: Mutex<Cooldown> = Mutex::new(None);
+    if cancelled() {
+        return Ok(None);
+    }
+    let Some(query) = Query::new(track) else {
+        return Ok(None);
+    };
+    let client = HTTP.as_ref().map_err(|_| "无法初始化封面服务")?;
+    if kugou::eligible(track)
+        && let Ok(Some(image)) = limited(&KUGOU, cancelled, |gate| {
+            kugou::lookup(track, client, gate, cancelled)
+        })
+    {
+        return Ok(Some(image));
+    }
+    limited(&ARCHIVE, cancelled, |gate| {
+        musicbrainz(&query, client, gate, cancelled)
+    })
 }
 
 #[cfg(test)]

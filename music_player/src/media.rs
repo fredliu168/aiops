@@ -33,6 +33,16 @@ pub struct Scan {
     pub failed: usize,
 }
 
+fn is_audio_path(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        EXTENSIONS
+            .iter()
+            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+    }) && !path
+        .file_name()
+        .is_some_and(|s| s.as_encoded_bytes().starts_with(b"._"))
+}
+
 /// 保留所选文件的顺序，目录内按文件名遍历。已有曲目也使用规范化的绝对路径。
 pub fn scan(paths: Vec<PathBuf>, mut existing: HashSet<PathBuf>) -> Scan {
     let mut result = Scan::default();
@@ -42,14 +52,7 @@ pub fn scan(paths: Vec<PathBuf>, mut existing: HashSet<PathBuf>) -> Scan {
                 result.failed += 1;
                 continue;
             };
-            if !entry.file_type().is_file()
-                || entry.file_name().as_encoded_bytes().starts_with(b"._")
-                || !entry.path().extension().is_some_and(|ext| {
-                    EXTENSIONS
-                        .iter()
-                        .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-                })
-            {
+            if !entry.file_type().is_file() || !is_audio_path(entry.path()) {
                 continue;
             }
             let Ok(path) = entry.path().canonicalize() else {
@@ -179,49 +182,100 @@ pub fn is_cover_name(name: &str) -> bool {
     cover_stem(name).is_some()
 }
 
+fn cover_key(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// 通用文件名只能代表专用目录里的曲目。无法获得曲目数量时也要求目录名与专辑一致。
+pub(crate) fn allow_generic_cover(track: &Track, audio_count: usize) -> bool {
+    let Some(dirname) = track
+        .path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|s| s.to_str())
+    else {
+        return false;
+    };
+    let folder = cover_key(dirname);
+    if matches!(
+        folder.as_str(),
+        "downloads"
+            | "download"
+            | "desktop"
+            | "documents"
+            | "music"
+            | "my music"
+            | "下载"
+            | "下載"
+            | "下载项目"
+            | "下載項目"
+            | "桌面"
+            | "文档"
+            | "文檔"
+            | "文件"
+            | "音乐"
+            | "音樂"
+            | "我的音乐"
+            | "我的音樂"
+    ) {
+        return false;
+    }
+    audio_count == 1 || (crate::artwork::known_album(track) && folder == cover_key(&track.album))
+}
+
+/// 传入同一目录中的普通文件名，按音频扩展名统计曲数，无需打开其他歌曲。
+fn directory_covers<T: AsRef<str>>(
+    track: &Track,
+    names: impl IntoIterator<Item = T>,
+) -> impl Iterator<Item = T> {
+    let mut audio_count = 0;
+    let mut images = Vec::new();
+    for name in names {
+        if is_audio_path(Path::new(name.as_ref())) {
+            audio_count += 1;
+        } else if is_cover_name(name.as_ref()) {
+            images.push(name);
+        }
+    }
+    ranked_covers(track, images, allow_generic_cover(track, audio_count))
+}
+
 pub fn best_cover<'a>(
     track: &Track,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'a str> {
-    ranked_covers(track, candidates).next()
+    directory_covers(track, candidates).next()
 }
 
 /// 同目录内只保留各优先级的唯一文件。多个同级候选有歧义时跳过该级。
 pub(crate) fn ranked_covers<T: AsRef<str>>(
     track: &Track,
     candidates: impl IntoIterator<Item = T>,
+    allow_generic: bool,
 ) -> impl Iterator<Item = T> {
-    let normalize = |s: &str| {
-        s.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    };
     let audio = track
         .path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or_default();
-    let album = if track.album == "未知专辑" {
-        ""
-    } else {
+    let album = if crate::artwork::known_album(track) {
         &track.album
+    } else {
+        ""
     };
-    let mut levels = [
-        audio,
-        &track.title,
-        album,
-        "cover",
-        "folder",
-        "front",
-        "album",
-    ]
-    .map(|key| (normalize(key), None::<T>, false));
+    let mut levels =
+        Vec::from([audio, &track.title, album].map(|key| (cover_key(key), None::<T>, false)));
+    if allow_generic {
+        levels.extend(["cover", "folder", "front", "album"].map(|key| (key.into(), None, false)));
+    }
     for name in candidates {
         let Some(stem) = cover_stem(name.as_ref()) else {
             continue;
         };
-        let key = normalize(stem);
+        let key = cover_key(stem);
         if let Some((_, choice, ambiguous)) = levels.iter_mut().find(|(k, _, _)| *k == key) {
             if let Some(previous) = choice {
                 *ambiguous |= previous.as_ref() != name.as_ref();
@@ -252,7 +306,7 @@ pub fn local_cover(track: &Track) -> Option<String> {
         entry.file_name().into_string().ok()
     });
     // 只打开目录中实际存在的普通文件，不用标签内容拼接路径。
-    ranked_covers(track, names).find_map(|name| {
+    directory_covers(track, names).find_map(|name| {
         let path = parent.join(name);
         let metadata = path.symlink_metadata().ok()?;
         if !metadata.is_file() || metadata.len() > MAX_COVER_BYTES {
@@ -369,7 +423,7 @@ mod tests {
     #[test]
     fn cover_match_uses_unique_sibling_names_in_priority_order() {
         let mut track = Track {
-            path: "目录/01 Demo.flac".into(),
+            path: "专辑/01 Demo.flac".into(),
             title: "曲名".into(),
             artist: "歌手".into(),
             album: "专辑".into(),
@@ -413,6 +467,65 @@ mod tests {
         ] {
             assert!(!is_cover_name(name));
         }
+    }
+
+    fn album_track(dir: &Path, stem: &str, album: &str) -> Track {
+        let path = dir.join(format!("{stem}.WAV"));
+        silence(&path);
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.set_album(album.to_owned());
+        tag.set_title(format!("曲目 {stem}"));
+        tag.save_to_path(&path, Default::default()).unwrap();
+        read_track(path).unwrap()
+    }
+
+    #[test]
+    fn downloads_ignore_unrelated_front_but_keep_specific_artwork() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Downloads");
+        fs::create_dir(&dir).unwrap();
+        RgbImage::new(10, 10).save(dir.join("front.png")).unwrap();
+        let a = album_track(&dir, "01", "专辑甲");
+        assert!(local_cover(&a).is_none());
+        let b = album_track(&dir, "02", "专辑乙");
+        assert!(local_cover(&a).is_none());
+        assert!(local_cover(&b).is_none());
+
+        RgbImage::new(12, 12).save(dir.join("01.jpg")).unwrap();
+        RgbImage::new(14, 14).save(dir.join("专辑乙.png")).unwrap();
+        assert_eq!(cover_size(local_cover(&a)), (12, 12));
+        assert_eq!(cover_size(local_cover(&b)), (14, 14));
+        assert_eq!(
+            best_cover(&b, ["front.png", "曲目 02.png"]),
+            Some("曲目 02.png")
+        );
+
+        for name in ["dEsKtOp", "Documents", "Music", "下载", "桌面", "音乐"] {
+            let mut song = a.clone();
+            song.path = Path::new(name).join("01.wav");
+            assert!(!allow_generic_cover(&song, 1));
+        }
+    }
+
+    #[test]
+    fn multiple_songs_only_share_artwork_in_their_album_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Album   A");
+        fs::create_dir(&dir).unwrap();
+        RgbImage::new(16, 16).save(dir.join("folder.jpg")).unwrap();
+        let b = album_track(&dir, "01", "Album B");
+        assert!(local_cover(&b).is_some()); // 单曲专用目录
+        let c = album_track(&dir, "02", "Album C");
+        assert!(local_cover(&b).is_none());
+        assert!(local_cover(&c).is_none());
+
+        let a1 = album_track(&dir, "03", "album A");
+        let a2 = album_track(&dir, "04", "Album A");
+        assert!(local_cover(&a1).is_some());
+        assert!(local_cover(&a2).is_some());
+        assert!(local_cover(&b).is_none());
+        assert_eq!(best_cover(&c, ["01.wav", "02.wav", "cover.jpg"]), None);
+        assert_eq!(best_cover(&c, ["02.wav", "cover.jpg"]), Some("cover.jpg"));
     }
 
     #[test]

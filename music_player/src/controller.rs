@@ -950,6 +950,7 @@ mod tests {
             Source::Local,
             "",
         );
+        fs::write(dir.path().join("曲目.wav"), b"test").unwrap();
         let mut legacy = json!(library);
         legacy.as_object_mut().unwrap().remove("online_covers");
         fs::write(&path, legacy.to_string()).unwrap();
