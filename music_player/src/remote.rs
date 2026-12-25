@@ -1,4 +1,4 @@
-//! 星巡文件接口。仅通过 page、range 访问 FILE_ROOT 中的音乐。
+//! 星巡文件接口。通过 page、range 读取音乐，upload 仅用于新建同名歌词。
 use crate::{
     lyrics,
     media::{self, EXTENSIONS, Track},
@@ -186,7 +186,11 @@ impl Client {
         &self.url
     }
 
-    fn call<T: DeserializeOwned>(&self, operation: Value) -> Result<T, String> {
+    fn call<T: DeserializeOwned>(
+        &self,
+        operation: Value,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<T, String> {
         #[derive(Deserialize)]
         struct Challenge {
             challenge: String,
@@ -221,6 +225,10 @@ impl Client {
             iv: STANDARD.encode(iv),
             data: STANDARD.encode(data),
         };
+        // 获取挑战期间可能已切歌，在实际提交文件操作前再检查一次。
+        if cancelled() {
+            return Err(CANCELLED.into());
+        }
         // range 的 4 MiB 文件块在业务层和信封层各经过一次 Base64 编码。
         let reply: Envelope = post(
             self.http
@@ -242,7 +250,7 @@ impl Client {
             .map_err(|_| "星巡响应认证失败")?;
         let reply: Reply<T> = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
         if let Some(error) = reply.error {
-            return Err(format!("星巡文件读取失败：{error}"));
+            return Err(format!("星巡文件请求失败：{error}"));
         }
         reply.ok.ok_or_else(|| INVALID.into())
     }
@@ -261,10 +269,13 @@ impl Client {
             if cancelled() {
                 return Err(CANCELLED.into());
             }
-            let page: Page = self.call(json!({
-                "op": "page", "path": if dir.is_empty() { "." } else { dir },
-                "hide_hidden": true, "after": after
-            }))?;
+            let page: Page = self.call(
+                json!({
+                    "op": "page", "path": if dir.is_empty() { "." } else { dir },
+                    "hide_hidden": true, "after": after
+                }),
+                cancelled,
+            )?;
             if cancelled() {
                 return Err(CANCELLED.into());
             }
@@ -319,6 +330,15 @@ impl Client {
         track: &Track,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<lyrics::Line>, String> {
+        self.lyrics_except(track, None, cancelled)
+    }
+
+    pub fn lyrics_except(
+        &self,
+        track: &Track,
+        exported: Option<&[u8]>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<lyrics::Line>, String> {
         let dir = track_dir(track)?;
         let exact = track.path.with_extension("lrc");
         let mut candidates = Vec::new();
@@ -328,17 +348,79 @@ impl Client {
                     .file_name()
                     .is_some_and(|name| name == entry.name.as_str());
                 candidates.push(entry.name);
-                if matched {
+                if matched && exported.is_none() {
                     return Break(());
                 }
             }
             Continue(())
         })?;
-        let Some(name) = lyrics::best_sidecar(track, candidates.iter().map(String::as_str)) else {
-            return Ok(vec![]);
+        while let Some(name) = lyrics::best_sidecar(track, candidates.iter().map(String::as_str)) {
+            let bytes =
+                self.sidecar_bytes(&join(dir, name), lyrics::MAX_BYTES as u64, cancelled)?;
+            if exported != Some(&bytes) || exact.file_name().is_none_or(|f| f != name) {
+                return Ok(lyrics::decode(&bytes));
+            }
+            candidates.retain(|n| exact.file_name().is_none_or(|f| f != n.as_str()));
+        }
+        Ok(vec![])
+    }
+
+    /// 只按音频文件名生成路径。已有任何可匹配的歌词条目时跳过，包括空文件和目录。
+    pub fn save_lrc(
+        &self,
+        track: &Track,
+        lrc: &[u8],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<bool, String> {
+        let dir = track_dir(track)?;
+        let audio = track.path.file_name().ok_or("远程曲目路径无效")?;
+        let target = track.path.with_extension("lrc");
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| lyrics::lrc_stem(n).is_some())
+            .ok_or("远程歌词文件名无效")?;
+        if lrc.is_empty()
+            || lrc.len() > lyrics::MAX_BYTES
+            || lrc.contains(&0)
+            || std::str::from_utf8(lrc).is_err()
+        {
+            return Err("歌词内容无效或超过 1 MiB".into());
+        }
+        let available = || {
+            let mut found_audio = false;
+            let mut existing = false;
+            self.visit_dir(dir, cancelled, |entry| {
+                if audio == entry.name.as_str() {
+                    found_audio = entry.is_audio();
+                }
+                // 逐个匹配，避免同优先级的多个候选被视为无匹配。
+                if lyrics::matches_sidecar(track, &entry.name) {
+                    existing = true;
+                    return Break(());
+                }
+                Continue(())
+            })?;
+            if !existing && !found_audio {
+                return Err("远程曲目已不存在或不可用".to_string());
+            }
+            Ok(!existing)
         };
-        let bytes = self.sidecar_bytes(&join(dir, name), lyrics::MAX_BYTES as u64, cancelled)?;
-        Ok(lyrics::decode(&bytes))
+        if !available()? {
+            return Ok(false);
+        }
+        if cancelled() {
+            return Err(CANCELLED.into());
+        }
+        // 服务端 upload 用硬链接原子发布，目录检查后若有人抢先创建也不会覆盖。
+        let upload = json!({"op":"upload", "path": join(dir, name), "data": STANDARD.encode(lrc)});
+        match self.call::<Value>(upload, cancelled) {
+            Ok(reply) if reply["bytes"].as_u64() == Some(lrc.len() as u64) => Ok(true),
+            Ok(_) => Err(INVALID.into()),
+            // 老版本仅返回系统错误文本，复查目录区分同名冲突，绝不重试写入。
+            Err(_) if available() == Ok(false) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn cover(
@@ -388,7 +470,10 @@ impl Client {
                 return Err(CANCELLED.into());
             }
             let offset = bytes.len() as u64;
-            let chunk: Chunk = self.call(json!({"op": "range", "path": path, "offset": offset}))?;
+            let chunk: Chunk = self.call(
+                json!({"op": "range", "path": path, "offset": offset}),
+                cancelled,
+            )?;
             if cancelled() {
                 return Err(CANCELLED.into());
             }
@@ -418,7 +503,10 @@ impl Client {
         let mut offset = 0;
         let mut expected = None;
         loop {
-            let chunk: Chunk = self.call(json!({"op": "range", "path": path, "offset": offset}))?;
+            let chunk: Chunk = self.call(
+                json!({"op": "range", "path": path, "offset": offset}),
+                &|| false,
+            )?;
             let total = chunk.total;
             let bytes = chunk.decode(offset, &mut expected)?;
             file.write_all(&bytes)

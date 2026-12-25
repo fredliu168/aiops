@@ -113,8 +113,16 @@ impl AssetFolder {
     }
 
     pub fn lyrics(&self, track: &Track) -> Vec<Line> {
+        self.lyrics_except(track, None)
+    }
+
+    pub fn lyrics_except(&self, track: &Track, exported: Option<&[u8]>) -> Vec<Line> {
         self.find(track, false, |path| {
-            let lines = lyrics::decode(&lyrics::read_bytes(path)?);
+            let bytes = lyrics::read_bytes(path)?;
+            if exported == Some(&bytes) {
+                return None;
+            }
+            let lines = lyrics::decode(&bytes);
             (!lines.is_empty()).then_some(lines)
         })
         .unwrap_or_default()
@@ -124,7 +132,7 @@ impl AssetFolder {
         self.find(track, true, media::read_cover)
     }
 
-    fn find<T>(&self, track: &Track, cover: bool, read: fn(&Path) -> Option<T>) -> Option<T> {
+    fn find<T>(&self, track: &Track, cover: bool, read: impl Fn(&Path) -> Option<T>) -> Option<T> {
         let stem = normalize(track.path.file_stem()?.to_str()?);
         let title = normalize(&track.title);
         let artist = normalize(&track.artist);

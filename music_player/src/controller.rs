@@ -43,6 +43,7 @@ enum Work {
     Indexed(Scanned),
     Cover(song_cover::Response),
     Lyrics(Token, Found),
+    LrcFailed(u64, String),
     LinkLyrics(u64, Option<Vec<u8>>),
     Analyzing(Token, &'static str, Option<i32>),
     TempoReady(Token, analysis::Output),
@@ -103,6 +104,7 @@ struct Controller {
     state: State,
     waveform_visible: bool,
     client: Option<Client>,
+    remote_exports: Arc<()>,
     browsing: Option<Arc<()>>,
     downloading: Option<Arc<()>>,
     progress: f64,
@@ -144,6 +146,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             state: State::Stopped,
             waveform_visible: false,
             client: None,
+            remote_exports: Arc::new(()),
             browsing: None,
             downloading: None,
             progress: 0.0,
@@ -510,6 +513,7 @@ impl Controller {
             "cancelBrowse" => self.browsing = None,
             "disconnect" => {
                 self.client = None;
+                self.remote_exports = Arc::new(());
                 self.browsing = None;
                 self.cover_jobs.clear();
                 if self
@@ -851,12 +855,41 @@ impl Controller {
         if Some(id) != self.library.queue.current || self.state == State::Stopped {
             return;
         }
+        // 升级前的转写和曾因目录只读而未能导出的结果，在播放时从缓存补写。
+        if response["source"] == "ai" {
+            self.export_lrc(id);
+        }
         if let Some(song) = self.library.song(id)
             && let Some(plan) = AnalysisPlan::missing(song.source, response)
             && let Err(err) = self.analyze(id, plan, true)
         {
             self.toast(err);
         }
+    }
+
+    fn export_lrc(&self, id: u64) {
+        let Some(song) = self.library.song(id).cloned() else {
+            return;
+        };
+        let Ok(store) = self.lyric_store(id) else {
+            return;
+        };
+        let client = self
+            .client
+            .as_ref()
+            .filter(|c| c.url() == song.server)
+            .cloned();
+        let connection = Arc::downgrade(&self.remote_exports);
+        let work = self.work.clone();
+        // 目录枚举和远程写入不占用播放线程。已完成的结果可以在切歌后继续保存。
+        thread::spawn(move || {
+            let cancelled = || song.source == Source::Remote && connection.strong_count() == 0;
+            if let Err(error) = store.export_lrc(&song, client.as_ref(), &cancelled)
+                && !cancelled()
+            {
+                let _ = work.send(Work::LrcFailed(id, error));
+            }
+        });
     }
 
     fn analyze(&mut self, id: u64, plan: AnalysisPlan, download: bool) -> Result<(), String> {
@@ -937,7 +970,10 @@ impl Controller {
         let no_lyrics = output.no_lyrics;
         if tempo.is_some() || lyrics || no_tempo || no_lyrics {
             let lines = lyrics.then(|| json!(output.lines));
-            self.lyric_store(id)?.save_analysis(output, automatic)?;
+            let accepted = self.lyric_store(id)?.save_analysis(output, automatic)?;
+            if accepted {
+                self.export_lrc(id);
+            }
             // 节拍单独发布，歌词仍可滚动，不再次扫描文件或联网。
             if let Some(response) = self
                 .lyrics
@@ -953,6 +989,7 @@ impl Controller {
                     response["no_tempo"] = json!(true);
                 }
                 if let Some(lines) = lines
+                    && accepted
                     && (!automatic || response["source"] == "none")
                 {
                     response["source"] = json!("ai");
@@ -1111,6 +1148,9 @@ impl Controller {
                     self.auto_analyze();
                 }
             }
+            Work::LrcFailed(id, error) if self.library.queue.current == Some(id) => {
+                self.toast(error);
+            }
             Work::Analyzing(token, stage, progress) if token.strong_count() != 0 => {
                 self.report_analysis(stage, progress);
             }
@@ -1157,6 +1197,7 @@ impl Controller {
                         self.library.server = client.url().to_owned();
                         self.client = Some(client);
                         if !connected {
+                            self.remote_exports = Arc::new(());
                             self.cover_jobs.clear();
                             if self
                                 .library
@@ -1350,6 +1391,17 @@ mod tests {
         assert!(!Library::load(&path).unwrap().auto_analysis);
     }
 
+    fn wait_for_lrc(path: &Path) -> Vec<u8> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(bytes) = lyrics::read_bytes(path) {
+                return bytes;
+            }
+            assert!(Instant::now() < deadline, "未能新建同名 LRC");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     #[ignore = "需要音频设备、target/test-models 和 XINGXUN_TEST_TRACK，播放器静音"]
     fn playback_fills_only_missing_results_and_reuses_them_after_restart() {
@@ -1407,6 +1459,7 @@ mod tests {
         assert_eq!(session.event("lyrics")["source"], "local");
         let stages = finish(&session, false);
         assert!(stages.contains("分析节奏") && !stages.contains("识别歌词"));
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), "已有歌词");
         session.close();
         fs::remove_file(&sidecar).unwrap();
         let session = play();
@@ -1419,6 +1472,11 @@ mod tests {
         let complete = session.event("lyrics");
         assert_eq!(complete["source"], "ai");
         assert_eq!(complete["tempo"], first["tempo"]);
+        let saved = wait_for_lrc(&sidecar);
+        assert_eq!(
+            lyrics::decode(&saved).len(),
+            complete["lines"].as_array().unwrap().len()
+        );
         session.close();
         // 不依赖模型在内存中的状态。重新启动后播放，不应再调度任何识别任务。
         let session = play();
@@ -1431,6 +1489,13 @@ mod tests {
                 break;
             }
         }
+        session.close();
+        // 模拟升级前仅有 AI 缓存，删除测试目录中的模型以确认不会再次识别。
+        fs::remove_file(&sidecar).unwrap();
+        fs::remove_dir_all(dir.join("models")).unwrap();
+        let session = play();
+        assert_eq!(session.event("lyrics"), complete);
+        assert_eq!(wait_for_lrc(&sidecar), saved);
         session.close();
     }
 
@@ -1484,7 +1549,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let path = dir.join("library.json");
-        let file = PathBuf::from(std::env::var_os("XINGXUN_TEST_TRACK").unwrap());
+        let source = PathBuf::from(std::env::var_os("XINGXUN_TEST_TRACK").unwrap());
+        let file = dir
+            .join("测试录音")
+            .with_extension(source.extension().unwrap());
+        fs::copy(source, &file).unwrap();
+        let sidecar = file.with_extension("lrc");
         let models = dir.join("models");
         let download = std::env::var("XINGXUN_TEST_DOWNLOAD").as_deref() == Ok("1");
         if !download {
@@ -1527,13 +1597,15 @@ mod tests {
         assert_eq!(result["source"], "ai");
         assert!(result["tempo"]["beats"].as_array().unwrap().len() >= 6);
         assert!(result["lines"][0]["words"].is_array());
+        let saved = wait_for_lrc(&sidecar);
         session.close();
         let session = Session::new(&path);
         session.cmd(json!({"cmd":"lyrics","id":id}));
         assert_eq!(session.event("lyrics"), result);
         session.cmd(json!({"cmd":"unlinkLyrics","id":id}));
         let reset = session.event("lyrics");
-        assert_ne!(reset["source"], "ai");
+        assert_eq!(reset["source"], "local");
+        assert_eq!(fs::read(sidecar).unwrap(), saved);
         assert_eq!(reset["tempo"], result["tempo"]);
         session.close();
     }

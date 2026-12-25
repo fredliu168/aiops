@@ -485,7 +485,7 @@ function settings() {
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
     <div class="pref"><span class="label">歌词与封面<small id="folderSummary"></small></span>
     <button class="pill" data-action="assetFolders">${icon("folder")}优先查找文件夹</button></div>
-    <label class="pref auto-pref"><span>播放时自动识别节奏和缺失歌词<small>音频留在本机。首次自动下载节奏模型（GitHub，约 11&nbsp;MB），缺少歌词时再下载歌词模型（Hugging Face，约 190&nbsp;MB）。</small></span>
+    <label class="pref auto-pref"><span>播放时自动识别节奏和缺失歌词<small>本机识别，AI 歌词在歌曲所在目录（含 AIOps）新建同名 LRC，已有歌词不覆盖。首次按需下载节奏模型（GitHub，约 11&nbsp;MB）和歌词模型（Hugging Face，约 190&nbsp;MB）。</small></span>
     <input type="checkbox" id="autoAnalysis" role="switch" ${lib.auto_analysis !== false ? "checked" : ""}></label>
     <label class="pref auto-pref"><span>自动联网匹配歌词<small>找不到本地或 AIOps 歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
     <input type="checkbox" id="onlineLyrics" role="switch" ${lib.online_lyrics ? "checked" : ""}></label>
@@ -695,7 +695,7 @@ function openAnalysis() {
     ? "试听曲为纯音乐，可识别节奏。"
     : !allowLyrics
       ? "已保留手动关联的歌词。恢复自动匹配后可识别歌词。"
-      : "识别到歌词后会优先显示，可随时恢复自动匹配。";
+      : `识别的歌词会优先显示，并在${song.source === "remote" ? "AIOps " : ""}歌曲目录新建同名 LRC，已有歌词不覆盖。`;
   dialog(
     "AI 识别",
     `<section id="analysisPrompt" data-id="${id}">

@@ -1,4 +1,5 @@
-//! 手动关联、AI 识别和联网结果分别保存在应用目录。曲库和原音乐目录都不写入歌词。
+//! 手动关联、AI 识别和联网结果分别缓存在应用目录。AI 同步歌词另在歌曲旁新建 LRC。
+mod lrc;
 use crate::{analysis::Output, tempo::Tempo};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -112,13 +113,13 @@ impl Store {
     }
 
     // 仅在控制线程确认任务仍有效后写入。单项重试失败时保留上一次成功的结果。
-    pub fn save_analysis(&self, output: Output, automatic: bool) -> Result<(), String> {
+    pub fn save_analysis(&self, output: Output, automatic: bool) -> Result<bool, String> {
         if output.lines.is_empty()
             && output.tempo.is_none()
             && !output.no_tempo
             && !output.no_lyrics
         {
-            return Ok(());
+            return Ok(false);
         }
         let mut cached = self.cached();
         if self.local.is_some() {
@@ -128,9 +129,9 @@ impl Store {
             cached.file = output.file;
         }
         // 自动任务执行期间可能已有手动关联或主动识别的结果。仍可单独更新节拍。
-        if !output.lines.is_empty()
-            && (!automatic || ((cached.lines.is_empty() || cached.automatic) && !self.is_manual()))
-        {
+        let accepted = !output.lines.is_empty()
+            && (!automatic || ((cached.lines.is_empty() || cached.automatic) && !self.is_manual()));
+        if accepted {
             cached.lines = output.lines;
             cached.automatic = automatic;
         }
@@ -139,7 +140,31 @@ impl Store {
         }
         cached.no_tempo = cached.tempo.is_none() && (cached.no_tempo || output.no_tempo);
         cached.no_lyrics = cached.lines.is_empty() && (cached.no_lyrics || output.no_lyrics);
-        self.save(&cached)
+        self.save(&cached)?;
+        Ok(accepted)
+    }
+
+    // 新结果和旧版缓存使用同一路径。写入失败不影响应用内的歌词或节奏。
+    pub fn export_lrc(
+        &self,
+        song: &Song,
+        client: Option<&Client>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<bool, String> {
+        let cache = self.cached();
+        let Some(data) = lrc::render(&cache.lines) else {
+            return Ok(false);
+        };
+        match song.source {
+            Source::Local => lrc::create_local(self, &song.track, cache.file, &data)
+                .map_err(|_| "无法在歌曲目录新建 LRC，请检查写入权限。AI 歌词已缓存".into()),
+            Source::Remote => client
+                .filter(|c| c.url() == song.server)
+                .ok_or("未连接歌曲所在的 AIOps，AI 歌词已缓存")?
+                .save_lrc(&song.track, &data, cancelled)
+                .map_err(|_| "无法在 AIOps 歌曲目录新建 LRC，AI 歌词已缓存在本机".into()),
+            Source::Demo => Ok(false),
+        }
     }
 
     fn read(&self, manual: bool) -> Vec<Line> {
@@ -219,7 +244,8 @@ impl Request {
             Found::new("ai", cached.lines)
         } else {
             // 每次都先匹配已有歌词，包括用户允许的联网查询。自动转写只作兜底。
-            let matched = self.match_lyrics(cancelled, lookup);
+            let exported = lrc::render(&cached.lines);
+            let matched = self.match_lyrics(cancelled, lookup, exported.as_deref());
             if matched.lines.is_empty() && !cached.lines.is_empty() {
                 Found::new("ai", cached.lines)
             } else {
@@ -239,11 +265,12 @@ impl Request {
         &self,
         cancelled: &dyn Fn() -> bool,
         lookup: impl FnOnce(&Track) -> Result<Option<String>, String>,
+        exported: Option<&[u8]>,
     ) -> Found {
         let song = &self.song;
         let track = &song.track;
         if let Some(folder) = &self.preferred {
-            let lines = folder.lyrics(track);
+            let lines = folder.lyrics_except(track, exported);
             if !lines.is_empty() {
                 return Found::new("folder", lines);
             }
@@ -252,7 +279,7 @@ impl Request {
         let file = match song.source {
             Source::Demo => return Found::empty("纯音乐，暂无歌词"),
             Source::Local => {
-                let lines = lyrics::sidecar(track);
+                let lines = lyrics::sidecar_except(track, exported);
                 if !lines.is_empty() {
                     return Found::new("local", lines);
                 }
@@ -260,7 +287,7 @@ impl Request {
             }
             Source::Remote => {
                 if let Some(client) = self.client.as_ref().filter(|c| c.url() == song.server) {
-                    match client.lyrics(track, cancelled) {
+                    match client.lyrics_except(track, exported, cancelled) {
                         Ok(lines) if !lines.is_empty() => return Found::new("remote", lines),
                         Err(_) => warning = Some("未能读取 AIOps 歌词"),
                         _ => {}
@@ -360,6 +387,163 @@ mod tests {
             tempo,
             ..Output::default()
         }
+    }
+
+    #[test]
+    fn export_uses_audio_stem_and_keeps_word_times_until_corrected() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut req = request(dir.path());
+        req.song.track.path = dir.path().join("录音.现场版.FLAC");
+        req.store = Store::new(&dir.path().join("library.json"), &req.song);
+        let store = req.store.as_ref().unwrap();
+        let path = dir.path().join("录音.现场版.lrc");
+        fs::write(&req.song.track.path, [0; 10]).unwrap();
+        let lines = lyrics::parse("[00:01.12]<00:01.12>甲<00:01.23>乙<00:02>\n[00:59.999]下一行");
+        assert!(
+            store
+                .save_analysis(output(store.stamp(), lines, None), true)
+                .unwrap()
+        );
+        assert!(store.export_lrc(&req.song, None, &|| false).unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "[by:星巡音乐 AI]\n[00:01.12]甲乙\n[01:00.00]下一行\n");
+        assert_eq!(lyrics::parse(&text)[1].time, Some(60.0));
+        req.preferred = Some(scan(dir.path()));
+        let found = offline(&req);
+        assert_eq!(found.source, "ai");
+        assert_eq!(found.lines[0].words[1].start, 1.23);
+        req.preferred = None;
+        // 导出的逐行副本不能挡住后来补入的逐字歌词。
+        let enhanced = path.with_extension("elrc");
+        fs::write(&enhanced, "[00:02]<00:02>逐<00:03>字").unwrap();
+        assert_eq!(offline(&req).lines[0].text, "逐字");
+        fs::remove_file(enhanced).unwrap();
+        let corrected = text.replace("甲乙", "校订");
+        fs::write(&path, &corrected).unwrap();
+        assert!(!store.export_lrc(&req.song, None, &|| false).unwrap());
+        let found = offline(&req);
+        assert_eq!(found.source, "local");
+        assert_eq!(found.lines[0].text, "校订");
+        store.unlink().unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), corrected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_export_keeps_the_cache_and_can_be_retried() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let req = request(dir.path());
+        let store = req.store.as_ref().unwrap();
+        fs::write(&req.song.track.path, [0; 10]).unwrap();
+        let lines = lyrics::parse("[00:00]缓存");
+        store
+            .save_analysis(output(store.stamp(), lines, None), true)
+            .unwrap();
+        let original = dir.path().metadata().unwrap().permissions();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        // 特权用户可能仍能写入，只在确实只读时断言失败路径。
+        let denied = tempfile::NamedTempFile::new_in(dir.path()).is_err();
+        let result = store.export_lrc(&req.song, None, &|| false);
+        fs::set_permissions(dir.path(), original).unwrap();
+        if denied {
+            assert!(result.is_err());
+            assert!(!req.song.track.path.with_extension("lrc").exists());
+            assert_eq!(offline(&req).lines[0].text, "缓存");
+            assert!(store.export_lrc(&req.song, None, &|| false).unwrap());
+        }
+        assert_eq!(offline(&req).source, "ai");
+    }
+
+    #[test]
+    fn no_export_for_missing_untimed_replaced_or_nonlocal_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut req = request(dir.path());
+        let store = req.store.as_ref().unwrap();
+        let timed = || lyrics::parse("[00:00]占位");
+        let audio = &req.song.track.path;
+        let path = audio.with_extension("lrc");
+        assert!(
+            store
+                .save_analysis(output(None, timed(), None), true)
+                .is_err()
+        );
+        fs::write(audio, [0; 10]).unwrap();
+        assert!(
+            !store
+                .save_analysis(output(store.stamp(), vec![], None), true)
+                .unwrap()
+        );
+        assert!(!store.export_lrc(&req.song, None, &|| false).unwrap());
+        store
+            .save_analysis(output(store.stamp(), lyrics::parse("无时间"), None), true)
+            .unwrap();
+        assert!(!store.export_lrc(&req.song, None, &|| false).unwrap());
+        store
+            .save_analysis(output(store.stamp(), timed(), None), true)
+            .unwrap();
+        fs::write(audio, [0; 11]).unwrap();
+        assert!(!store.export_lrc(&req.song, None, &|| false).unwrap());
+        req.song.source = Source::Remote;
+        let remote = Store::new(&dir.path().join("library.json"), &req.song).unwrap();
+        remote
+            .save_analysis(output(None, timed(), None), true)
+            .unwrap();
+        assert!(remote.export_lrc(&req.song, None, &|| false).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn export_never_replaces_lyrics_even_if_empty_ambiguous_or_racing() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = request(dir.path());
+        let store = req.store.as_ref().unwrap();
+        fs::write(&req.song.track.path, [0; 10]).unwrap();
+        let path = req.song.track.path.with_extension("lrc");
+        let lines = lyrics::parse("[00:00]测试行");
+        store
+            .save_analysis(output(store.stamp(), lines, None), false)
+            .unwrap();
+        let write = || store.export_lrc(&req.song, None, &|| false).unwrap();
+        for name in [
+            "录音.lrc",
+            "录音.LRC",
+            "录音.eLrC",
+            "录音.yrc",
+            "测试歌手 - 占位标题.lrc",
+        ] {
+            let existing = dir.path().join(name);
+            fs::write(&existing, []).unwrap();
+            assert!(!write());
+            assert_eq!(fs::metadata(&existing).unwrap().len(), 0);
+            fs::remove_file(existing).unwrap();
+            assert!(!path.exists());
+        }
+        let a = dir.path().join("测试歌手 - 占位标题.lrc");
+        let b = dir.path().join("占位标题 - 测试歌手.lrc");
+        fs::write(&a, "第一版").unwrap();
+        fs::write(&b, "第二版").unwrap();
+        assert!(!write() && !path.exists());
+        fs::remove_file(a).unwrap();
+        fs::remove_file(b).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("不存在", &path).unwrap();
+            assert!(!write());
+            assert!(path.is_symlink());
+            fs::remove_file(&path).unwrap();
+        }
+        let created = std::thread::scope(|s| {
+            let a = s.spawn(write);
+            let b = write();
+            (a.join().unwrap(), b)
+        });
+        assert_ne!(created.0, created.1);
+        assert!(!write());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "[by:星巡音乐 AI]\n[00:00.00]测试行\n"
+        );
     }
 
     #[test]
@@ -531,8 +715,12 @@ mod tests {
         fs::write(&req.song.track.path, [0; 10]).unwrap();
         let store = req.store.as_ref().unwrap();
         store
-            .save_analysis(output(store.stamp(), lyrics::parse("兜底"), None), true)
+            .save_analysis(
+                output(store.stamp(), lyrics::parse("[00:01]兜底"), None),
+                true,
+            )
             .unwrap();
+        assert!(store.export_lrc(&req.song, None, &|| false).unwrap());
         assert_eq!(offline(&request(dir.path())).source, "ai");
         req.online = true;
         for response in [

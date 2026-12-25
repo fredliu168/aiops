@@ -87,9 +87,11 @@ fn read_music_from_aiops() {
 
     assert!(client.lyrics(&track, &|| false).unwrap().is_empty());
     assert_eq!(client.lyrics(&track, &|| true).unwrap_err(), "已取消");
+    check_lrc_upload(&client, &root, &track);
 
     let enhanced = root.join("专辑/无声 - 测试.elrc");
     fs::write(&enhanced, "[00:01]甲<00:01.25>乙<00:01.80>").unwrap();
+    assert!(!client.save_lrc(&track, b"[00:00]new", &|| false).unwrap());
     let lines = client.lyrics(&track, &|| false).unwrap();
     assert_eq!(lines[0].text, "甲乙");
     assert_eq!(lines[0].words[1].start, 1.25);
@@ -102,6 +104,11 @@ fn read_music_from_aiops() {
         .unwrap()
         .set_len(lyrics::MAX_BYTES as u64 + 1)
         .unwrap();
+    assert!(!client.save_lrc(&track, b"[00:00]new", &|| false).unwrap());
+    assert_eq!(
+        sidecar.metadata().unwrap().len(),
+        lyrics::MAX_BYTES as u64 + 1
+    );
     fs::write(root.join("专辑/测试.LRC"), "[00:01.50]标题匹配占位").unwrap();
     let lines = client.lyrics(&track, &|| false).unwrap();
     assert_eq!(lines.len(), 1);
@@ -191,4 +198,70 @@ fn read_music_from_aiops() {
         client.list("专辑", false, &|| false).unwrap().songs,
         [other_name, name]
     );
+}
+
+fn check_lrc_upload(client: &Client, root: &std::path::Path, track: &media::Track) {
+    let sidecar = root.join("专辑/无声 - 测试.lrc");
+    let first = "[00:00.10]测试甲\n".as_bytes();
+    let second = "[00:00.20]测试乙\n".as_bytes();
+    assert_eq!(
+        client.save_lrc(track, first, &|| true).unwrap_err(),
+        "已取消"
+    );
+    for path in ["../曲目.wav", "专辑/无关.lrc", "专辑/已移除.wav"] {
+        let mut invalid = track.clone();
+        invalid.path = path.into();
+        assert!(client.save_lrc(&invalid, first, &|| false).is_err());
+    }
+    assert!(!root.join("专辑/已移除.lrc").exists());
+    assert!(client.save_lrc(track, &[], &|| false).is_err());
+    assert!(
+        client
+            .save_lrc(track, &vec![b'x'; lyrics::MAX_BYTES + 1], &|| false)
+            .is_err()
+    );
+
+    // 原有候选即使不可读，也不能在旁边新增优先级更高的同名歌词。
+    let empty = root.join("专辑/测试.LRC");
+    fs::write(&empty, []).unwrap();
+    assert!(!client.save_lrc(track, first, &|| false).unwrap());
+    fs::remove_file(empty).unwrap();
+    let folder = root.join("专辑/无声 - 测试.YrC");
+    fs::create_dir(&folder).unwrap();
+    assert!(!client.save_lrc(track, first, &|| false).unwrap());
+    fs::remove_dir(folder).unwrap();
+    assert!(!sidecar.exists());
+
+    // 两个播放器同时完成识别时只能新建一次，重复上传不能改动先前的结果。
+    let (a, b) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| client.save_lrc(track, first, &|| false).unwrap());
+        let b = client.save_lrc(track, second, &|| false).unwrap();
+        (a.join().unwrap(), b)
+    });
+    assert_ne!(a, b);
+    let saved = if a { first } else { second };
+    assert!(!client.save_lrc(track, b"[00:00]new", &|| false).unwrap());
+    assert_eq!(fs::read(&sidecar).unwrap(), saved);
+    assert!(
+        client
+            .lyrics_except(track, Some(saved), &|| false)
+            .unwrap()
+            .is_empty()
+    );
+    let alternate = sidecar.with_extension("elrc");
+    fs::write(&alternate, "[00:00.10]校订").unwrap();
+    assert_eq!(
+        client.lyrics_except(track, Some(saved), &|| false).unwrap()[0].text,
+        "校订"
+    );
+    fs::remove_file(alternate).unwrap();
+    assert_eq!(
+        client.lyrics(track, &|| false).unwrap()[0].text,
+        lyrics::decode(saved)[0].text
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("无声 - 测试.lrc")).unwrap(),
+        "父目录占位"
+    );
+    fs::remove_file(sidecar).unwrap();
 }

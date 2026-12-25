@@ -8,6 +8,18 @@ use xingxun_music::lyrics::{Line, Word};
 const PER_TICK: usize = 160; // Whisper 时间戳的单位是 10 ms
 const CANCELLED: &str = "已取消歌词识别";
 
+// 长静音占满开头的语种检测窗口时，模型可能错判语言并反复输出无关文字。
+// 仅跳过至少 3 秒的连续全零采样，保留 150 ms 余量。极弱的前奏也完整保留。
+fn transcription_input(samples: &[f32]) -> (&[f32], i64) {
+    let silent_ticks = samples.iter().position(|&x| x != 0.).unwrap_or(0) / PER_TICK;
+    let skip = if silent_ticks >= 300 {
+        silent_ticks - 15
+    } else {
+        0
+    };
+    (&samples[skip * PER_TICK..], skip as i64)
+}
+
 struct Callbacks {
     token: Weak<()>,
     progress: Box<dyn Fn(i32) + Send + Sync>,
@@ -75,21 +87,21 @@ pub fn recognize(
         params.set_progress_callback(Some(report));
         params.set_progress_callback_user_data(data);
     }
-    let result = state.full(params, samples);
+    let (input, offset) = transcription_input(samples);
+    let result = state.full(params, input);
     if callbacks.token.strong_count() == 0 {
         return Err(CANCELLED.into());
     }
     result.map_err(|_| "未能完成歌词识别")?;
 
     let mut lines = Vec::new();
-    let mut last_end = 0;
+    // 行和字词均还原为原曲的绝对时间，与播放和独立节拍分析共用时间轴。
+    let mut last_end = offset;
     let mut words = 0;
     let mut bytes = 0;
     for segment in state.as_iter() {
-        let start = segment.start_timestamp().max(last_end);
-        let end = segment
-            .end_timestamp()
-            .min((samples.len() / PER_TICK) as i64);
+        let start = (offset + segment.start_timestamp()).max(last_end);
+        let end = (offset + segment.end_timestamp()).min((samples.len() / PER_TICK) as i64);
         let Ok(text) = segment.to_str() else { continue };
         if start >= end || segment.no_speech_probability() > 0.8 || !is_lyric(text) {
             continue;
@@ -100,7 +112,11 @@ pub fn recognize(
             if data.id >= ctx.token_eot() {
                 return None;
             }
-            Some((token.to_bytes().ok()?.len(), data.t0, data.t1))
+            Some((
+                token.to_bytes().ok()?.len(),
+                offset + data.t0,
+                offset + data.t1,
+            ))
         });
         let timing = timed_words(text, start, end, tokens);
         words += timing.len();
@@ -214,6 +230,21 @@ mod tests {
     };
 
     #[test]
+    fn skips_only_long_digital_silence_on_whole_tick_boundaries() {
+        let mut samples = vec![0.; 3200 * PER_TICK + 31];
+        samples[3200 * PER_TICK + 30] = 0.5;
+        let (input, offset) = transcription_input(&samples);
+        assert_eq!(offset, 3185);
+        assert_eq!(input.len(), 15 * PER_TICK + 31);
+        assert_eq!(input.last(), Some(&0.5));
+
+        samples[299 * PER_TICK] = f32::MIN_POSITIVE;
+        let (input, offset) = transcription_input(&samples);
+        assert_eq!(offset, 0);
+        assert_eq!(input.len(), samples.len());
+    }
+
+    #[test]
     fn joins_split_utf8_and_preserves_word_gaps() {
         let tokens = [(3, 10, 16), (1, 16, 24), (4, 40, 62), (1, 62, 62)];
         let words = timed_words(" 测 abc!", 12, 60, tokens.into_iter());
@@ -304,6 +335,18 @@ mod tests {
                 );
             }
             eprintln!("{line:?}");
+        }
+        let mut delayed = vec![0.; 3200 * PER_TICK];
+        delayed.extend_from_slice(&samples);
+        let shifted =
+            recognize(Path::new(&model), &delayed, Arc::downgrade(&guard), |_| {}).unwrap();
+        let bounds = 31.85..=delayed.len() as f64 / 16_000.;
+        assert!(shifted.iter().any(|line| !line.words.is_empty()));
+        for line in shifted {
+            assert!(bounds.contains(&line.time.unwrap()));
+            for word in line.words {
+                assert!(bounds.contains(&word.start) && bounds.contains(&word.end.unwrap()));
+            }
         }
         let token = Arc::downgrade(&guard);
         // 第一次 0 是启动通知，第二次是模型进入推理时的 C 回调。

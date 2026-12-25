@@ -128,10 +128,25 @@ pub fn best_sidecar<'a>(
     best
 }
 
+/// 写入前逐个检查，多个同等优先级的候选也要保护。
+pub fn matches_sidecar(track: &Track, name: &str) -> bool {
+    lrc_stem(name).is_some() && best_sidecar(track, [name]).is_some()
+}
+
 pub fn sidecar(track: &Track) -> Vec<Line> {
+    sidecar_except(track, None)
+}
+
+/// 自动导出的副本与缓存完全一致时继续寻找其他来源，用户修改过的 LRC 照常读取。
+pub fn sidecar_except(track: &Track, exported: Option<&[u8]>) -> Vec<Line> {
     let exact = track.path.with_extension("lrc");
     if exact.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return read_sidecar(&exact);
+        let Some(bytes) = read_bytes(&exact) else {
+            return vec![];
+        };
+        if exported != Some(&bytes) {
+            return decode(&bytes);
+        }
     }
     let Some(parent) = track.path.parent() else {
         return vec![];
@@ -149,6 +164,9 @@ pub fn sidecar(track: &Track) -> Vec<Line> {
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             lrc_stem(&name)?;
+            if exact.file_name()? == name.as_str() {
+                return None;
+            }
             entry.file_type().ok()?.is_file().then_some(name)
         })
         .collect();
