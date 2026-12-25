@@ -1,0 +1,763 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const all = (selector) => [...document.querySelectorAll(selector)];
+const send = (cmd, args = {}) => window.ipc.postMessage(JSON.stringify({ cmd, ...args }));
+const esc = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+const clock = (seconds) => {
+  const t = Math.max(0, Math.floor(seconds || 0));
+  return [Math.floor(t / 60), t % 60].map((n) => String(n).padStart(2, "0")).join(":");
+};
+const pages = {
+  home: ["音乐馆", "music"],
+  local: ["本地音乐", "device-desktop"],
+  remote: ["AIOps 音乐", "cloud"],
+  liked: ["我喜欢", "heart"],
+  recent: ["最近播放", "history"],
+};
+const sources = { demo: "试听", local: "本地", remote: "AIOps" };
+const modal = $("modal"),
+  popup = $("popup"),
+  drawer = $("drawer"),
+  search = $("search");
+let lib,
+  connected,
+  view = "home",
+  byId = new Map(),
+  visible = [],
+  favorites = new Set();
+let status = {},
+  busySeek = false,
+  unmuted = 70,
+  toastTimer;
+let sortKey = "",
+  order = 1,
+  trail = ["home"],
+  cursor = 0,
+  limit = 150;
+// Cache only a limited number of decoded artwork URLs, even for a large library.
+const covers = new Map();
+const requested = new Set();
+const logoNames = ["morning", "night"];
+all(".feature img").forEach((img, i) =>
+  document.documentElement.style.setProperty("--" + logoNames[i], `url(${img.src})`),
+);
+all("[data-icon]").forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
+const toast = (text) => {
+  clearTimeout(toastTimer);
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  toastTimer = setTimeout(() => ($("toast").hidden = true), 3600);
+};
+function art(t) {
+  if (t?.source === "demo") return `<span class="art ${logoNames[t.id - 1]}"></span>`;
+  return `<span class="art" ${t ? `data-cover="${t.id}"` : ""}>${icon("disc")}</span>`;
+}
+const observer = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const id = Number(entry.target.dataset.cover);
+      observer.unobserve(entry.target);
+      if (!covers.has(id) && !requested.has(id) && byId.get(id)?.source === "local") {
+        requested.add(id);
+        send("cover", { id });
+      }
+    }
+  },
+  { rootMargin: "120px" },
+);
+function paintCover(el, url) {
+  el.style.backgroundImage = `url(${url})`;
+  el.textContent = "";
+}
+function observeArt() {
+  observer.disconnect();
+  all("[data-cover]").forEach((el) => {
+    const id = Number(el.dataset.cover);
+    if (covers.get(id)) paintCover(el, covers.get(id));
+    else if (!covers.has(id)) observer.observe(el);
+  });
+}
+function love(id) {
+  const on = favorites.has(id);
+  return `<button class="plain love ${on ? "on" : ""}" data-action="favorite" data-id="${id}" title="${on ? "取消喜欢" : "我喜欢"}">${icon(on ? "heart-fill" : "heart")}</button>`;
+}
+function showPage(name, record = true) {
+  if (record && name !== view) {
+    trail.splice(++cursor, Infinity, name);
+  }
+  view = name;
+  sortKey = "";
+  order = 1;
+  search.value = "";
+  drawer.hidden = true;
+  popup.hidden = true;
+  limit = 150;
+  render();
+  $("main").scrollTop = 0;
+}
+function libraryRows() {
+  const query = search.value.toLowerCase().trim();
+  if (query)
+    return lib.songs.filter((t) =>
+      [t.title, t.artist, t.album].some((f) => f.toLowerCase().includes(query)),
+    );
+  let ids;
+  if (view === "liked") ids = lib.favorites;
+  else if (view === "recent") ids = lib.recent;
+  else if (view.startsWith("list-")) ids = lib.lists[+view.slice(5)]?.ids;
+  if (ids) return ids.map((id) => byId.get(id)).filter(Boolean);
+  return view === "home" ? [...lib.songs] : lib.songs.filter((t) => t.source === view);
+}
+function render() {
+  favorites = new Set(lib.favorites);
+  byId = new Map(lib.songs.map((t) => [t.id, t]));
+  document.documentElement.classList.toggle("dark", lib.dark);
+  $("theme").innerHTML = icon(lib.dark ? "sun" : "moon");
+  $("connection").classList.toggle("online", connected);
+  $("connection").innerHTML = connected
+    ? `${icon("circle-fill")}AIOps 已连接`
+    : `${icon("cloud")}连接 AIOps`;
+  $("connection").title = connected ? lib.server : "连接星巡服务器";
+  $("back").disabled = cursor === 0;
+  $("forward").disabled = cursor === trail.length - 1;
+  $("nav").innerHTML = Object.entries(pages)
+    .map(
+      ([id, [name, svg]]) =>
+        `<button data-action="page" data-page="${id}" class="${view === id ? "active" : ""}">${icon(svg)}${name}</button>`,
+    )
+    .join("");
+  $("lists").innerHTML =
+    lib.lists
+      .map(
+        (list, i) =>
+          `<button data-action="page" data-page="list-${i}" class="${view === "list-" + i ? "active" : ""}">${art(byId.get(list.ids[0]))}<span class="label"><b>${esc(list.name)}</b><small>${list.ids.length} 首</small></span></button>`,
+      )
+      .join("") || `<p>暂无歌单</p>`;
+  renderMusic();
+  renderFooter();
+  if (!drawer.hidden) renderDrawer();
+  observeArt();
+}
+function renderMusic() {
+  visible = libraryRows();
+  const searching = !!search.value.trim(),
+    home = view === "home" && !searching;
+  const list = view.startsWith("list-") ? lib.lists[+view.slice(5)] : null;
+  const title = searching ? "搜索结果" : pages[view]?.[0] || list?.name || "歌单";
+  $("heading").textContent = title;
+  $("features").hidden = !home || !lib.songs.some((t) => t.source === "demo");
+  all(".feature").forEach((el) => {
+    el.hidden = !byId.has(+el.dataset.id);
+    el.querySelector("i").innerHTML = icon(
+      status.playing && status.id === +el.dataset.id ? "player-pause-fill" : "player-play-fill",
+    );
+  });
+  const addLabel =
+    view === "remote" && !searching ? (connected ? "浏览服务器" : "连接 AIOps") : "添加音乐";
+  $("toolbar").innerHTML = `<h2>${home ? "全部歌曲" : `<small>${visible.length} 首</small>`}</h2>
+  <button class="pill primary" data-action="playAll" ${visible.length ? "" : "disabled"}>${icon("player-play-fill")}播放全部</button>
+  ${list && !searching ? '<button class="plain" title="删除歌单" data-action="deleteList">' + icon("trash") + "</button>" : ""}
+  <button class="pill end" data-action="${view === "remote" && !searching ? "server" : "add"}">${icon("plus")}${addLabel}</button>`;
+  if (!visible.length) {
+    const hint = searching
+      ? "没有匹配的歌曲，试试歌手或专辑名"
+      : list
+        ? "点击歌曲的更多菜单，将歌曲添加到这个歌单"
+        : {
+            home: "添加本地文件或 AIOps 音乐",
+            local: "拖入音频文件或文件夹，也可以点击「添加音乐」",
+            remote: "连接 AIOps 后，选择服务器中的音乐文件夹",
+            liked: "点击歌曲旁的爱心，就能在这里找到它",
+            recent: "播放过的歌曲会出现在这里",
+          }[view];
+    $("songs").innerHTML =
+      `<div class="empty">${icon(searching ? "search" : pages[view]?.[1] || "playlist")}${hint}</div>`;
+    return;
+  }
+  if (sortKey)
+    visible.sort(
+      (a, b) =>
+        order *
+        (sortKey === "duration"
+          ? a.duration - b.duration
+          : a[sortKey].localeCompare(b[sortKey], "zh-CN", { numeric: true })),
+    );
+  const head = (key, name) =>
+    `<button class="${key}" data-action="sort" data-sort="${key}">${name}${sortKey === key ? `<span style="transform:rotate(${order === 1 ? 0 : 180}deg)">${icon("arrow-up")}</span>` : ""}</button>`;
+  $("songs").innerHTML =
+    `<div class="row table-head"><span>#</span>${head("title", "歌曲")}<span></span>${head("artist", "歌手")}${head("album", "专辑")}${head("source", "来源")}${head("duration", "时长")}</div>`;
+  appendRows(0);
+}
+function appendRows(from) {
+  $("songs").insertAdjacentHTML(
+    "beforeend",
+    visible
+      .slice(from, limit)
+      .map((t, i) => {
+        const current = t.id === lib.queue.current;
+        return `<div class="row song ${current ? "active" : ""}" data-id="${t.id}">
+      <button class="index" data-action="play" title="播放"><span class="normal">${current && status.playing ? icon("chart-bar") : i + from + 1}</span><span class="hover">${icon("player-play-fill")}</span></button>
+      <button class="track" data-action="play" title="${esc(t.title)}">${art(t)}<span>${esc(t.title)}</span></button>
+      ${love(t.id)}
+      <span class="ell" title="${esc(t.artist)}">${esc(t.artist)}</span><span class="ell" title="${esc(t.album)}">${esc(t.album)}</span>
+      <span class="ell" title="${esc(t.server || "")} ${esc(t.path)}">${sources[t.source]}</span>
+      <span class="duration">${t.duration ? clock(t.duration) : "--:--"}</span>
+      <button class="plain menu" data-action="more" title="更多">${icon("dots")}</button>
+    </div>`;
+      })
+      .join(""),
+  );
+}
+$("main").onscroll = () => {
+  const main = $("main");
+  if (limit < visible.length && main.scrollTop + main.clientHeight > main.scrollHeight - 240) {
+    limit += 150;
+    appendRows(limit - 150);
+    observeArt();
+  }
+  popup.hidden = true;
+};
+function slider(el, value) {
+  el.value = value;
+  el.style.setProperty("--pct", `${(100 * el.value) / el.max}%`);
+}
+function volume(value, post = true) {
+  if (post) lib.volume = value / 100;
+  slider($("volume"), value);
+  $("mute").innerHTML = icon(value ? "volume" : "volume-off");
+  $("mute").title = value ? "静音" : "取消静音";
+  if (value) unmuted = value;
+  if (post) send("volume", { value: value / 100 });
+}
+function renderFooter() {
+  const { current, shuffle, repeat } = lib.queue;
+  const t = byId.get(current);
+  $("current").innerHTML = t
+    ? `<button data-action="lyrics" title="查看歌词">${art(t)}</button><button data-action="lyrics" class="label"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></button>${love(t.id)}`
+    : `${art()}<small>未选择歌曲</small>`;
+  $("shuffle").classList.toggle("on", shuffle);
+  $("repeat").classList.toggle("on", !!repeat);
+  $("repeat").innerHTML = icon(repeat === 2 ? "repeat-once" : "repeat");
+  $("repeat").title = ["顺序播放", "列表循环", "单曲循环"][repeat];
+  volume(Math.round(lib.volume * 100), false);
+}
+function updateStatus(next) {
+  const changed =
+    status.playing !== next.playing || status.id !== next.id || status.loading !== next.loading;
+  status = next;
+  const { loading, id, duration, progress, playing, position } = status;
+  if (changed) {
+    $("toggle").innerHTML = icon(
+      loading ? "loader-2" : playing ? "player-pause-fill" : "player-play-fill",
+    );
+    $("toggle").title = loading ? "取消缓存" : playing ? "暂停" : "播放";
+    $("toggle").classList.toggle("loading", loading);
+    all(".feature").forEach(
+      (el) =>
+        (el.querySelector("i").innerHTML = icon(
+          id === +el.dataset.id && playing ? "player-pause-fill" : "player-play-fill",
+        )),
+    );
+    const num = document.querySelector(".song.active .normal");
+    if (num)
+      num.innerHTML = playing ? icon("chart-bar") : String(visible.findIndex((t) => t.id === id) + 1);
+  }
+  if (!busySeek) {
+    $("seek").max = loading ? 1 : duration || 1;
+    $("seek").disabled = loading || !duration || !(playing || position > 0);
+    slider($("seek"), loading ? progress : position);
+    $("elapsed").textContent = loading ? `${Math.round(100 * progress)}%` : clock(position);
+    $("duration").textContent = clock(duration);
+  }
+  if (!drawer.hidden && drawer.dataset.mode === "lyrics" && $("lines")) highlight();
+}
+
+function menu(anchor, items) {
+  popup.innerHTML = items
+    .map(
+      ([action, label, svg, args = ""]) =>
+        `<button data-action="${action}" ${args}>${icon(svg)}<span class="ell">${esc(label)}</span></button>`,
+    )
+    .join("");
+  popup.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  popup.style.left =
+    Math.max(8, Math.min(innerWidth - popup.offsetWidth - 12, r.right - popup.offsetWidth)) + "px";
+  popup.style.top =
+    Math.max(
+      8,
+      r.bottom + popup.offsetHeight + 16 > innerHeight ? r.top - 6 - popup.offsetHeight : r.bottom + 6,
+    ) + "px";
+}
+function more(anchor, id) {
+  const attrs = `data-id="${id}"`;
+  const entries = [
+    ["enqueue", lib.queue.ids.includes(id) ? "已在播放队列" : "加入播放队列", "playlist-add", attrs],
+    ["newList", "添加到新歌单", "plus", attrs],
+    ...lib.lists.map((l, i) => [
+      "inList",
+      l.name,
+      l.ids.includes(id) ? "circle-check" : "playlist",
+      `${attrs} data-index="${i}"`,
+    ]),
+    ["remove", "从曲库移除", "trash", attrs],
+  ];
+  menu(anchor, entries);
+}
+function dialog(title, body) {
+  popup.hidden = true;
+  modal.innerHTML = `<div class="frame-head"><h3>${esc(title)}</h3><button title="关闭" class="plain end" data-action="close">${icon("x")}</button></div>${body}`;
+  if (!modal.open) modal.showModal();
+  modal.querySelector("input:not([type=checkbox])")?.focus();
+}
+function confirmAction(title, text, action) {
+  dialog(
+    title,
+    `<p>${esc(text)}</p><div class="actions"><button class="pill" data-action="close">取消</button><button class="pill primary" id="confirm">确定</button></div>`,
+  );
+  $("confirm").onclick = () => {
+    modal.close();
+    action();
+  };
+}
+function newList(id) {
+  dialog(
+    "新建歌单",
+    `<form id="new"><input id="name" placeholder="输入歌单名称" maxlength="60" required autocomplete="off"><div class="actions"><button class="primary pill">创建</button></div></form>`,
+  );
+  $("new").onsubmit = (e) => {
+    e.preventDefault();
+    const name = $("name").value.trim();
+    if (!name || lib.lists.some((l) => l.name === name)) {
+      $("name").setCustomValidity(name ? "已有同名歌单" : "请输入歌单名");
+      $("name").reportValidity();
+      return;
+    }
+    send("newList", { name, id });
+    modal.close();
+  };
+  $("name").oninput = () => $("name").setCustomValidity("");
+}
+function settings() {
+  dialog(
+    "设置",
+    `<div class="pref"><span>外观</span><button class="pill" data-action="dark">${icon(lib.dark ? "sun" : "moon")}切换到${lib.dark ? "浅" : "深"}色</button></div>
+    <div class="pref"><span class="label">AIOps 服务器<small>${connected ? esc(lib.server) : "未连接"}</small></span>
+    <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
+    <p>空格键播放或暂停，左右方向键快退或快进 5 秒。将同名 LRC 文件放在本地歌曲旁，点击「词」查看歌词。</p>`,
+  );
+}
+let listing, pending;
+function connect(url = lib.server) {
+  dialog(
+    "连接 AIOps",
+    `<form id="connect">
+    <label>服务器地址<input required type="url" id="url" placeholder="https://music.example.com" value="${esc(url)}" autocomplete="off" spellcheck="false"></label>
+    <label>连接密钥<input required type="password" id="key" placeholder="64 位十六进制密钥" autocomplete="off" spellcheck="false"></label>
+    <p>填写星巡服务地址，末尾无需添加 /v1。连接密钥仅在本次运行中使用。</p>
+    <p class="error" id="error"></p><div class="actions"><button id="submit" class="primary pill">连接</button></div>
+  </form>`,
+  );
+  $("connect").onsubmit = (e) => {
+    e.preventDefault();
+    const key = $("key").value.trim();
+    if (!/^[a-f0-9]{64}$/i.test(key)) {
+      $("error").textContent = "请输入 64 位十六进制密钥";
+      return;
+    }
+    $("submit").disabled = true;
+    $("submit").textContent = "连接中…";
+    $("error").textContent = "";
+    send("connect", { url: $("url").value.trim(), key });
+    $("key").value = "";
+  };
+  if (url) $("key").focus();
+}
+function browse(dir = "", recursive = false) {
+  dialog(
+    "AIOps 音乐",
+    `<p class="line loading">${icon("loader-2")}${recursive ? "正在扫描子文件夹…" : "正在读取目录…"}</p><div class="actions"><button class="pill" data-action="close">取消</button></div>`,
+  );
+  send("browse", { dir, recursive });
+}
+function showListing(msg) {
+  if (!modal.open) return;
+  if (pending && pending.url === lib.server) {
+    modal.close();
+    send("play", { id: pending.id, ids: pending.ids });
+    pending = null;
+    return;
+  }
+  listing = msg;
+  const { dir, folders, songs, recursive } = msg;
+  if (recursive) {
+    if (songs.length) {
+      send("addRemote", { paths: songs });
+      modal.close();
+    } else
+      dialog(
+        "AIOps 音乐",
+        `<p>此目录和子目录中没有可添加的音频。</p><div class="actions"><button class="pill" data-action="crumb" data-index="${dir ? dir.split("/").length : 0}">返回目录</button></div>`,
+      );
+    return;
+  }
+  const path = dir.split("/").filter(Boolean);
+  dialog(
+    "AIOps 音乐",
+    `
+    <div class="pref"><span class="ell">${esc(lib.server)}</span><button class="pill" data-action="disconnect">断开连接</button></div>
+    <div class="crumb">${["工作目录", ...path].map((p, i) => `<button data-action="crumb" data-index="${i}">${esc(p)}</button>`).join(icon("chevron-right"))}</div>
+    <div class="files">
+    ${folders.map((f, i) => `<button data-action="openDir" data-index="${i}">${icon("folder")}<span class="ell">${esc(f.split("/").pop())}</span>${icon("chevron-right")}</button>`).join("")}
+    ${songs.map((f, i) => `<label><input type="checkbox" value="${i}" checked>${icon("file-music")}<span class="ell">${esc(f.split("/").pop())}</span></label>`).join("")}
+    ${!songs.length && !folders.length ? "<p>此文件夹没有可用的音乐</p>" : ""}</div>
+    <div class="actions">${songs.length ? `<button data-action="selectAll" id="selectAll">取消全选</button>` : ""}
+    ${folders.length ? `<button class="pill end" data-action="recursive">添加含子目录的全部歌曲</button>` : ""}
+    <button id="addSelected" class="primary pill" ${songs.length ? "" : "disabled"}>添加 ${songs.length} 首</button></div>`,
+  );
+  const selected = () => all(".files input:checked").map((el) => songs[+el.value]);
+  modal.onchange = () => {
+    const n = selected().length;
+    $("addSelected").disabled = !n;
+    $("addSelected").textContent = `添加 ${n} 首`;
+    if ($("selectAll")) $("selectAll").textContent = n === songs.length ? "取消全选" : "全选";
+  };
+  $("addSelected").onclick = () => {
+    send("addRemote", { paths: selected() });
+    modal.close();
+  };
+}
+modal.onclose = () => {
+  send("cancelBrowse");
+  modal.onchange = null;
+  modal.innerHTML = "";
+  pending = null;
+};
+let lines = [],
+  activeLine = -1,
+  lyricId;
+function renderDrawer() {
+  const mode = drawer.dataset.mode;
+  const queue = mode === "queue";
+  const { current, ids } = lib.queue;
+  const t = byId.get(current);
+  drawer.innerHTML = `<div class="frame-head"><h3>${queue ? `播放队列 <small>${ids.length} 首</small>` : "歌词"}</h3>
+  <button class="plain end" data-action="closeDrawer" title="收起">${icon("x")}</button></div>
+  ${
+    queue
+      ? `<div class="scroll">${
+          ids
+            .map((id) => {
+              const song = byId.get(id);
+              return song
+                ? `<div class="line ${id === current ? "on" : ""}"><button class="track" data-action="jump" data-id="${id}">${art(song)}<span class="label"><b>${esc(song.title)}</b><small>${esc(song.artist)} · ${sources[song.source]}</small></span></button>
+    <button class="plain end" data-action="dequeue" data-id="${id}" title="移出队列">${icon("x")}</button></div>`
+                : "";
+            })
+            .join("") || "<p>队列为空</p>"
+        }</div>`
+      : `<div class="now">${art(t)}<h2>${esc(t?.title || "未选择歌曲")}</h2><p>${esc(t?.artist || "")}</p></div><div id="lines" class="scroll"></div>`
+  }`;
+  if (!queue && t) {
+    lines = [];
+    activeLine = -1;
+    lyricId = current;
+    send("lyrics", { id: current });
+  }
+}
+function highlight() {
+  let i = activeLine;
+  while (i >= 0 && lines[i].time > status.position) i--;
+  while (i + 1 < lines.length && lines[i + 1].time != null && lines[i + 1].time <= status.position) i++;
+  if (i === activeLine) return;
+  const area = $("lines");
+  area.children[activeLine]?.classList.remove("on");
+  activeLine = i;
+  if (i >= 0) {
+    area.children[i].classList.add("on");
+    area.children[i].scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+}
+function showLyrics(msg) {
+  if (msg.id !== lyricId || !$("lines")) return;
+  lines = msg.lines;
+  $("lines").innerHTML =
+    lines
+      .map((line) =>
+        line.time == null
+          ? `<p>${esc(line.text)}</p>`
+          : `<button data-action="line" data-seconds="${line.time}">${esc(line.text)}</button>`,
+      )
+      .join("") || "<p>暂无歌词</p>";
+  activeLine = -1;
+  highlight();
+}
+
+function play(id, ids) {
+  const t = byId.get(id);
+  if (!t) return;
+  if (t.source === "remote" && (!connected || t.server !== lib.server)) {
+    pending = { url: t.server, id, ids };
+    connect(t.server);
+  } else send("play", { id, ids });
+}
+function activate(el) {
+  const { action, page, index, sort } = el.dataset;
+  const id = Number(el.closest("[data-id]")?.dataset.id) || undefined;
+  const ids = () => visible.map((t) => t.id);
+  switch (action) {
+    case "page":
+      showPage(page);
+      break;
+    case "forward":
+      showPage(trail[++cursor], false);
+      break;
+    case "back":
+      showPage(trail[--cursor], false);
+      break;
+    case "sort":
+      order = sortKey === sort ? -order : 1;
+      sortKey = sort;
+      renderMusic();
+      observeArt();
+      break;
+    case "playAll":
+      play(visible[0]?.id, ids());
+      break;
+    case "play":
+      if (el.classList.contains("feature") && status.id === id && (status.playing || status.position))
+        send("toggle");
+      else play(id, ids());
+      break;
+    case "jump":
+      play(id);
+      break;
+    case "more":
+      more(el, id);
+      break;
+    case "add":
+      menu(el, [
+        ["file", "添加本地文件", "file-music"],
+        ["folder", "添加本地文件夹", "folder-plus"],
+        ["server", "添加 AIOps 音乐", "cloud-plus"],
+      ]);
+      break;
+    case "file":
+    case "folder":
+      send("pick", { folder: action === "folder" });
+      break;
+    case "server":
+      connected ? browse() : connect();
+      break;
+    case "disconnect":
+      send("disconnect");
+      modal.close();
+      break;
+    case "crumb":
+      browse(listing.dir.split("/").slice(0, +index).join("/"));
+      break;
+    case "openDir":
+      browse(listing.folders[+index]);
+      break;
+    case "recursive":
+      browse(listing.dir, true);
+      break;
+    case "selectAll": {
+      const check = !!document.querySelector(".files input:not(:checked)");
+      all(".files input").forEach((box) => (box.checked = check));
+      modal.onchange();
+      break;
+    }
+    case "settings":
+      settings();
+      break;
+    case "close":
+      modal.close();
+      break;
+    case "closeDrawer":
+      drawer.hidden = true;
+      break;
+    case "lyrics":
+    case "queue":
+      drawer.hidden = !drawer.hidden && drawer.dataset.mode === action;
+      drawer.dataset.mode = action;
+      if (!drawer.hidden) {
+        renderDrawer();
+        observeArt();
+      }
+      break;
+    case "line":
+      send("seek", { seconds: +el.dataset.seconds });
+      break;
+    case "newList":
+      newList(id);
+      break;
+    case "deleteList": {
+      const idx = +view.slice(5);
+      confirmAction("删除歌单", `删除「${lib.lists[idx].name}」？歌曲会保留在曲库中。`, () => {
+        send("deleteList", { index: idx });
+        trail = ["home"];
+        cursor = 0;
+        showPage("home", false);
+      });
+      break;
+    }
+    case "remove":
+      confirmAction("从曲库移除", `移除「${byId.get(id).title}」？原始文件会保留。`, () =>
+        send(action, { id }),
+      );
+      break;
+    case "inList":
+      send(action, { index: +index, id });
+      break;
+    case "mute":
+      volume(+$("volume").value ? 0 : unmuted);
+      break;
+    case "repeat":
+      toast(["列表循环", "单曲循环", "顺序播放"][lib.queue.repeat]);
+      send(action);
+      break;
+    case "shuffle":
+      toast(lib.queue.shuffle ? "已关闭随机播放" : "已开启随机播放");
+      send(action);
+      break;
+    case "enqueue":
+      if (!lib.queue.ids.includes(id)) toast("已加入播放队列");
+      send(action, { id });
+      break;
+    case "dark":
+      if (modal.open) modal.close();
+      send(action);
+      break;
+    default:
+      send(action, { id });
+  }
+}
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-action]");
+  popup.hidden = true;
+  if (
+    !modal.open &&
+    !drawer.contains(e.target) &&
+    !e.target.closest("footer") &&
+    !popup.contains(e.target)
+  )
+    drawer.hidden = true;
+  if (el && !el.disabled) activate(el);
+});
+document.addEventListener("mousedown", (e) => {
+  if (e.button === 0 && e.target.closest("[data-drag]") && !e.target.closest("button,input,label"))
+    send("dragWindow");
+});
+document.addEventListener("contextmenu", (e) => {
+  const row = e.target.closest(".song");
+  if (row) {
+    e.preventDefault();
+    more(row.querySelector(".track"), +row.dataset.id);
+  } else if (!e.target.closest("input")) e.preventDefault();
+});
+document.addEventListener("dblclick", (e) => {
+  const row = e.target.closest(".song");
+  if (row && !e.target.closest("button"))
+    play(
+      +row.dataset.id,
+      visible.map((t) => t.id),
+    );
+});
+document.addEventListener("keydown", (e) => {
+  if (modal.open) return;
+  if (e.key === "Escape") {
+    popup.hidden = drawer.hidden = true;
+    if (document.activeElement === search) search.blur();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === "f") {
+    e.preventDefault();
+    search.focus();
+    search.select();
+    return;
+  }
+  if (e.target.matches("input") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    if (!e.repeat) send("toggle");
+  }
+  if (["ArrowLeft", "ArrowRight"].includes(e.key) && !$("seek").disabled) {
+    e.preventDefault();
+    send("seek", { seconds: status.position + (e.key === "ArrowLeft" ? -5 : 5) });
+  }
+});
+search.oninput = () => {
+  limit = 150;
+  renderMusic();
+  observeArt();
+  $("main").scrollTop = 0;
+  drawer.hidden = true;
+};
+$("volume").oninput = (e) => volume(+e.target.value);
+$("seek").oninput = (e) => {
+  busySeek = true;
+  slider(e.target, e.target.value);
+  $("elapsed").textContent = clock(+e.target.value);
+};
+$("seek").onchange = (e) => {
+  busySeek = false;
+  send("seek", { seconds: +e.target.value });
+};
+$("seek").onpointercancel = () => (busySeek = false);
+window.receive = (msg) => {
+  switch (msg.event) {
+    case "library":
+      lib = msg.data;
+      connected = msg.connected;
+      render();
+      break;
+    case "status":
+      updateStatus(msg);
+      break;
+    case "cover":
+      requested.delete(msg.id);
+      covers.set(msg.id, msg.data);
+      if (covers.size > 128) covers.delete(covers.keys().next().value);
+      if (msg.data) all(`[data-cover="${msg.id}"]`).forEach((el) => paintCover(el, msg.data));
+      break;
+    case "lyrics":
+      showLyrics(msg);
+      break;
+    case "listing":
+      showListing(msg);
+      break;
+    case "needConnect":
+      pending = msg;
+      connect(msg.url);
+      break;
+    case "browseError":
+      if ($("error")) {
+        $("error").textContent = msg.text;
+        $("submit").disabled = false;
+        $("submit").textContent = "重新连接";
+      } else if (modal.open)
+        dialog(
+          "读取失败",
+          `<p>${esc(msg.text)}</p><div class="actions"><button class="pill" data-action="disconnect">断开连接</button><button class="pill primary" data-action="server">返回工作目录</button></div>`,
+        );
+      break;
+    case "imported":
+      showPage(msg.source);
+      toast(msg.count ? `已添加 ${msg.count} 首歌曲` : "没有新歌曲，已跳过重复或不支持的文件");
+      break;
+    case "toast":
+      toast(msg.text);
+      break;
+    case "drag":
+      $("drop").hidden = !msg.active;
+      break;
+  }
+};
+send("ready");

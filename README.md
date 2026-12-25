@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | 远程帮助他人操作安卓手机 | Android 8.0 及以上、浏览器 | [星巡手机协助](android_assist/README.md) · 一次性邀请、共享屏幕、圈点指引和经本人授权的代操作 |
 | 桌面运维 | macOS、Windows、Linux | [桌面使用指南](desktop_client/README.md) · macOS 和 Windows 可下载安装包，Linux 从源码运行 |
+| 听音乐 | macOS 桌面 | [星巡音乐](music_player/README.md) · 独立 Rust 播放器，支持本地文件及 AIOps 工作目录 |
 | 随身巡检 | iPadOS 17 及以上 | [星巡运维 iPad 版](ipad_client/README.md) · macOS 风格多窗口、文件预览、终端和只读 AI 诊断 |
 | 家庭影院 | tvOS 17 及以上 | [星巡影院](appletv_client/README.md) · 影片扫描、海报、分类和续播 |
 | 接入外部 AI 工具 | 支持 MCP Streamable HTTP 的客户端 | [MCP 配置与工具清单](docs/mcp.md) · 使用单独签发的 MCP 访问密钥 |

@@ -1,0 +1,746 @@
+//! 音频和曲库只由控制线程修改。扫描、封面与网络请求在其他线程执行。
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, Weak, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::{NamedTempFile, TempDir};
+use xingxun_music::{
+    audio::Audio,
+    library::{Library, Queue, Source},
+    lyrics,
+    media::{self, Scan, Track},
+    remote::{Client, Listing},
+};
+
+pub enum Input {
+    Cmd(Value),
+    Import(Vec<PathBuf>),
+    Shutdown,
+}
+
+// 每次浏览和下载分别持有一个独立令牌。替换或释放它会取消对应任务，
+// 即使线程已经把结果发回，也不会让旧结果覆盖新的连接或曲目。
+type Token = Weak<()>;
+type Download = Result<(NamedTempFile, Option<Track>), String>;
+
+enum Work {
+    Imported(Scan),
+    Media(Value),
+    Listing(Token, String, bool, Result<(Client, Listing), String>),
+    Progress(Token, f64),
+    Downloaded(Token, u64, Download),
+}
+
+enum MediaRequest {
+    Cover(u64, PathBuf),
+    Lyrics(u64, PathBuf),
+}
+
+#[derive(PartialEq)]
+enum State {
+    Stopped,
+    Playing,
+    Paused,
+}
+
+struct Controller {
+    emit: Box<dyn Fn(Value)>,
+    library: Library,
+    path: Option<PathBuf>,
+    save_at: Option<Instant>,
+    audio: Audio,
+    state: State,
+    client: Option<Client>,
+    browsing: Option<Arc<()>>,
+    downloading: Option<Arc<()>>,
+    progress: f64,
+    cache: Option<(u64, NamedTempFile)>,
+    cache_dir: Option<TempDir>,
+    media: mpsc::Sender<MediaRequest>,
+    work: mpsc::Sender<Work>,
+}
+
+pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mpsc::Sender<Input> {
+    let (tx, inputs) = mpsc::channel();
+    thread::spawn(move || {
+        let (work, done) = mpsc::channel();
+        let (media, requests) = mpsc::channel();
+        let results = work.clone();
+        thread::spawn(move || {
+            for request in requests {
+                let response = match request {
+                    MediaRequest::Cover(id, file) => {
+                        json!({"event":"cover","id":id,"data":media::cover(&file)})
+                    }
+                    MediaRequest::Lyrics(id, file) => {
+                        json!({"event":"lyrics","id":id,"lines":lyrics::load(&file)})
+                    }
+                };
+                if results.send(Work::Media(response)).is_err() {
+                    break;
+                }
+            }
+        });
+
+        // 无法解析原曲库时，允许临时播放，但不覆盖原文件。
+        let (library, path) = match Library::load(&path) {
+            Ok(library) => (library, Some(path)),
+            Err(_) => (Library::default(), None),
+        };
+        let mut audio = Audio::new();
+        audio.set_volume(library.volume);
+        let mut app = Controller {
+            emit: Box::new(emit),
+            library,
+            path,
+            save_at: None,
+            audio,
+            state: State::Stopped,
+            client: None,
+            browsing: None,
+            downloading: None,
+            progress: 0.0,
+            cache: None,
+            cache_dir: None,
+            media,
+            work,
+        };
+        let mut tick = Instant::now();
+        loop {
+            match inputs.recv_timeout(Duration::from_millis(50)) {
+                Ok(Input::Cmd(cmd)) => {
+                    if let Err(text) = app.command(cmd) {
+                        app.toast(text);
+                    }
+                }
+                Ok(Input::Import(paths)) => app.import(paths),
+                Ok(Input::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            for event in done.try_iter().take(32) {
+                app.result(event);
+            }
+            if app.state == State::Playing && app.audio.finished() {
+                app.advance(false, true);
+            }
+            if tick.elapsed() >= Duration::from_millis(250) {
+                if app.state == State::Playing {
+                    app.status();
+                }
+                tick = Instant::now();
+            }
+            if app.save_at.is_some_and(|time| Instant::now() >= time) {
+                app.save();
+            }
+        }
+        app.browsing = None;
+        app.stop();
+        drop(done);
+        app.cache_dir = None;
+        if app.save_at.is_some() {
+            app.save();
+        }
+        (app.emit)(json!({"event":"closed"}));
+    });
+    tx
+}
+
+impl Controller {
+    fn toast(&self, text: impl AsRef<str>) {
+        (self.emit)(json!({"event":"toast","text":text.as_ref()}));
+    }
+
+    fn status(&self) {
+        let id = self.library.queue.current;
+        let duration = self
+            .audio
+            .duration()
+            .or_else(|| {
+                id.and_then(|id| self.library.song(id))
+                    .map(|song| song.track.duration)
+            })
+            .unwrap_or_default();
+        (self.emit)(json!({
+            "event":"status","id":id,"playing":self.state == State::Playing,
+            "loading":self.downloading.is_some(),"progress":self.progress,
+            "position":self.audio.position(),"duration":duration
+        }));
+    }
+
+    fn snapshot(&self) {
+        (self.emit)(json!({
+            "event":"library", "data":self.library, "connected":self.client.is_some()
+        }));
+    }
+
+    fn changed(&mut self) {
+        self.save_at = Some(Instant::now() + Duration::from_millis(300));
+        self.snapshot();
+    }
+
+    fn save(&mut self) {
+        self.save_at = None;
+        if let Some(path) = &self.path
+            && let Err(error) = self.library.save(path)
+        {
+            self.toast(format!("无法保存曲库：{error}"));
+        }
+    }
+
+    fn command(&mut self, cmd: Value) -> Result<(), String> {
+        let action = cmd["cmd"].as_str().unwrap_or_default();
+        let id = || cmd["id"].as_u64().ok_or("请选择歌曲");
+        let list = || {
+            cmd["index"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&i| i < self.library.lists.len())
+                .ok_or("歌单不存在")
+        };
+        match action {
+            "ready" => {
+                self.snapshot();
+                self.status();
+                if self.path.is_none() {
+                    self.toast("无法读取曲库，本次操作不会覆盖原文件");
+                }
+            }
+            "play" => {
+                let id = id()?;
+                let mut queue = self.library.queue.clone();
+                if let Some(ids) = cmd["ids"].as_array() {
+                    let mut valid: HashSet<_> = self.library.songs.iter().map(|s| s.id).collect();
+                    let mut ids: Vec<_> = ids
+                        .iter()
+                        .filter_map(Value::as_u64)
+                        .filter(|i| valid.remove(i))
+                        .collect();
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                    queue.replace(ids, id);
+                } else {
+                    if !queue.ids.contains(&id) {
+                        queue.ids.push(id);
+                    }
+                    queue.current = Some(id);
+                }
+                self.play(queue);
+            }
+            "toggle" => {
+                if self.downloading.is_some() {
+                    self.stop();
+                } else if self.state == State::Stopped {
+                    if self.library.queue.current.is_none() {
+                        return Err("播放队列为空，请先选择歌曲".into());
+                    }
+                    self.play(self.library.queue.clone());
+                    return Ok(());
+                } else {
+                    let pause = self.state == State::Playing;
+                    self.audio.set_paused(pause);
+                    self.state = if pause { State::Paused } else { State::Playing };
+                }
+                self.status();
+            }
+            "next" | "prev" => self.advance(action == "prev", false),
+            "seek" => {
+                let seconds = cmd["seconds"].as_f64().ok_or("播放位置无效")?;
+                self.audio.seek(seconds)?;
+                self.status();
+            }
+            "volume" => {
+                let value = cmd["value"].as_f64().ok_or("音量无效")?.clamp(0., 1.) as f32;
+                self.library.volume = value;
+                self.audio.set_volume(value);
+                self.save_at = Some(Instant::now() + Duration::from_millis(300));
+            }
+            "shuffle" | "repeat" | "dark" => {
+                match action {
+                    "shuffle" => self.library.queue.shuffle = !self.library.queue.shuffle,
+                    "repeat" => self.library.queue.repeat = (self.library.queue.repeat % 3 + 1) % 3,
+                    _ => self.library.dark = !self.library.dark,
+                }
+                self.changed();
+            }
+            "newList" => {
+                self.library
+                    .new_list(cmd["name"].as_str().unwrap_or(""), cmd["id"].as_u64())?;
+                self.changed();
+            }
+            "deleteList" => {
+                let index = list()?;
+                self.library.lists.remove(index);
+                self.changed();
+            }
+            "favorite" | "inList" | "enqueue" | "remove" | "dequeue" => {
+                let id = id()?;
+                self.library.song(id).ok_or("曲库中没有这首歌")?;
+                let previous = self.library.queue.current;
+                match action {
+                    "favorite" => toggle_id(&mut self.library.favorites, id),
+                    "inList" => {
+                        let index = list()?;
+                        toggle_id(&mut self.library.lists[index].ids, id);
+                    }
+                    "enqueue" => {
+                        let queue = &mut self.library.queue;
+                        if !queue.ids.contains(&id) {
+                            queue.ids.push(id);
+                        }
+                        queue.current.get_or_insert(id);
+                    }
+                    "dequeue" => self.library.queue.remove(id),
+                    _ => self.library.remove(id),
+                }
+                if self.library.queue.current != previous {
+                    self.stop();
+                }
+                self.changed();
+                if self.library.queue.current != previous {
+                    self.status();
+                }
+            }
+            "cover" | "lyrics" => {
+                let id = id()?;
+                let song = self.library.song(id).ok_or("曲库中没有这首歌")?;
+                if action == "lyrics" {
+                    if song.source == Source::Local {
+                        let _ = self
+                            .media
+                            .send(MediaRequest::Lyrics(id, song.track.path.clone()));
+                    } else {
+                        (self.emit)(json!({"event":"lyrics","id":id,"lines":[]}));
+                    }
+                } else if song.source == Source::Local {
+                    let _ = self
+                        .media
+                        .send(MediaRequest::Cover(id, song.track.path.clone()));
+                } else if let Some((current, file)) = &self.cache
+                    && *current == id
+                    && song.source == Source::Remote
+                {
+                    let _ = self.media.send(MediaRequest::Cover(id, file.path().into()));
+                } else {
+                    (self.emit)(json!({"event":"cover","id":id,"data":null}));
+                }
+            }
+            "connect" | "browse" => self.browse(cmd),
+            "cancelBrowse" => self.browsing = None,
+            "disconnect" => {
+                self.client = None;
+                self.browsing = None;
+                if self
+                    .library
+                    .queue
+                    .current
+                    .and_then(|id| self.library.song(id))
+                    .is_some_and(|s| s.source == Source::Remote)
+                {
+                    self.stop();
+                    self.status();
+                }
+                self.snapshot();
+            }
+            "addRemote" => {
+                let server = self.client.as_ref().ok_or("请先连接星巡服务端")?.url();
+                let paths = cmd["paths"]
+                    .as_array()
+                    .ok_or("请选择服务器上的音乐")?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                let count = self.library.add_remote(server, paths);
+                self.imported(Source::Remote, count);
+            }
+            _ => return Err("无法识别此操作".into()),
+        }
+        Ok(())
+    }
+
+    fn import(&self, paths: Vec<PathBuf>) {
+        let known = self.library.paths(Source::Local, "");
+        let work = self.work.clone();
+        thread::spawn(move || {
+            let _ = work.send(Work::Imported(media::scan(paths, known)));
+        });
+    }
+
+    fn imported(&mut self, source: Source, count: usize) {
+        self.changed();
+        (self.emit)(json!({"event":"imported","source":source,"count":count}));
+    }
+
+    fn stop(&mut self) {
+        self.downloading = None;
+        self.progress = 0.0;
+        self.audio.stop();
+        self.state = State::Stopped;
+        self.cache = None;
+    }
+
+    fn advance(&mut self, previous: bool, auto: bool) {
+        let mut queue = self.library.queue.clone();
+        if auto {
+            self.state = State::Stopped;
+        }
+        if queue.advance(previous, auto).is_some() {
+            self.play(queue);
+        }
+        if auto && self.state == State::Stopped && self.downloading.is_none() {
+            self.stop();
+            self.status();
+        }
+    }
+
+    fn play(&mut self, queue: Queue) {
+        let Some(song) = queue.current.and_then(|id| self.library.song(id)).cloned() else {
+            self.toast("曲库中没有这首歌");
+            return;
+        };
+        if song.source == Source::Remote
+            && self.client.as_ref().is_none_or(|c| c.url() != song.server)
+        {
+            (self.emit)(
+                json!({"event":"needConnect","url":song.server,"id":song.id,"ids":queue.ids}),
+            );
+            return;
+        }
+
+        self.library.queue = queue;
+        self.downloading = None;
+        self.progress = 0.0;
+        if let Some((id, _)) = &self.cache
+            && *id == song.id
+        {
+            self.start_audio(song.id, None);
+            return;
+        }
+        self.stop();
+        let result = match song.source {
+            Source::Local => Ok(None),
+            Source::Demo => demo(song.id).map(Some),
+            Source::Remote => {
+                if let Err(error) = self.download(song.id, song.track.path) {
+                    self.toast(error);
+                }
+                self.changed();
+                self.status();
+                return;
+            }
+        };
+        match result {
+            Ok(file) => self.start_audio(song.id, file),
+            Err(error) => {
+                self.toast(error);
+                self.changed();
+                self.status();
+            }
+        }
+    }
+
+    fn start_audio(&mut self, id: u64, file: Option<NamedTempFile>) {
+        if let Some(file) = file {
+            self.cache = Some((id, file));
+        }
+        let Some(song) = self.library.song(id) else {
+            return;
+        };
+        let path = self
+            .cache
+            .as_ref()
+            .map_or(song.track.path.as_path(), |(_, f)| f.path());
+        match self.audio.play(path) {
+            Ok(()) => {
+                self.state = State::Playing;
+                if song.source == Source::Remote {
+                    let _ = self.media.send(MediaRequest::Cover(id, path.to_owned()));
+                }
+                self.library.played(id);
+            }
+            Err(error) => {
+                self.toast(format!("无法播放《{}》：{error}", song.track.title));
+                self.stop();
+            }
+        }
+        self.changed();
+        self.status();
+    }
+
+    fn browse(&mut self, cmd: Value) {
+        let token = Arc::downgrade(self.browsing.insert(Arc::new(())));
+        let work = self.work.clone();
+        let client = self.client.clone();
+        thread::spawn(move || {
+            let connect = cmd["cmd"] == "connect";
+            let dir = if connect {
+                ""
+            } else {
+                cmd["dir"].as_str().unwrap_or("")
+            };
+            let recursive = !connect && cmd["recursive"].as_bool().unwrap_or(false);
+            let result = if connect {
+                Client::new(
+                    cmd["url"].as_str().unwrap_or(""),
+                    cmd["key"].as_str().unwrap_or(""),
+                )
+            } else {
+                client.ok_or_else(|| "请先连接星巡服务端".to_owned())
+            }
+            .and_then(|client| {
+                let listing = client.list(dir, recursive, &|| token.strong_count() == 0)?;
+                Ok((client, listing))
+            });
+            let _ = work.send(Work::Listing(token, dir.to_owned(), recursive, result));
+        });
+    }
+
+    fn download(&mut self, id: u64, path: PathBuf) -> Result<(), String> {
+        let client = self.client.clone().ok_or("请先连接星巡服务端")?;
+        let path = path
+            .into_os_string()
+            .into_string()
+            .map_err(|_| "远程曲目路径无效")?;
+        let dir = match &self.cache_dir {
+            Some(dir) => dir.path(),
+            None => self
+                .cache_dir
+                .insert(tempfile::tempdir().map_err(|_| "无法创建缓存目录")?)
+                .path(),
+        }
+        .to_owned();
+        let token = Arc::downgrade(self.downloading.insert(Arc::new(())));
+        let work = self.work.clone();
+        thread::spawn(move || {
+            let result = client
+                .download_in(&path, &dir, &|done, total| {
+                    token.strong_count() != 0
+                        && work
+                            .send(Work::Progress(token.clone(), done as f64 / total as f64))
+                            .is_ok()
+                })
+                .map(|file| {
+                    let track = media::read_track_as(file.path(), Path::new(&path));
+                    (file, track)
+                });
+            let _ = work.send(Work::Downloaded(token, id, result));
+        });
+        Ok(())
+    }
+
+    fn result(&mut self, event: Work) {
+        match event {
+            Work::Media(response) => (self.emit)(response),
+            Work::Imported(scan) => {
+                let mut paths = self.library.paths(Source::Local, "");
+                let mut count = 0;
+                for track in scan.tracks {
+                    // 拖入多批文件时，另一批扫描可能刚把同一路径加入曲库。
+                    if paths.insert(track.path.clone()) {
+                        self.library.add(track, Source::Local, "");
+                        count += 1;
+                    }
+                }
+                self.imported(Source::Local, count);
+                if scan.failed > 0 {
+                    self.toast(format!("有 {} 个文件无法读取或格式不受支持", scan.failed));
+                }
+            }
+            Work::Listing(token, dir, recursive, result) if token.strong_count() != 0 => {
+                self.browsing = None;
+                match result {
+                    Ok((client, listing)) => {
+                        if self.downloading.is_some() && client.url() != self.library.server {
+                            self.stop();
+                            self.status();
+                        }
+                        let connected =
+                            self.client.is_some() && self.library.server == client.url();
+                        self.library.server = client.url().to_owned();
+                        self.client = Some(client);
+                        if !connected {
+                            self.changed();
+                        }
+                        (self.emit)(json!({
+                            "event":"listing","dir":dir,"recursive":recursive,
+                            "folders":listing.folders,"songs":listing.songs
+                        }));
+                    }
+                    Err(text) => (self.emit)(json!({"event":"browseError","text":text})),
+                }
+            }
+            Work::Progress(token, progress) if token.strong_count() != 0 => {
+                self.progress = progress;
+                self.status();
+            }
+            Work::Downloaded(token, id, result) if token.strong_count() != 0 => {
+                self.downloading = None;
+                self.progress = 0.0;
+                match result {
+                    Ok((file, track)) => {
+                        if let Some(track) = track
+                            && let Some(song) = self.library.songs.iter_mut().find(|s| s.id == id)
+                        {
+                            song.track = track;
+                        }
+                        self.start_audio(id, Some(file));
+                    }
+                    Err(text) => {
+                        self.toast(text);
+                        self.status();
+                    }
+                }
+            }
+            _ => {} // 已取消的任务；丢弃结果时对应临时文件也会自动删除。
+        }
+    }
+}
+
+fn toggle_id(ids: &mut Vec<u64>, id: u64) {
+    if let Some(index) = ids.iter().position(|&other| other == id) {
+        ids.remove(index);
+    } else {
+        ids.push(id);
+    }
+}
+
+fn demo(id: u64) -> Result<NamedTempFile, String> {
+    let bytes: &[u8] = match id {
+        1 => include_bytes!("../../desktop_client/assets/music/daybreak.mp3"),
+        2 => include_bytes!("../../desktop_client/assets/music/nightfall.mp3"),
+        _ => return Err("未找到示例歌曲".into()),
+    };
+    let mut file = tempfile::Builder::new()
+        .suffix(".mp3")
+        .tempfile()
+        .map_err(|_| "无法创建音频临时文件")?;
+    file.write_all(bytes).map_err(|_| "无法缓存示例歌曲")?;
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct Session {
+        tx: mpsc::Sender<Input>,
+        rx: mpsc::Receiver<Value>,
+    }
+
+    impl Session {
+        fn new(path: &Path) -> Self {
+            let (send, rx) = mpsc::channel();
+            let tx = start(path.to_owned(), move |e| {
+                let _ = send.send(e);
+            });
+            Self { tx, rx }
+        }
+
+        fn cmd(&self, cmd: Value) {
+            self.tx.send(Input::Cmd(cmd)).unwrap();
+        }
+
+        fn event(&self, name: &str) -> Value {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let e = self
+                    .rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|err| panic!("等待 {name} 超时：{err}"));
+                if e["event"] == name {
+                    return e;
+                }
+            }
+        }
+
+        fn close(self) {
+            self.tx.send(Input::Shutdown).unwrap();
+            self.event("closed");
+        }
+    }
+
+    #[test]
+    fn concurrent_imports_metadata_and_shutdown_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        let file = dir.path().join("音乐.mp3");
+        fs::copy(demo(1).unwrap().path(), &file).unwrap();
+        fs::write(file.with_extension("lrc"), "[00:03.00]测试").unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(
+            session.event("library")["data"]["songs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(session.event("status")["id"], 1);
+        for _ in 0..2 {
+            session.tx.send(Input::Import(vec![file.clone()])).unwrap();
+        }
+        assert_eq!(session.event("imported")["count"], 1);
+        assert_eq!(session.event("imported")["count"], 0);
+        session.cmd(json!({"cmd":"lyrics","id":3}));
+        assert_eq!(session.event("lyrics")["lines"][0]["time"], 3.0);
+        session.cmd(json!({"cmd":"favorite","id":3}));
+        session.cmd(json!({"cmd":"newList","name":" 我的歌单 ","id":3}));
+        session.cmd(json!({"cmd":"enqueue","id":3}));
+        session.cmd(json!({"cmd":"volume","value":0.4}));
+        session.close();
+
+        let library = Library::load(&path).unwrap();
+        assert_eq!(library.songs.len(), 3);
+        assert_eq!(library.favorites, [3]);
+        assert_eq!(library.lists[0].name, "我的歌单");
+        assert_eq!(library.lists[0].ids, [3]);
+        assert_eq!(library.queue.ids, [1, 2, 3]);
+        assert_eq!(library.volume, 0.4);
+    }
+
+    #[test]
+    fn disconnected_selection_leaves_current_queue_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        let mut library = Library::default();
+        library.add_remote("https://example.org", vec!["test.mp3".to_owned()]);
+        library.queue.replace(vec![1, 3], 1);
+        library.save(&path).unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"next"}));
+        let request = session.event("needConnect");
+        assert_eq!(request["url"], "https://example.org");
+        assert_eq!(request["id"], 3);
+        assert_eq!(request["ids"], json!([1, 3]));
+        session.cmd(json!({"cmd":"play","id":3,"ids":[3]}));
+        assert_eq!(session.event("needConnect")["url"], "https://example.org");
+        session.cmd(json!({"cmd":"connect","url":"bad-url","key":"bad-key"}));
+        assert!(session.event("browseError")["text"].is_string());
+        session.cmd(json!({"cmd":"ready"}));
+        let data = session.event("library");
+        assert_eq!(data["connected"], false);
+        assert_eq!(data["data"]["queue"]["ids"], json!([1, 3]));
+        assert_eq!(session.event("status")["id"], 1);
+        session.close();
+    }
+
+    #[test]
+    fn corrupted_library_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        fs::write(&path, b"{").unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        assert!(session.event("toast")["text"].is_string());
+        session.cmd(json!({"cmd":"dark"}));
+        session.close();
+        assert_eq!(fs::read(path).unwrap(), b"{");
+    }
+}

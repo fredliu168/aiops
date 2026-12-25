@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN" class="{{os}}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>星巡音乐</title>
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <!--ICONS-->
+    <aside>
+      <div class="brand" data-drag><img src="data:image/png;base64,{{logo}}" alt="" />星巡音乐</div>
+      <nav id="nav" aria-label="我的音乐"></nav>
+      <div class="subhead">
+        我创建的歌单<button data-action="newList" data-icon="plus" title="新建歌单"></button>
+      </div>
+      <div id="lists"></div>
+    </aside>
+    <header data-drag>
+      <button data-action="back" id="back" data-icon="chevron-left" title="后退"></button>
+      <button data-action="forward" id="forward" data-icon="chevron-right" title="前进"></button>
+      <label class="search">
+        <span data-icon="search"></span>
+        <input
+          id="search"
+          type="search"
+          placeholder="搜索歌曲、歌手、专辑"
+          autocomplete="off"
+          aria-label="搜索曲库"
+        />
+      </label>
+      <button id="connection" data-action="server"></button>
+      <span class="sep"></span>
+      <button id="theme" data-action="dark" title="切换外观"></button>
+      <button data-action="settings" data-icon="settings" title="设置"></button>
+    </header>
+    <main id="main">
+      <h1 id="heading">音乐馆</h1>
+      <section id="features" aria-label="精选音乐">
+        <button class="feature" data-action="play" data-id="1" title="播放晨光">
+          <img src="data:image/jpeg;base64,{{morning}}" alt="" />
+          <span>晨光<small>星巡</small></span
+          ><i></i>
+        </button>
+        <button class="feature" data-action="play" data-id="2" title="播放夜航">
+          <img src="data:image/jpeg;base64,{{night}}" alt="" />
+          <span>夜航<small>星巡</small></span
+          ><i></i>
+        </button>
+      </section>
+      <div id="toolbar"></div>
+      <section id="songs"></section>
+    </main>
+    <footer>
+      <div id="current"></div>
+      <div class="player">
+        <div class="controls">
+          <button
+            id="shuffle"
+            data-action="shuffle"
+            data-icon="arrows-shuffle"
+            title="随机播放"
+          ></button>
+          <button data-action="prev" data-icon="player-track-prev-fill" title="上一首"></button>
+          <button id="toggle" data-action="toggle" title="播放"></button>
+          <button data-action="next" data-icon="player-track-next-fill" title="下一首"></button>
+          <button id="repeat" data-action="repeat" title="顺序播放"></button>
+        </div>
+        <div class="timeline">
+          <time id="elapsed">00:00</time>
+          <input id="seek" aria-label="播放进度" type="range" value="0" min="0" max="1" step="0.1" />
+          <time id="duration">00:00</time>
+        </div>
+      </div>
+      <div class="tools">
+        <button id="words" data-action="lyrics" title="歌词">词</button>
+        <button id="mute" data-action="mute" title="静音"></button>
+        <input id="volume" aria-label="音量" type="range" min="0" max="100" value="70" />
+        <button data-action="queue" data-icon="playlist" title="播放队列"></button>
+      </div>
+    </footer>
+    <div id="drawer" hidden></div>
+    <div id="popup" hidden></div>
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <div id="drop" hidden>松开以添加音乐或文件夹</div>
+    <script>
+      /*APP*/
+    </script>
+  </body>
+</html>
