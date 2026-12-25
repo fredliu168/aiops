@@ -62,15 +62,17 @@
   height: 22px;
 }
 #podFrame {
+  --pod-fit: 35vw;
+  --pod-width: calc(min(var(--pod-fit), 52.6vh, 590px) * 0.8);
   position: relative;
   flex: none;
-  width: min(35vw, 52.6vh, 590px);
+  width: var(--pod-width);
   aspect-ratio: 955 / 1591;
   border-radius: 11.3% / 6.78%;
   overflow: hidden;
   color-scheme: light;
   color: #121216;
-  font-size: min(1.46vw, 2.19vh, 24.6px);
+  font-size: calc(var(--pod-width) / 24);
   box-shadow:
     0 1px 1px #0003,
     0 6px 6px -3px #211e1c56,
@@ -140,8 +142,13 @@
   padding: 0;
 }
 .compact #podFrame {
-  width: min(92vw, 52.6vh, 590px);
-  font-size: min(3.83vw, 2.19vh, 24.6px);
+  --pod-fit: 92vw;
+}
+/* 小于曲库最小宽度时，原生窗口已缩小，无需再次缩放。 */
+@media (max-width: 849px) {
+  .compact #podFrame {
+    --pod-width: min(92vw, 52.6vh, 590px);
+  }
 }
 .compact .pod-bar {
   display: none;
@@ -179,7 +186,7 @@
     inset 0 -4px 3px #0008;
 }
 .pod-grip button {
-  width: 1.36em;
+  width: max(20px, 1.36em);
   height: 1.65em;
   border-radius: 50%;
   color: #ff5e56;

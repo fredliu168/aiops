@@ -97,7 +97,15 @@ fn menu() -> muda::Result<muda::Menu> {
 }
 
 const LIBRARY_MIN: LogicalSize<f64> = LogicalSize::new(850., 555.);
-const COMPACT_MIN: LogicalSize<f64> = LogicalSize::new(308., 513.);
+const COMPACT_MIN: LogicalSize<f64> = LogicalSize::new(246., 410.);
+
+fn compact_size(library_height: f64) -> LogicalSize<f64> {
+    // 收起后按曲库高度的 80% 显示，保持机身约 3:5 的比例。
+    let height = (library_height * 0.8)
+        .round()
+        .clamp(COMPACT_MIN.height, 504.);
+    LogicalSize::new((height * 3. / 5.).round(), height)
+}
 
 fn resize_player(
     window: &Window,
@@ -116,9 +124,7 @@ fn resize_player(
     } else {
         // 保存逻辑尺寸，跨屏切换缩放比例后仍能恢复。
         *saved = Some(inner);
-        let height = inner.height.clamp(COMPACT_MIN.height, 630.);
-        let width = (height * 955. / 1591.).round();
-        (LogicalSize::new(width, height), COMPACT_MIN)
+        (compact_size(inner.height), COMPACT_MIN)
     };
     // 收起后可能已拖至另一块屏幕或屏幕边缘，尽量保持窗口左上角不动。
     if let Some(screen) = window.current_monitor() {
@@ -307,4 +313,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_player_fits_small_windows_and_caps_the_default_size() {
+        assert_eq!(compact_size(400.), COMPACT_MIN);
+        assert_eq!(
+            compact_size(LIBRARY_MIN.height),
+            LogicalSize::new(266., 444.)
+        );
+        assert_eq!(compact_size(730.), LogicalSize::new(302., 504.));
+        assert_eq!(compact_size(1080.), compact_size(730.));
+    }
 }
