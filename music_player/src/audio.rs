@@ -143,7 +143,7 @@ impl Audio {
         Ok(())
     }
 
-    /// 自开始播放或最近一次跳转以来的 10 ms 采样段数，以及最近 4 秒的音量波形。
+    /// 自开始播放或最近一次跳转以来的 10 ms 段数，以及由低到高的实时频谱。
     pub fn waveform(&self) -> Option<(u64, Vec<u8>)> {
         Some(self.current.as_ref()?.waveform.snapshot(self.volume))
     }
@@ -221,7 +221,7 @@ mod tests {
         assert!((audio.position() - 0.25).abs() < 0.02);
         let (count, levels) = audio.waveform().unwrap();
         assert!((count as f64 * 0.01 - audio.position()).abs() < 0.02);
-        assert_eq!(levels, vec![0; count as usize]);
+        assert_eq!(levels, vec![0; waveform::BANDS]);
 
         audio.set_paused(true);
         audio.set_volume(1.2);

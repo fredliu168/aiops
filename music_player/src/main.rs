@@ -36,6 +36,7 @@ fn page() -> String {
         .replace("/*PORTABLE*/", include_str!("../ui/portable.js"))
         .replace("/*TURNTABLE*/", include_str!("../ui/turntable.css"))
         .replace("<!--TONEARM-->", include_str!("../ui/tonearm.svg"))
+        .replace("<!--HEADSET-->", include_str!("../ui/headset.svg"))
         .replace("<!--ICONS-->", include_str!("../ui/tabler.svg"))
         .replace("/*APP*/", include_str!("../ui/app.js"))
         .replace("/*KARAOKE*/", include_str!("../ui/karaoke.js"))
@@ -59,6 +60,10 @@ fn page() -> String {
         .replace(
             "{{graphite}}",
             &STANDARD.encode(include_bytes!("../ui/graphite.webp")),
+        )
+        .replace(
+            "{{earbuds}}",
+            &STANDARD.encode(include_bytes!("../ui/earbuds.png")),
         )
 }
 

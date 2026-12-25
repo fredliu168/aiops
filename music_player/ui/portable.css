@@ -33,6 +33,20 @@
   --blue: #52b2ff;
   color: #fafafa;
 }
+#podHeadset {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.55;
+  filter: drop-shadow(1px 2px 1.8px #342a235c);
+}
+.dark #podHeadset {
+  opacity: 0.31;
+  filter: drop-shadow(1px 3px 2px #000a);
+}
 .pod-bar {
   position: absolute;
   inset: 0 0 auto;
@@ -150,17 +164,21 @@
     --pod-width: min(92vw, 52.6vh, 590px);
   }
 }
-#podWaveform {
+#toggleSpectrum {
   position: absolute;
-  bottom: min(1.35vh, 18px);
-  width: min(86vw, 142vh, 1580px);
-  height: min(5.2vh, 58px);
-  color: var(--blue);
-  pointer-events: none;
-  mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+  bottom: 0;
+  width: min(87vw, 142vh, 1580px);
+  height: min(7.6vh, 85px, 9.5vh - 11px);
+  align-items: flex-start;
+}
+#podWaveform {
+  width: 100%;
+  height: min(6.64vh, 74px);
+  mask-image: linear-gradient(to right, #0003, black 6%, black 94%, #0003);
 }
 .compact .pod-bar,
-.compact #podWaveform {
+.compact #podHeadset,
+.compact #toggleSpectrum {
   display: none;
 }
 .frameless,
@@ -479,7 +497,8 @@
 
 /* 右侧曲库 */
 #podLibrary {
-  width: min(55vw, 94vh, 1040px);
+  width: min(51vw, 88vh, 980px);
+  margin-right: min(4vw, 7vh, 72px);
   height: min(85vh, 57vw, 955px);
   min-width: 0;
   display: flex;
@@ -554,6 +573,13 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* 线缆在歌名、歌手和时间下方淡出。 */
+  background: linear-gradient(
+    to right,
+    transparent,
+    color-mix(in srgb, var(--paper) 64%, transparent) 14% 84%,
+    transparent
+  );
   font-variant-numeric: tabular-nums;
   overscroll-behavior: contain;
 }

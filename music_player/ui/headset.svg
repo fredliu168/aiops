@@ -1,0 +1,45 @@
+<svg id="podHeadset" aria-hidden="true" fill="none" stroke-linecap="round">
+  <defs>
+    <linearGradient id="cord-plastic">
+      <stop stop-color="#9f9d9c"/>
+      <stop offset=".14" stop-color="#e4e3e1"/>
+      <stop offset=".38" stop-color="white"/>
+      <stop offset=".78" stop-color="#e3e1df"/>
+      <stop offset="1" stop-color="#94908e"/>
+    </linearGradient>
+    <linearGradient id="jack-ring">
+      <stop stop-color="#444348"/>
+      <stop offset=".28" stop-color="#cccccf"/>
+      <stop offset=".54" stop-color="white"/>
+      <stop offset=".73" stop-color="#757478"/>
+      <stop offset="1" stop-color="#343336"/>
+    </linearGradient>
+    <path id="podLead"/>
+    <path id="ear-wires" d="M53 137 C11 210 25 343 81 391 C165 464 84 502 -55 442 C-94 426 -90 409 -125 387
+      M90 216 C40 255 96 462 -125 387"/>
+    <!-- 贴合原图耳塞的轮廓，线缆从两个接头处单独绘制。 -->
+    <clipPath id="bud-shells">
+      <path d="M32 60 C35 40 53 13 65 15 C86 18 98 47 91 71 L60 142 L46 137 L66 81 Q67 77 61 79 C41 84 29 76 32 60Z
+        M99 154 C100 142 132 106 145 107 C156 108 167 132 162 154 C159 171 143 186 129 196 L95 224 L84 214 L115 177 Q121 170 114 168 Q99 165 99 154Z"/>
+    </clipPath>
+  </defs>
+  <use href="#podLead" stroke="#a29e9b" stroke-width="5"/>
+  <use href="#podLead" stroke="#ebe9e7" stroke-width="4" x="-.2" y="-.35"/>
+  <use href="#podLead" stroke="white" stroke-width="2.1" x="-.75" y="-.8"/>
+  <g id="podPlug">
+    <g fill="url(#cord-plastic)" stroke="#a7a5a3" stroke-width=".5">
+      <rect x="-3.75" y="-36" width="7.5" height="15" rx="1.4"/>
+      <rect x="-6.4" y="-24" width="12.8" height="22" rx="2.2"/>
+    </g>
+    <path d="M-3 -33h6 M-3 -30h6 M-3 -27h6" stroke="#aeaead" stroke-width=".75"/>
+    <rect x="-6" y="-3" width="12" height="5" fill="url(#jack-ring)"/>
+  </g>
+  <g id="podBuds">
+    <use href="#ear-wires" stroke="#a29e9b" stroke-width="5.6"/>
+    <use href="#ear-wires" stroke="#ebe9e7" stroke-width="4.8" x="-.2" y="-.35"/>
+    <use href="#ear-wires" stroke="white" stroke-width="2.5" x="-.9" y="-.8"/>
+    <rect x="-5" y="-12" width="10" height="24" rx="3" transform="translate(-125 387) rotate(115)"
+          fill="url(#cord-plastic)" stroke="#aaa" stroke-width=".5"/>
+    <image href="data:image/png;base64,{{earbuds}}" width="326" height="458" clip-path="url(#bud-shells)"/>
+  </g>
+</svg>

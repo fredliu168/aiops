@@ -112,6 +112,7 @@
       </div>
     </footer>
     <section id="portable" aria-label="随身听" hidden>
+      <!--HEADSET-->
       <div class="pod-bar" data-drag>
         <button data-action="portable" title="返回完整曲库 (Esc)">
           <span data-icon="library"></span>完整曲库
@@ -170,7 +171,9 @@
         </div>
         <div id="podRows"></div>
       </div>
-      <canvas id="podWaveform" role="img" aria-label="最近四秒的播放波形"></canvas>
+      <button id="toggleSpectrum" aria-label="双峰频谱" aria-pressed="true" title="隐藏双峰频谱">
+        <canvas id="podWaveform" aria-hidden="true"></canvas>
+      </button>
     </section>
     <div id="drawer" hidden></div>
     <div id="popup" hidden></div>

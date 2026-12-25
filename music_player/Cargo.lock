@@ -5218,6 +5218,7 @@ dependencies = [
  "lofty",
  "muda",
  "rand 0.8.8",
+ "realfft",
  "reqwest",
  "rfd",
  "rodio",

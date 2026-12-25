@@ -17,7 +17,8 @@ function createPortable() {
   let page = "",
     selection = 0,
     items = [];
-  const wave = createWaveform($("podWaveform"));
+  const wave = createSpectrum($("podWaveform"), $("toggleSpectrum"));
+  new ResizeObserver(layoutHeadset).observe($("podHeadset"));
 
   function compact(value) {
     $("podLibrary").hidden = value;
@@ -403,89 +404,166 @@ function createPortable() {
   return { render, update, lyrics, keydown, resetList, refreshOptions, waveform: wave.receive };
 }
 
-// 最近 4 秒，每 10ms 一个音量值。波峰和波谷锚定在音频时间轴上。
-function createWaveform(canvas) {
+// 用机身宽度做比例尺，插头和自然垂下的线圈随机身缩放。末段接到耳塞分线器。
+function layoutHeadset() {
+  const headset = $("podHeadset");
+  if (!headset.clientWidth) return;
+  const pod = $("podFrame").getBoundingClientRect();
+  const library = $("podLibrary").getBoundingClientRect();
+  const unit = pod.width / 307;
+  const width = headset.clientWidth / unit;
+  const height = headset.clientHeight / unit;
+  const jack = (pod.left + pod.width * 0.81) / unit;
+  const top = pod.top / unit;
+  const scale = Math.min(0.96, (width - library.right / unit + 4) / 162);
+  const x = Math.min(width - 185 * scale, library.right / unit + 36);
+  const y = library.bottom / unit - 486 * scale;
+  const forkX = x - 125 * scale;
+  const forkY = y + 387 * scale;
+  headset.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  $("podPlug").setAttribute("transform", `translate(${jack} ${top})`);
+  $("podBuds").setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
+  $("podLead").setAttribute("d", `M ${jack} ${top - 33}
+    c0 -57 100 -44 90 54 c-9 83 -39 110 -8 194 s-15 131 13 207
+    c31 86 -104 168 -188 134 c-63 -26 13 -53 106 -19 q59 23 124 12
+    C ${jack + 244} ${top + 532} ${forkX - 154} ${forkY - 49} ${forkX} ${forkY}`);
+}
+
+// 由低到高的 56 个频带在中心两侧镜像排列。低音共用一个包络，
+// 保留中央凹口和两侧的双峰，同时让具体频带决定各自的起伏。
+function spectrumHeights(levels) {
+  const bass = Math.max(...levels.slice(1, 6));
+  const peak = Math.max(...levels);
+  const profile = [0, 8, 38, 45, 15, 11, 6];
+  return levels.map((level, i) => {
+    if (i < profile.length) {
+      const energy = 0.64 * bass + 0.24 * level + 0.12 * peak;
+      return 6 + profile[i] * Math.min(1, energy / 182) ** 3;
+    }
+    const strength = Math.min(1, level / 168);
+    return 6 + 15 * strength ** 2.5;
+  });
+}
+
+function createSpectrum(canvas, button) {
   const ctx = canvas.getContext("2d");
+  const outer = 55; // 最低频只在正中央画一次。
   let visible = false,
     track,
-    levels = [],
+    bands = [],
     end = 0,
-    cursor = 0,
-    frame;
+    last = 0,
+    frame,
+    tint;
+
+  // 只隐藏画布，保留同尺寸的按钮和键盘焦点，便于原位恢复。
+  button.onclick = () => {
+    canvas.hidden = !canvas.hidden;
+    button.setAttribute("aria-pressed", String(!canvas.hidden));
+    button.title = canvas.hidden ? "显示双峰频谱" : "隐藏双峰频谱";
+  };
+  button.onkeydown = (event) => {
+    if (event.code === "Space" || event.key === "Enter") event.stopPropagation();
+  };
 
   function draw() {
-    if (!visible) return;
     const { width, height } = canvas;
-    const mid = height / 2;
-    const first = end - levels.length;
+    const step = (width * 0.975) / (outer * 2);
+    const size = Math.min(height * 0.102, step * 0.486);
+    const bottom = height * 0.905;
+    const unit = height * 0.0098;
     ctx.clearRect(0, 0, width, height);
-
-    function curve(span, scale, opacity, weight) {
-      ctx.lineWidth = weight * devicePixelRatio;
-      ctx.globalAlpha = opacity;
-      ctx.beginPath();
-      let x = -span * width / 400;
-      let y = mid;
-      ctx.moveTo(x, y);
-      for (let i = Math.floor((cursor - 400) / span) * span; i <= cursor + span; i += span) {
-        let peak = 0;
-        let peakAt = i;
-        for (let j = i; j < i + span; j++) {
-          if (levels[j - first] > peak) {
-            peak = levels[j - first];
-            peakAt = j;
-          }
-        }
-        // 用峰值所在位置微调波宽，避免相邻两个重音挤成尖角。
-        const nextX = width * (1 + ((i + peakAt) / 2 - cursor) / 400);
-        const strength = (peak / 44) ** 3;
-        const amp = (mid - ctx.lineWidth) * scale * strength / (1 + strength);
-        const nextY = mid + (i % (span * 2) ? amp : -amp);
-        const handle = (x + nextX) / 2;
-        ctx.bezierCurveTo(handle, y, handle, nextY, nextX, nextY);
-        x = nextX;
-        y = nextY;
+    ctx.globalAlpha = bands.length ? 0.96 : 0.27;
+    ctx.shadowBlur = bands.length ? (lib.dark ? 5 : 2) * devicePixelRatio : 0;
+    ctx.fillStyle = tint;
+    ctx.beginPath();
+    for (let i = -outer; i <= outer; i++) {
+      const band = bands[Math.abs(i)];
+      const x = width / 2 + i * step;
+      const h = band ? Math.max(size, band.value * unit) : size * 0.4;
+      ctx.roundRect(x - size / 2, bottom - h, size, h, Math.min(size * 0.36, h / 2));
+      if (band && band.dot * unit > h + size * 0.76) {
+        const y = bottom - band.dot * unit;
+        const r = size * 0.47;
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
       }
-      ctx.stroke();
     }
-    if (levels.length) curve(19, 0.68, 0.32, 1.35);
-    curve(12, 1, levels.length ? 0.96 : 0.22, levels.length ? 2 : 1);
+    ctx.fill();
+  }
+
+  function animate(now) {
+    frame = null;
+    const dt = Math.max(0, now - last);
+    last = now;
+    let moving = false;
+    for (const band of bands) {
+      const diff = band.target - band.value;
+      if (Math.abs(diff) < 0.08) band.value = band.target;
+      else {
+        // 快速起跳、缓慢衰减。按时间补间，在不同刷新率下保持相同速度。
+        band.value += diff * (1 - Math.exp(-dt / (diff > 0 ? 30 : 115)));
+        moving = true;
+      }
+      const t = now - band.launch - 85;
+      band.dot = band.apex * Math.max(0, 1 - (t / (t < 0 ? 115 : 320)) ** 2);
+      if (band.dot) moving = true;
+    }
+    draw();
+    if (moving && status.playing && !reducedMotion.matches) frame = requestAnimationFrame(animate);
+  }
+
+  function reset() {
+    cancelAnimationFrame(frame);
+    frame = null;
+    bands = [];
+    end = 0;
   }
   function receive(msg) {
     if (!visible || msg.id !== track) return;
-    cancelAnimationFrame(frame);
-    levels = msg.levels.some(Boolean) ? msg.levels : [];
-    end = levels.length ? msg.end : 0;
-    const start = cursor;
-    const at = performance.now();
-    // 只在连续播放时补间位置，暂停、跳转和恢复窗口都直接显示最新快照。
-    if (!status.playing || reducedMotion.matches || end <= start || end - start > 15) {
-      cursor = end;
+    if (!msg.levels.some(Boolean)) {
+      reset();
       draw();
       return;
     }
-    function scroll(now) {
-      cursor = start + (end - start) * Math.min(1, Math.max(0, (now - at) / 50));
-      draw();
-      if (cursor < end) frame = requestAnimationFrame(scroll);
+    if (msg.end < end || msg.end - end > 20) reset();
+    end = msg.end;
+    const now = performance.now();
+    const animateBars = status.playing && !reducedMotion.matches;
+    const heights = spectrumHeights(msg.levels);
+    for (let i = 0; i < heights.length; i++) {
+      const target = heights[i];
+      const band = (bands[i] ??= { value: target, target: 0, apex: 0, launch: 0, dot: 0 });
+      if (!animateBars) {
+        band.value = target;
+        band.apex = band.dot = 0;
+      } else if (target > 14 && target - band.target > 3) {
+        // 音头抬起光点。持续的长音不会反复触发。
+        band.apex = Math.min(85, target * (i < 5 ? 1.67 : 1.4));
+        band.launch = now;
+      }
+      band.target = target;
     }
-    frame = requestAnimationFrame(scroll);
+    if (!animateBars) {
+      cancelAnimationFrame(frame);
+      frame = null;
+      draw();
+    } else if (frame == null) {
+      last = now;
+      frame = requestAnimationFrame(animate);
+    }
   }
   function refresh(id) {
     if (id !== track) {
-      cancelAnimationFrame(frame);
+      reset();
       track = id;
-      levels = [];
-      end = cursor = 0;
     }
-    if (visible) {
-      const tint = ctx.createLinearGradient(0, 0, 0, canvas.height);
-      tint.addColorStop(0, "#50cafa");
-      tint.addColorStop(0.5, getComputedStyle(canvas).color);
-      tint.addColorStop(1, "#4fbffc");
-      ctx.strokeStyle = tint;
-      draw();
-    }
+    if (!visible) return;
+    tint = ctx.createLinearGradient(0, canvas.height * 0.41, 0, canvas.height * 0.905);
+    tint.addColorStop(0, lib.dark ? "#ffffff" : "#52c8ff");
+    tint.addColorStop(1, lib.dark ? "#a7dbff" : "#0082e9");
+    ctx.shadowColor = lib.dark ? "#69beffac" : "#4cb8ff66";
+    draw();
   }
   function resize() {
     const width = canvas.clientWidth;
@@ -496,7 +574,7 @@ function createWaveform(canvas) {
       send("watchWaveform", { enabled: active });
     }
     if (!active) {
-      cancelAnimationFrame(frame);
+      reset();
       return;
     }
     canvas.width = Math.round(width * devicePixelRatio);
