@@ -585,8 +585,8 @@
 }
 .pod-row {
   position: relative;
-  height: 16.66%;
-  min-height: 3.7em;
+  height: 12.5%;
+  min-height: 3.25em;
   border-radius: 0.53em;
   padding: 0 3% 0 2.3%;
   gap: 6%;
