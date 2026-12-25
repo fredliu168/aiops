@@ -109,4 +109,4 @@ cargo build --locked
 cargo test --locked --manifest-path music_player/Cargo.toml --test aiops -- --ignored
 ```
 
-界面图标来自 [Tabler Icons](ui/tabler-LICENSE) 3.34.1。应用标志、随身听机身和两张横幅由 ImageGen 生成。
+界面图标来自 [Tabler Icons](ui/tabler-LICENSE) 3.34.1。随身听机身、两张横幅和应用图标初稿由 ImageGen 生成。银黑唱机图标的[矢量源文件](Preview/TurntableSilverFlat.svg)导出为 [1024 × 1024 PNG](ui/logo.png)，供曲库侧栏和 macOS 应用图标共用。
