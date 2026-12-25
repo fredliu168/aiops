@@ -23,6 +23,7 @@ const sources = { demo: "试听", local: "本地", remote: "AIOps" };
 const modal = $("modal"),
   popup = $("popup"),
   drawer = $("drawer"),
+  turntable = $("turntable"),
   search = $("search");
 let lib,
   connected,
@@ -59,6 +60,12 @@ const toast = (text) => {
 function art(t) {
   if (t?.source === "demo") return `<span class="art ${logoNames[t.id - 1]}"></span>`;
   return `<span class="art" ${t ? `data-cover="${t.id}"` : ""}>${icon("disc")}</span>`;
+}
+function coverButton(t, inList = false) {
+  if (!t) return art(t);
+  const close = !inList && !turntable.hidden && t.id === lib.queue.current;
+  const title = close ? "收起唱机模式" : "打开唱机模式";
+  return `<button class="cover-button" data-action="turntable" data-id="${t.id}" title="${title}" aria-label="${title} · ${esc(t.title)}">${art(t)}<span class="expand">${icon(close ? "chevron-left" : "chevron-right")}</span></button>`;
 }
 // 同一首歌可能同时出现在播放栏、歌单、列表和歌词面板里。
 const visibleArt = new Set();
@@ -97,6 +104,7 @@ function observeArt() {
   visibleArt.clear();
   let waiting = false;
   all("[data-cover]").forEach((el) => {
+    if (el.closest("[inert], [hidden]")) return;
     const id = Number(el.dataset.cover);
     if (covers.get(id)) paintCover(el, covers.get(id));
     else if (!covers.has(id)) {
@@ -163,6 +171,7 @@ function render() {
       )
       .join("") || `<p>暂无歌单</p>`;
   renderMusic();
+  renderTurntable();
   renderFooter();
   if (!drawer.hidden) renderDrawer();
   observeArt();
@@ -238,7 +247,7 @@ function appendRows(from) {
         const current = t.id === lib.queue.current;
         return `<div class="row song ${current ? "active" : ""}" data-id="${t.id}">
       <button class="index" data-action="play" title="播放"><span class="normal">${current && status.playing ? icon("chart-bar") : i + from + 1}</span><span class="hover">${icon("player-play-fill")}</span></button>
-      <button class="track" data-action="play" title="${esc(t.title)}">${art(t)}<span>${esc(t.title)}</span></button>
+      <div class="track">${coverButton(t, true)}<button class="track-name ell" data-action="play" title="${esc(t.title)}">${esc(t.title)}</button></div>
       ${love(t.id)}
       <span class="ell" title="${esc(t.artist)}">${esc(t.artist)}</span><span class="ell" title="${esc(t.album)}">${esc(t.album)}</span>
       <span class="ell" title="${esc(t.server || "")} ${esc(t.path)}">${sources[t.source]}</span>
@@ -274,7 +283,7 @@ function renderFooter() {
   const { current, shuffle, repeat } = lib.queue;
   const t = byId.get(current);
   $("current").innerHTML = t
-    ? `<button data-action="lyrics" title="查看歌词">${art(t)}</button><button data-action="lyrics" class="label"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></button>${love(t.id)}`
+    ? `${coverButton(t)}<button data-action="lyrics" class="label"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></button>${love(t.id)}`
     : `${art()}<small>未选择歌曲</small>`;
   $("shuffle").classList.toggle("on", shuffle);
   $("repeat").classList.toggle("on", !!repeat);
@@ -282,6 +291,87 @@ function renderFooter() {
   $("repeat").title = ["顺序播放", "列表循环", "单曲循环"][repeat];
   volume(Math.round(lib.volume * 100), false);
 }
+
+let recordId, openOnPlay, idleTimer;
+const deck = turntable.querySelector(".deck");
+const recordLines = $("recordLines");
+function wakePlayer() {
+  if (turntable.hidden) return;
+  document.body.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (!drawer.hidden || modal.open || busySeek) wakePlayer();
+    else document.body.classList.add("idle");
+  }, 2800);
+}
+function setTurntable(open) {
+  const visible = !turntable.hidden;
+  if (open === visible) return;
+  drawer.hidden = popup.hidden = true;
+  turntable.hidden = !open;
+  document.body.classList.toggle("listening", open);
+  for (const el of all("aside, header, main")) el.inert = open;
+  if (open) {
+    turntable.querySelector("[data-action=closeTurntable]").focus({ preventScroll: true });
+    wakePlayer();
+  } else {
+    clearTimeout(idleTimer);
+    clearTimeout(followTimer);
+    followTimer = undefined;
+    document.body.classList.remove("idle");
+    turntable.classList.remove("playing");
+    recordId = undefined;
+    turntable.querySelector(".record").replaceChildren();
+    recordLines.replaceChildren();
+  }
+}
+function updateDeck() {
+  const current = status.id === recordId;
+  const playing = current && status.playing && !status.loading;
+  const loading = current && status.loading;
+  turntable.classList.toggle("playing", playing);
+  const angle = status.duration ? Math.min(1, status.position / status.duration) : 0;
+  deck.style.setProperty("--arm-angle", `${-8 + 8 * angle}deg`);
+  const title = loading ? "取消缓存" : playing ? "暂停" : "播放";
+  if (deck.title !== title || !deck.querySelector(".deck-key svg")) {
+    deck.title = title;
+    const key = deck.querySelector(".deck-key");
+    key.classList.toggle("loading", loading);
+    key.innerHTML = icon(loading ? "loader-2" : playing ? "player-pause-fill" : "player-play-fill");
+  }
+}
+function renderTurntable() {
+  const song = byId.get(lib.queue.current);
+  if (!song) {
+    setTurntable(false);
+    return;
+  }
+  if (openOnPlay === song.id) {
+    openOnPlay = undefined;
+    drawer.hidden = true;
+    setTurntable(true);
+  }
+  if (turntable.hidden) return;
+  $("recordTitle").textContent = $("recordTitle").title = song.title;
+  $("recordArtist").textContent = $("recordArtist").title = song.artist;
+  // 收藏和调整播放顺序也会收到曲库快照。只在切歌时重建唱片，以保留转角。
+  if (recordId !== song.id) {
+    recordId = song.id;
+    turntable.querySelector(".record").innerHTML = art(song);
+    requestLyrics(song.id);
+  }
+  updateDeck();
+}
+function toggleTurntable() {
+  setTurntable(turntable.hidden);
+  renderTurntable();
+  renderFooter();
+  observeArt();
+}
+document.addEventListener("pointermove", wakePlayer);
+document.addEventListener("pointerdown", wakePlayer);
+document.addEventListener("keydown", wakePlayer);
+
 function updateStatus(next) {
   const changed =
     status.playing !== next.playing || status.id !== next.id || status.loading !== next.loading;
@@ -310,7 +400,8 @@ function updateStatus(next) {
     $("elapsed").textContent = loading ? `${Math.round(100 * progress)}%` : clock(position);
     $("duration").textContent = clock(duration);
   }
-  if (!drawer.hidden && drawer.dataset.mode === "lyrics" && $("lines")) highlight();
+  if (!turntable.hidden) updateDeck();
+  if (!turntable.hidden || lyricsOpen()) highlight();
 }
 
 function menu(anchor, items) {
@@ -490,8 +581,10 @@ function browse(dir = "", recursive = false) {
 function showListing(msg) {
   if (!modal.open) return;
   if (pending && pending.url === lib.server) {
+    const { id, ids, openRecord } = pending;
     modal.close();
-    send("play", { id: pending.id, ids: pending.ids });
+    if (openRecord) openOnPlay = id;
+    send("play", { id, ids });
     pending = null;
     return;
   }
@@ -542,10 +635,18 @@ modal.onclose = () => {
 };
 let lines = [],
   activeLine = -1,
-  lyricId;
+  lyricId,
+  followTimer;
+function lyricsOpen() {
+  return !drawer.hidden && drawer.dataset.mode === "lyrics";
+}
+function requestLyrics(id) {
+  lyricId = id;
+  findingLyrics(id);
+  send("lyrics", { id });
+}
 function renderDrawer() {
-  const mode = drawer.dataset.mode;
-  const queue = mode === "queue";
+  const queue = drawer.dataset.mode === "queue";
   const { current, ids } = lib.queue;
   const t = byId.get(current);
   drawer.innerHTML = `<div class="frame-head"><h3>${queue ? `播放队列 <small>${ids.length} 首</small>` : '歌词 <small id="lyricSource"></small>'}</h3>
@@ -557,35 +658,55 @@ function renderDrawer() {
             .map((id) => {
               const song = byId.get(id);
               return song
-                ? `<div class="line ${id === current ? "on" : ""}"><button class="track" data-action="jump" data-id="${id}">${art(song)}<span class="label"><b>${esc(song.title)}</b><small>${esc(song.artist)} · ${sources[song.source]}</small></span></button>
+                ? `<div class="line ${id === current ? "on" : ""}"><div class="track">${coverButton(song)}<button class="label" data-action="jump" data-id="${id}"><b>${esc(song.title)}</b><small>${esc(song.artist)} · ${sources[song.source]}</small></button></div>
     <button class="plain end" data-action="dequeue" data-id="${id}" title="移出队列">${icon("x")}</button></div>`
                 : "";
             })
             .join("") || "<p>队列为空</p>"
         }</div>`
-      : `<div class="now">${art(t)}<h2 class="ell">${esc(t?.title || "未选择歌曲")}</h2><p class="ell">${esc(t?.artist || "")}</p></div>
+      : `<div class="now">${coverButton(t)}<h2 class="ell">${esc(t?.title || "未选择歌曲")}</h2><p class="ell">${esc(t?.artist || "")}</p></div>
       <div id="lines" class="scroll"></div><div id="lyricActions" hidden></div>`
   }`;
-  lines = [];
-  activeLine = -1;
-  lyricId = queue ? null : current;
-  if (!queue && t) {
-    findingLyrics(current);
-    send("lyrics", { id: current });
-  }
+  if (!queue && t) requestLyrics(current);
 }
-function highlight() {
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function centerLine(smooth) {
+  const row = recordLines.children[activeLine];
+  if (turntable.hidden || !row || followTimer) return;
+  recordLines.scrollTo({
+    top: row.offsetTop + row.offsetHeight / 2 - recordLines.clientHeight * 0.34,
+    behavior: smooth && !reducedMotion.matches ? "smooth" : "auto",
+  });
+}
+// 暂时让用户浏览其他句子，再回到播放位置。
+recordLines.onwheel = () => {
+  clearTimeout(followTimer);
+  followTimer = setTimeout(() => {
+    followTimer = undefined;
+    centerLine(true);
+  }, 3200);
+};
+new ResizeObserver(() => centerLine(false)).observe(recordLines);
+function highlight(smooth = true) {
+  if (lyricId !== status.id || !lines.length) return;
   let i = activeLine;
   while (i >= 0 && lines[i].time > status.position) i--;
   while (i + 1 < lines.length && lines[i + 1].time != null && lines[i + 1].time <= status.position) i++;
   if (i === activeLine) return;
-  const area = $("lines");
-  area.children[activeLine]?.classList.remove("on");
-  activeLine = i;
-  if (i >= 0) {
-    area.children[i].classList.add("on");
-    area.children[i].scrollIntoView({ block: "center", behavior: "smooth" });
+  for (const area of [lyricsOpen() && $("lines"), !turntable.hidden && recordLines]) {
+    if (!area) continue;
+    area.children[activeLine]?.classList.remove("on");
+    area.children[i]?.classList.add("on");
   }
+  activeLine = i;
+  if (lyricsOpen()) {
+    $("lines").children[i]?.scrollIntoView({
+      block: "center",
+      behavior: smooth && !reducedMotion.matches ? "smooth" : "auto",
+    });
+  }
+  if (i < 0) recordLines.scrollTop = 0;
+  else centerLine(smooth);
 }
 const lyricSources = {
   manual: "手动关联",
@@ -596,35 +717,29 @@ const lyricSources = {
   online: "LRCLIB",
 };
 function findingLyrics(id) {
-  if (drawer.hidden || id !== lyricId || !$("lines")) return;
+  if (id !== lyricId) return;
   lines = [];
   activeLine = -1;
-  $("lyricActions").hidden = true;
-  $("lyricSource").textContent = "";
-  $("lines").innerHTML = "<p>正在匹配歌词…</p>";
+  if (lyricsOpen()) {
+    $("lyricActions").hidden = true;
+    $("lyricSource").textContent = "";
+    $("lines").innerHTML = "<p>正在匹配歌词…</p>";
+  }
+  if (!turntable.hidden) {
+    clearTimeout(followTimer);
+    followTimer = undefined;
+    recordLines.className = "";
+    recordLines.innerHTML = '<div class="lyric-empty">正在匹配歌词…</div>';
+  }
 }
 function showLyrics(msg) {
-  if (drawer.hidden || msg.id !== lyricId || !$("lines")) return;
+  if ((turntable.hidden && !lyricsOpen()) || msg.id !== lyricId) return;
   lines = msg.lines;
   const demo = byId.get(lyricId)?.source === "demo";
   const manual = msg.source === "manual";
-  const format = lines[0]?.time == null ? "纯文本" : "逐行同步";
-  $("lyricSource").textContent = lines.length
-    ? `${lyricSources[msg.source]} · ${msg.message || format}`
-    : "";
-  const actions = $("lyricActions");
-  actions.hidden = false;
-  actions.innerHTML = `
-    ${
-      manual
-        ? '<button data-action="unlinkLyrics">恢复自动匹配</button>'
-        : demo
-          ? ""
-          : '<button data-action="refreshLyrics">重新匹配</button>'
-    }
-    <button data-action="linkLyrics">${manual ? "更换" : "关联"} LRC</button>`;
+  const timed = lines[0]?.time != null;
   const offer = !demo && !lib.online_lyrics && !status.loading;
-  $("lines").innerHTML = lines.length
+  const content = lines.length
     ? lines
         .map((line) =>
           line.time == null
@@ -634,17 +749,48 @@ function showLyrics(msg) {
         .join("")
     : `<div class="lyric-empty">${esc(msg.message || "暂无歌词")}
       ${offer ? '<button class="pill" data-action="enableLyrics">开启自动联网匹配</button><small>仅向 LRCLIB 发送歌名和歌手</small>' : ""}</div>`;
+  if (lyricsOpen()) {
+    $("lyricSource").textContent = lines.length
+      ? `${lyricSources[msg.source]} · ${msg.message || (timed ? "逐行同步" : "纯文本")}`
+      : "";
+    const actions = $("lyricActions");
+    actions.hidden = false;
+    actions.innerHTML = `
+    ${
+      manual
+        ? '<button data-action="unlinkLyrics">恢复自动匹配</button>'
+        : demo
+          ? ""
+          : '<button data-action="refreshLyrics">重新匹配</button>'
+    }
+    <button data-action="linkLyrics">${manual ? "更换" : "关联"} LRC</button>`;
+    $("lines").innerHTML = content;
+  }
+  if (!turntable.hidden) {
+    recordLines.className = timed ? "timed" : lines.length ? "plain" : "";
+    recordLines.innerHTML = content;
+    if (!lines.length && !status.loading) {
+      recordLines.firstElementChild.insertAdjacentHTML(
+        "beforeend",
+        '<button class="pill" data-action="linkLyrics">关联 LRC</button>',
+      );
+    }
+    recordLines.scrollTop = 0;
+  }
   activeLine = -1;
-  highlight();
+  highlight(false);
 }
 
-function play(id, ids) {
+function play(id, ids, openRecord = false) {
   const t = byId.get(id);
   if (!t) return;
   if (t.source === "remote" && (!connected || t.server !== lib.server)) {
-    pending = { url: t.server, id, ids };
+    pending = { url: t.server, id, ids, openRecord };
     connect(t.server);
-  } else send("play", { id, ids });
+  } else {
+    openOnPlay = openRecord ? id : undefined;
+    send("play", { id, ids });
+  }
 }
 function activate(el) {
   const { action, page, index, sort } = el.dataset;
@@ -668,6 +814,13 @@ function activate(el) {
       break;
     case "playAll":
       play(visible[0]?.id, ids());
+      break;
+    case "turntable":
+      if (id === lib.queue.current) toggleTurntable();
+      else play(id, el.closest(".song") ? ids() : undefined, true);
+      break;
+    case "closeTurntable":
+      toggleTurntable();
       break;
     case "play":
       if (el.classList.contains("feature") && status.id === id && (status.playing || status.position))
@@ -747,6 +900,8 @@ function activate(el) {
       send(action, { id: lyricId });
       break;
     case "line":
+      clearTimeout(followTimer);
+      followTimer = undefined;
       send("seek", { seconds: +el.dataset.seconds });
       break;
     case "newList":
@@ -831,12 +986,14 @@ document.addEventListener("dblclick", (e) => {
 document.addEventListener("keydown", (e) => {
   if (modal.open) return;
   if (e.key === "Escape") {
-    popup.hidden = drawer.hidden = true;
+    if (!drawer.hidden || !popup.hidden) popup.hidden = drawer.hidden = true;
+    else if (!turntable.hidden) toggleTurntable();
     if (document.activeElement === search) search.blur();
     return;
   }
   if ((e.ctrlKey || e.metaKey) && e.key === "f") {
     e.preventDefault();
+    if (!turntable.hidden) toggleTurntable();
     search.focus();
     search.select();
     return;
@@ -871,7 +1028,12 @@ $("seek").onchange = (e) => {
 $("seek").onpointercancel = () => (busySeek = false);
 window.receive = (msg) => {
   switch (msg.event) {
-    case "library":
+    case "library": {
+      const retryLyrics =
+        !turntable.hidden &&
+        recordId === msg.data.queue.current &&
+        ((folderStatus.lyrics?.busy && !msg.folders.lyrics?.busy) ||
+          lib.online_lyrics !== msg.data.online_lyrics);
       if (coverRevision !== msg.coverRevision) {
         coverRevision = msg.coverRevision;
         requested.clear();
@@ -889,8 +1051,10 @@ window.receive = (msg) => {
       lib = msg.data;
       connected = msg.connected;
       render();
+      if (retryLyrics && !lyricsOpen()) requestLyrics(recordId);
       renderFolderSettings();
       break;
+    }
     case "status":
       updateStatus(msg);
       break;

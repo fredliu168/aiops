@@ -10,6 +10,7 @@
     <title>星巡音乐</title>
     <style>
       /*STYLE*/
+      /*TURNTABLE*/
     </style>
   </head>
   <body>
@@ -57,6 +58,23 @@
       <div id="toolbar"></div>
       <section id="songs"></section>
     </main>
+    <section id="turntable" aria-label="唱机模式" hidden>
+      <div class="record-bar" data-drag>
+        <button data-action="closeTurntable" data-icon="chevron-right" title="收起唱机模式 (Esc)"></button>
+      </div>
+      <div class="record-stage">
+        <button class="deck" data-action="toggle" title="播放">
+          <span class="record"></span>
+          <!--TONEARM-->
+          <span class="deck-key"></span>
+        </button>
+        <div class="record-info">
+          <h2 id="recordTitle" class="ell"></h2>
+          <p id="recordArtist" class="ell"></p>
+          <div id="recordLines" aria-label="歌词" tabindex="0"></div>
+        </div>
+      </div>
+    </section>
     <footer>
       <div id="current"></div>
       <div class="player">

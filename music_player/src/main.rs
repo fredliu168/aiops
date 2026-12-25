@@ -28,6 +28,8 @@ enum Ui {
 fn page() -> String {
     include_str!("../ui/index.html")
         .replace("/*STYLE*/", include_str!("../ui/style.css"))
+        .replace("/*TURNTABLE*/", include_str!("../ui/turntable.css"))
+        .replace("<!--TONEARM-->", include_str!("../ui/tonearm.svg"))
         .replace("<!--ICONS-->", include_str!("../ui/tabler.svg"))
         .replace("/*APP*/", include_str!("../ui/app.js"))
         .replace(

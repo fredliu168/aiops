@@ -1,0 +1,342 @@
+/* 列表、队列和播放栏共用封面入口。 */
+.track .track-name {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  text-align: left;
+}
+.cover-button {
+  position: relative;
+  flex: none;
+}
+.cover-button .expand {
+  position: absolute;
+  inset: 0;
+  background: #1f16105e;
+  color: white;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.18s;
+}
+.cover-button .expand svg {
+  transform: rotate(-90deg);
+}
+.cover-button:hover .expand,
+.cover-button:focus-visible .expand {
+  opacity: 1;
+}
+.now .cover-button {
+  margin-bottom: 12px;
+}
+.now .cover-button .art {
+  margin: 0;
+}
+
+/* 唱机与浮动播放栏共用暖色调，弹窗和队列保留用户选择的主题。 */
+#turntable,
+body.listening footer {
+  --ink: #251e18;
+  --faded: #786456;
+  --green: #e47b31;
+  --active: #ca5b18;
+  --edge: #87573038;
+  --surface: #fff7ef;
+  --accent-ink: white;
+  color: var(--ink);
+}
+#turntable {
+  position: fixed;
+  z-index: 3;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #d8bda8;
+  animation: reveal-deck 0.32s ease-out;
+}
+@keyframes reveal-deck {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+#turntable::before {
+  content: "";
+  position: absolute;
+  inset: -2%;
+  background:
+    radial-gradient(
+      ellipse 45% 41% at -6% -12%,
+      transparent 93%,
+      #e8e5e3de 99%,
+      #d6cbc8 104%,
+      #d28e52 109%,
+      transparent 118%
+    ),
+    radial-gradient(ellipse 44% 40% at 103% -9%, #dbd7d3 22%, #d4a9889e 83%, transparent 100%),
+    radial-gradient(ellipse 61% 62% at 106% 55%, transparent 72%, #e5dcd75c 73%, transparent 78%),
+    radial-gradient(ellipse 59% 67% at 84% 137%, #d79657 39%, transparent 71%),
+    radial-gradient(ellipse 66% 57% at 39% 102%, #d9bbb1 3%, #d8cfc9 60%, transparent 76%),
+    radial-gradient(ellipse 52% 61% at -8% 97%, #d7a37a 36%, #d8d4d0 74%, transparent 88%),
+    radial-gradient(ellipse 53% 48% at -17% -27%, #d4c8bf 44%, #d39a69 88%, transparent 114%);
+  filter: blur(0.72vw);
+  z-index: -1;
+}
+.record-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 48px;
+  padding: 4px 0 0 10px;
+  z-index: 1;
+}
+.macos .record-bar {
+  padding-left: 70px;
+}
+.record-bar button {
+  width: 32px;
+  height: 28px;
+  color: var(--faded);
+}
+.record-bar button:hover {
+  color: var(--ink);
+  background: #ffffff32;
+}
+.record-bar svg {
+  width: 18px;
+  transform: rotate(90deg);
+}
+.record-stage {
+  width: min(100vw, 165vh, 2000px);
+  height: 100%;
+  margin-inline: auto;
+  position: relative;
+}
+.deck {
+  position: absolute;
+  left: 9.35%;
+  top: 48.7%;
+  translate: 0 -50%;
+  width: 36.2%;
+  aspect-ratio: 740 / 692;
+  border-radius: 9.4% / 10%;
+  background: linear-gradient(132deg, #fff3e334, #fff2dd29 60%, #fff6ed40);
+  box-shadow:
+    0 0 0 0.7px #97684473,
+    inset 0 1.2px 1px #fff9f1eb,
+    inset 0 -1px 1px #fff9f198,
+    inset 0 0 11px #fff7ed4d,
+    0 18px 40px #a4693d0a;
+}
+.deck:active:enabled {
+  transform: none;
+}
+.record {
+  position: absolute;
+  width: 75.25%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background:
+    conic-gradient(
+      from 4deg,
+      #fff8ed17,
+      #fff8ee82 21%,
+      #fff4ec14 32%,
+      #fff8f238 45%,
+      transparent 57%,
+      #fffbf59e 72%,
+      transparent 84%,
+      #fff8ed17
+    ),
+    repeating-radial-gradient(
+      closest-side,
+      #97623e0d 0%,
+      #fff9e814 0.42%,
+      transparent 0.85%,
+      #a1715312 1.24%
+    ),
+    #f9d8bd9c;
+  box-shadow:
+    0 0 0 0.7px #784a286e,
+    inset 0 1.2px 0.8px white,
+    inset 0 -1px 0.8px #fffefa,
+    inset 0 0 10px #fff9ec9c;
+}
+.record .art {
+  width: 60%;
+  height: auto;
+  border-radius: 50%;
+  background-color: #ffe8cf;
+  color: #b16130;
+  box-shadow:
+    0 0 0 1.5px #46220726,
+    0 0 0 min(0.9vw, 1.48vh, 18px) #dc833c;
+  animation: record-spin 25s linear infinite paused;
+}
+.record .art svg {
+  width: 34%;
+  height: 34%;
+}
+.playing .record .art {
+  animation-play-state: running;
+}
+@keyframes record-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.deck .tonearm {
+  position: absolute;
+  /* 顶部留出配重块的空间，避免 WebKit 裁切滤镜边界。 */
+  inset: -10% 0 0;
+  width: 100%;
+  height: 110%;
+  overflow: visible;
+  filter: drop-shadow(3px 6px 4px #41271950);
+}
+.pivot-arm {
+  transform-origin: 671px 136px;
+  transform: rotate(-19deg);
+  transition: transform 0.82s cubic-bezier(0.37, 0, 0.24, 1);
+}
+.playing .pivot-arm {
+  transform: rotate(var(--arm-angle, -8deg));
+}
+.deck-key {
+  position: absolute;
+  right: 5.15%;
+  bottom: 5.5%;
+  width: 8%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #fffaf593;
+  box-shadow: 0 3px 7px #72442a12;
+  color: #9e633d7d;
+}
+.deck-key svg {
+  width: 45%;
+  height: 45%;
+}
+.deck:hover .deck-key {
+  color: var(--active);
+  background: #fff7efa6;
+}
+.record-info {
+  position: absolute;
+  left: 59%;
+  width: 35%;
+  top: 48.5%;
+  translate: 0 -50%;
+  font-size: clamp(16px, min(1.87vw, 2.7vh), 34px);
+  line-height: 1.42;
+}
+#recordTitle {
+  font-size: 1.26em;
+  font-weight: 510;
+  letter-spacing: 0.005em;
+}
+#recordArtist {
+  margin-top: 0.32em;
+  font-size: 0.93em;
+  color: var(--faded);
+}
+#recordLines {
+  position: relative;
+  margin-top: 1.4em;
+  height: min(44vh, 19em);
+  overflow: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent, black 21%, black 78%, transparent);
+  -webkit-mask-image: linear-gradient(transparent, black 21%, black 78%, transparent);
+  outline: none;
+}
+#recordLines::-webkit-scrollbar {
+  display: none;
+}
+#recordLines.timed::before,
+#recordLines.timed::after {
+  content: "";
+  display: block;
+  height: calc(34% - 1.15em);
+}
+#recordLines.timed::after {
+  height: 66%;
+}
+#recordLines > button,
+#recordLines > p {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 0.44em 0;
+  font-weight: 490;
+  color: var(--lyric-ink, #544338);
+}
+#recordLines > button:hover {
+  color: var(--ink);
+}
+#recordLines > .on {
+  font-weight: 680;
+  color: var(--line-highlight, #ea711e);
+}
+#recordLines.plain {
+  padding-block: 1.9em;
+}
+#recordLines .lyric-empty {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding-top: 1em;
+  line-height: 1.6;
+  color: var(--faded);
+  font-size: 0.88em;
+}
+#recordLines:has(.lyric-empty) {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+#recordLines .pill {
+  color: var(--ink);
+  background: #fff7ef55;
+}
+body.listening footer {
+  background: linear-gradient(transparent, #f4decc7d 48%, #f8e9ddb3);
+  border-top: 0;
+  transition: opacity 0.32s ease;
+}
+body.listening.idle footer:not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+.dark #turntable,
+.dark body.listening footer {
+  --ink: #fff2e2;
+  --faded: #d1bcae;
+  --active: #ffb676;
+  --green: #f19558;
+  --surface: #402f29;
+  --edge: #f6dbc649;
+  --line-highlight: #ffa461;
+  --lyric-ink: #decabc;
+}
+.dark #turntable {
+  background: #3a2925;
+}
+.dark .deck-key {
+  background: #36261ec7;
+  color: #fff3e6;
+}
+.dark .deck:hover .deck-key {
+  color: #763707;
+}
+.dark #turntable::before {
+  opacity: 0.21;
+}
+.dark body.listening footer {
+  background: linear-gradient(transparent, #251a19a6);
+}
