@@ -11,6 +11,7 @@
     <style>
       /*STYLE*/
       /*TURNTABLE*/
+      /*PORTABLE_STYLE*/
     </style>
   </head>
   <body>
@@ -38,6 +39,9 @@
       </label>
       <button id="connection" data-action="server"></button>
       <span class="sep"></span>
+      <button id="openPod" data-action="portable" title="打开随身听">
+        <span data-icon="headphones"></span>随身听
+      </button>
       <button id="theme" data-action="dark" title="切换外观"></button>
       <button data-action="settings" data-icon="settings" title="设置"></button>
     </header>
@@ -103,12 +107,72 @@
         <button data-action="queue" data-icon="playlist" title="播放队列"></button>
       </div>
     </footer>
+    <section id="portable" aria-label="随身听" hidden>
+      <div class="pod-bar" data-drag>
+        <button data-action="portable" title="返回完整曲库 (Esc)">
+          <span data-icon="library"></span>完整曲库
+        </button>
+        <button data-action="settings" data-icon="settings" title="设置"></button>
+        <button id="collapsePod" data-icon="list" title="隐藏歌曲列表" aria-controls="podLibrary"></button>
+      </div>
+      <div id="podFrame">
+        <img class="pod-shell" src="data:image/webp;base64,{{portable}}" alt="" />
+        <img class="pod-shell graphite" src="data:image/webp;base64,{{graphite}}" alt="" />
+        <div class="pod-grip" data-drag>
+          <button data-action="closeWindow" data-icon="circle-fill" title="关闭窗口"></button>
+          <button data-action="minimizeWindow" data-icon="circle-fill" title="最小化"></button>
+          <button id="expandPod" data-icon="list" title="显示歌曲列表" aria-controls="podLibrary"></button>
+        </div>
+        <div id="podScreen">
+          <div class="pod-status">
+            <span id="podState"></span>
+            <b id="podHeading">正在播放</b>
+            <span data-icon="battery-4" aria-hidden="true"></span>
+          </div>
+          <div id="podNow">
+            <div id="podInfo"></div>
+            <div id="podLines" aria-label="歌词" tabindex="0" hidden></div>
+            <div class="pod-progress">
+              <time id="podElapsed"></time>
+              <input id="podSeek" type="range" min="0" max="1" value="0" step="0.1" aria-label="播放进度" />
+              <time id="podLeft"></time>
+            </div>
+          </div>
+          <div id="podMenu" hidden></div>
+          <div id="podVolume" hidden>
+            <span data-icon="volume"></span><meter min="0" max="100"></meter><span></span>
+          </div>
+        </div>
+        <div id="podWheel" role="group" aria-label="转盘，旋转调音量或在菜单中选择">
+          <button id="podBack" title="MENU · 菜单 / 返回"></button>
+          <button data-action="prev" title="上一首"></button>
+          <button data-action="next" title="下一首"></button>
+          <button id="podPlay" title="播放 / 暂停"></button>
+          <button id="podSelect" title="播放队列 / 确认"></button>
+        </div>
+      </div>
+      <div id="podLibrary">
+        <div class="pod-title">
+          <h1>我的音乐</h1>
+          <input type="search" id="podSearch" placeholder="搜索歌曲、歌手、专辑" aria-label="搜索曲库" hidden />
+          <button id="findPod" data-icon="search" title="搜索"></button>
+          <button data-action="add" data-icon="circle-plus" title="添加音乐"></button>
+        </div>
+        <div id="podTabs">
+          <button data-tab="home">全部歌曲</button>
+          <button data-tab="liked">我喜欢</button>
+          <button data-tab="recent">最近播放</button>
+        </div>
+        <div id="podRows"></div>
+      </div>
+    </section>
     <div id="drawer" hidden></div>
     <div id="popup" hidden></div>
     <dialog id="modal"></dialog>
     <div id="toast" role="status" hidden></div>
     <div id="drop" hidden>松开以添加音乐或文件夹</div>
     <script>
+      /*PORTABLE*/
       /*APP*/
     </script>
   </body>

@@ -132,23 +132,27 @@ function showPage(name, record = true) {
   render();
   $("main").scrollTop = 0;
 }
-function libraryRows() {
-  const query = search.value.toLowerCase().trim();
+function libraryRows(page = view, term = search.value) {
+  const query = term.toLowerCase().trim();
   if (query)
     return lib.songs.filter((t) =>
       [t.title, t.artist, t.album].some((f) => f.toLowerCase().includes(query)),
     );
   let ids;
-  if (view === "liked") ids = lib.favorites;
-  else if (view === "recent") ids = lib.recent;
-  else if (view.startsWith("list-")) ids = lib.lists[+view.slice(5)]?.ids;
+  if (page === "liked") ids = lib.favorites;
+  else if (page === "recent") ids = lib.recent;
+  else if (page.startsWith("list-")) ids = lib.lists[+page.slice(5)]?.ids;
   if (ids) return ids.map((id) => byId.get(id)).filter(Boolean);
-  return view === "home" ? [...lib.songs] : lib.songs.filter((t) => t.source === view);
+  return page === "home" ? [...lib.songs] : lib.songs.filter((t) => t.source === page);
 }
 function render() {
   favorites = new Set(lib.favorites);
   byId = new Map(lib.songs.map((t) => [t.id, t]));
   document.documentElement.classList.toggle("dark", lib.dark);
+  if (pod.render()) {
+    observeArt();
+    return;
+  }
   $("theme").innerHTML = icon(lib.dark ? "sun" : "moon");
   $("connection").classList.toggle("online", connected);
   $("connection").innerHTML = connected
@@ -401,7 +405,8 @@ function updateStatus(next) {
     $("duration").textContent = clock(duration);
   }
   if (!turntable.hidden) updateDeck();
-  if (!turntable.hidden || lyricsOpen()) highlight();
+  if (lib?.portable) pod.update();
+  if (lib?.portable || !turntable.hidden || lyricsOpen()) highlight();
 }
 
 function menu(anchor, items) {
@@ -671,29 +676,32 @@ function renderDrawer() {
 }
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 function centerLine(smooth) {
-  const row = recordLines.children[activeLine];
-  if (turntable.hidden || !row || followTimer) return;
-  recordLines.scrollTo({
-    top: row.offsetTop + row.offsetHeight / 2 - recordLines.clientHeight * 0.34,
+  const area = lib?.portable ? $("podLines") : recordLines;
+  const row = area.children[activeLine];
+  if (!area.clientHeight || !row || followTimer) return;
+  area.scrollTo({
+    top: row.offsetTop + row.offsetHeight / 2 - area.clientHeight * (lib.portable ? 0.5 : 0.34),
     behavior: smooth && !reducedMotion.matches ? "smooth" : "auto",
   });
 }
 // 暂时让用户浏览其他句子，再回到播放位置。
-recordLines.onwheel = () => {
+recordLines.onwheel = $("podLines").onwheel = () => {
   clearTimeout(followTimer);
   followTimer = setTimeout(() => {
     followTimer = undefined;
     centerLine(true);
   }, 3200);
 };
-new ResizeObserver(() => centerLine(false)).observe(recordLines);
+const lyricResize = new ResizeObserver(() => centerLine(false));
+lyricResize.observe(recordLines);
+lyricResize.observe($("podLines"));
 function highlight(smooth = true) {
   if (lyricId !== status.id || !lines.length) return;
   let i = activeLine;
   while (i >= 0 && lines[i].time > status.position) i--;
   while (i + 1 < lines.length && lines[i + 1].time != null && lines[i + 1].time <= status.position) i++;
   if (i === activeLine) return;
-  for (const area of [lyricsOpen() && $("lines"), !turntable.hidden && recordLines]) {
+  for (const area of [lyricsOpen() && $("lines"), !turntable.hidden && recordLines, lib.portable && $("podLines")]) {
     if (!area) continue;
     area.children[activeLine]?.classList.remove("on");
     area.children[i]?.classList.add("on");
@@ -705,7 +713,7 @@ function highlight(smooth = true) {
       behavior: smooth && !reducedMotion.matches ? "smooth" : "auto",
     });
   }
-  if (i < 0) recordLines.scrollTop = 0;
+  if (i < 0) (lib.portable ? $("podLines") : recordLines).scrollTop = 0;
   else centerLine(smooth);
 }
 const lyricSources = {
@@ -720,20 +728,22 @@ function findingLyrics(id) {
   if (id !== lyricId) return;
   lines = [];
   activeLine = -1;
+  clearTimeout(followTimer);
+  followTimer = undefined;
+  if (lib.portable) pod.lyrics("");
   if (lyricsOpen()) {
     $("lyricActions").hidden = true;
     $("lyricSource").textContent = "";
     $("lines").innerHTML = "<p>正在匹配歌词…</p>";
   }
   if (!turntable.hidden) {
-    clearTimeout(followTimer);
-    followTimer = undefined;
     recordLines.className = "";
     recordLines.innerHTML = '<div class="lyric-empty">正在匹配歌词…</div>';
   }
 }
 function showLyrics(msg) {
-  if ((turntable.hidden && !lyricsOpen()) || msg.id !== lyricId) return;
+  if (msg.id !== lyricId || msg.id !== lib.queue.current) return;
+  if (!lib.portable && turntable.hidden && !lyricsOpen()) return;
   lines = msg.lines;
   const demo = byId.get(lyricId)?.source === "demo";
   const manual = msg.source === "manual";
@@ -749,6 +759,7 @@ function showLyrics(msg) {
         .join("")
     : `<div class="lyric-empty">${esc(msg.message || "暂无歌词")}
       ${offer ? '<button class="pill" data-action="enableLyrics">开启自动联网匹配</button><small>仅向 LRCLIB 发送歌名和歌手</small>' : ""}</div>`;
+  if (lib.portable) pod.lyrics(lines.length ? content : "", timed);
   if (lyricsOpen()) {
     $("lyricSource").textContent = lines.length
       ? `${lyricSources[msg.source]} · ${msg.message || (timed ? "逐行同步" : "纯文本")}`
@@ -985,6 +996,10 @@ document.addEventListener("dblclick", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (modal.open) return;
+  if (lib?.portable && pod.keydown(e)) {
+    e.preventDefault();
+    return;
+  }
   if (e.key === "Escape") {
     if (!drawer.hidden || !popup.hidden) popup.hidden = drawer.hidden = true;
     else if (!turntable.hidden) toggleTurntable();
@@ -1030,8 +1045,8 @@ window.receive = (msg) => {
   switch (msg.event) {
     case "library": {
       const retryLyrics =
-        !turntable.hidden &&
-        recordId === msg.data.queue.current &&
+        (lib?.portable || !turntable.hidden) &&
+        lyricId != null && lyricId === msg.data.queue.current &&
         ((folderStatus.lyrics?.busy && !msg.folders.lyrics?.busy) ||
           lib.online_lyrics !== msg.data.online_lyrics);
       if (coverRevision !== msg.coverRevision) {
@@ -1051,10 +1066,13 @@ window.receive = (msg) => {
       lib = msg.data;
       connected = msg.connected;
       render();
-      if (retryLyrics && !lyricsOpen()) requestLyrics(recordId);
+      if (retryLyrics && !lyricsOpen()) requestLyrics(lyricId);
       renderFolderSettings();
       break;
     }
+    case "compactWindow":
+      document.documentElement.classList.toggle("frameless", msg.active);
+      break;
     case "status":
       updateStatus(msg);
       break;
@@ -1107,6 +1125,7 @@ window.receive = (msg) => {
       }
       break;
     case "imported":
+      if (lib.portable) pod.resetList();
       showPage(msg.source);
       if (msg.count) toast(`已添加 ${msg.count} 首歌曲`);
       else if (msg.foldersAdded) toast("已记住文件夹，添加新歌后点击「刷新」");
@@ -1120,4 +1139,5 @@ window.receive = (msg) => {
       break;
   }
 };
+const pod = createPortable();
 send("ready");

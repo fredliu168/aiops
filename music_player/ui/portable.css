@@ -1,0 +1,589 @@
+/* 窗口展开时是双栏曲库，收起后只保留同一台随身听。 */
+#openPod {
+  width: auto;
+  gap: 4px;
+  font-size: 14px;
+}
+.portable-mode > :is(aside, header, main, footer) {
+  display: none;
+}
+#portable {
+  --blue: #0086ea;
+  --paper: #faf8f8;
+  --subtle: #6c6c70;
+  --divider: #19191d22;
+  --selected: #e1effc;
+  --green: var(--blue);
+  --active: var(--blue);
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: min(4vw, 6.4vh);
+  padding: 22px 3vw 10px;
+  background-color: var(--paper);
+  color: #202023;
+}
+.dark #portable {
+  --paper: #1d2025;
+  --subtle: #b2b7be;
+  --divider: #ffffff26;
+  --selected: #233c55;
+  --blue: #52b2ff;
+  color: #fafafa;
+}
+.pod-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 39px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  padding-right: 13px;
+  color: var(--subtle);
+  font-size: 13px;
+  z-index: 1;
+}
+.pod-bar button {
+  min-width: 30px;
+  height: 30px;
+}
+.pod-bar button:first-child {
+  padding-inline: 6px;
+  gap: 4px;
+}
+.pod-bar button:hover {
+  background: var(--selected);
+}
+#collapsePod svg {
+  width: 22px;
+  height: 22px;
+}
+#podFrame {
+  position: relative;
+  flex: none;
+  width: min(35vw, 52.6vh, 590px);
+  aspect-ratio: 955 / 1591;
+  border-radius: 10.4% / 6.4%;
+  overflow: hidden;
+  color-scheme: light;
+  color: #121216;
+  font-size: min(1.46vw, 2.19vh, 24.6px);
+  box-shadow:
+    0 1px 1px #0003,
+    0 6px 6px -3px #211e1c56,
+    0 16px 20px -12px #211e1c55;
+}
+.pod-shell {
+  position: absolute;
+  width: 102.1%;
+  left: -1.05%;
+  top: -0.69%;
+  pointer-events: none;
+}
+:root:not(.dark) .graphite,
+.dark .pod-shell:not(.graphite) {
+  display: none;
+}
+.dark #podFrame {
+  color: #f7fbff;
+  color-scheme: dark;
+}
+.dark #expandPod {
+  color: #e0e2e6;
+}
+.dark #podScreen {
+  --blue: #52baff;
+  --active: var(--blue);
+  --faded: #acb5c2;
+  --lcd: #080e17;
+  --track: #384351;
+}
+.dark .pod-status {
+  background: linear-gradient(#394450, #222a36 46%, #101722);
+  border-color: #424f60;
+  text-shadow: 0 1px #000;
+}
+.dark #podState {
+  filter: none;
+}
+.dark .pod-status > span:last-child {
+  color: #93d850;
+}
+.dark .pod-meta,
+.dark #podLines {
+  color: #b5bfce;
+}
+.dark .pod-meta b {
+  color: #fff;
+}
+.dark #podMenu button:not(.selected):hover {
+  background: #18324b;
+}
+.dark #podSeek {
+  box-shadow:
+    inset 0 1px 2px #0007,
+    0 1px #ffffff30;
+}
+.dark #podWheel button:hover {
+  background: #ffffff12;
+}
+#portable.compact {
+  padding: 0;
+}
+.compact #podFrame {
+  width: min(92vw, 52.6vh, 590px);
+  font-size: min(3.83vw, 2.19vh, 24.6px);
+}
+.compact .pod-bar {
+  display: none;
+}
+.frameless,
+.frameless body,
+.frameless #portable {
+  background: transparent;
+  color-scheme: normal;
+}
+.frameless #podFrame {
+  height: 100%;
+  width: 100%;
+  box-shadow: none;
+  font-size: 4.22vw;
+}
+.pod-grip {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  padding: 0.95% 7.25% 0;
+}
+.pod-grip button {
+  width: 1.36em;
+  height: 1.65em;
+  border-radius: 50%;
+  color: #ff5e56;
+}
+.pod-grip button svg {
+  height: 0.91em;
+  width: 0.91em;
+  filter: drop-shadow(0 1px 0.4px #0003);
+}
+.pod-grip button:hover {
+  filter: brightness(0.85);
+}
+.pod-grip button:nth-child(2) {
+  color: #ffb91e;
+}
+#expandPod {
+  margin-left: auto;
+  color: #414349;
+  width: 2em;
+}
+#expandPod svg {
+  height: 1.36em;
+  width: 1.36em;
+}
+#expandPod:hover {
+  color: #057fdc;
+}
+:root:not(.frameless) .pod-grip [data-action],
+#portable:not(.compact) #expandPod {
+  display: none;
+}
+
+/* 屏幕与按键以 955 × 1591 的银色机身为基准，缩放时共享同一个坐标系。 */
+#podScreen {
+  --active: #007be3;
+  --blue: #007be3;
+  --faded: #666a70;
+  --lcd: #fcfcfd;
+  --track: #d4d7db;
+  position: absolute;
+  top: 6.05%;
+  left: 9.02%;
+  width: 82.05%;
+  height: 37.1%;
+  background: var(--lcd);
+  border-radius: 1.45% / 2%;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.pod-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 11.8%;
+  padding: 0 3%;
+  background: linear-gradient(#fdfefe, #e4ebf2 43%, #c3cbd5);
+  border-bottom: 1px solid #8c94a0;
+  text-shadow: 0 1px #fff;
+}
+.pod-status b {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 1.03em;
+}
+#podState {
+  color: var(--blue);
+  filter: drop-shadow(0 1px #fffe);
+}
+.pod-status > span:last-child {
+  color: #459918;
+  margin-right: 2%;
+  transform: scaleX(1.38);
+}
+#podNow {
+  height: 88.2%;
+  position: relative;
+}
+#podInfo {
+  height: 77%;
+  display: flex;
+  align-items: center;
+  padding: 1% 4.8% 0;
+  gap: 6.4%;
+}
+#podInfo .art {
+  height: auto;
+  width: 45%;
+  border-radius: 0.45em;
+  -webkit-box-reflect: below 1px linear-gradient(transparent 80%, #0005);
+}
+#podInfo .art svg {
+  width: 44%;
+  height: 44%;
+}
+.pod-meta {
+  display: grid;
+  gap: 0.28em;
+  min-width: 0;
+  color: #5a5a60;
+  font-weight: 500;
+}
+.pod-meta b {
+  font-size: 1.37em;
+  color: #111;
+}
+#podNow.with-lyrics #podInfo {
+  height: 32%;
+  gap: 4%;
+}
+#podNow.with-lyrics .art {
+  width: 19%;
+  -webkit-box-reflect: unset;
+}
+.with-lyrics .pod-meta {
+  font-size: 0.86em;
+  gap: 0.12em;
+}
+.with-lyrics .pod-meta span:last-child {
+  display: none;
+}
+#podLines {
+  height: 46%;
+  position: relative;
+  text-align: center;
+  overflow-y: auto;
+  scrollbar-width: none;
+  color: #6a6d72;
+  line-height: 1.48;
+  overscroll-behavior: contain;
+}
+#podLines::-webkit-scrollbar {
+  display: none;
+}
+#podLines.timed::before,
+#podLines.timed::after {
+  content: "";
+  display: block;
+  height: 33.3333%;
+}
+#podLines > * {
+  display: grid;
+  align-content: center;
+  width: 100%;
+  min-height: 33.3333%;
+  padding-inline: 0.55em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 1.025em;
+  font-weight: 500;
+}
+#podLines .on {
+  font-weight: 680;
+  font-size: 1.14em;
+  color: var(--blue);
+}
+.pod-progress,
+#podVolume {
+  display: flex;
+  align-items: center;
+  gap: 3.3%;
+  position: absolute;
+  inset: auto 4.6% 0;
+  height: 22%;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.89em;
+  font-weight: 600;
+}
+#podSeek {
+  height: 0.94em;
+  border-radius: 0.6em;
+  background:
+    linear-gradient(to bottom, #fff4, #fff7 16%, transparent 52%, #0021 68%, #fff4),
+    linear-gradient(to right, #00a4ff var(--pct), var(--track) var(--pct));
+  box-shadow:
+    inset 0 1px 2px #0004,
+    inset 0 -1px #0002,
+    0 1px white;
+}
+#podSeek::-webkit-slider-thumb {
+  width: 1px;
+  border: 0;
+  background: transparent;
+  height: 1.7em;
+}
+#podVolume {
+  inset: auto 0 0;
+  background: var(--lcd);
+  padding-inline: 5%;
+  color: var(--blue);
+}
+#podVolume meter {
+  width: 100%;
+}
+#podVolume meter::-webkit-meter-optimum-value {
+  background: var(--blue);
+}
+#podMenu {
+  height: 88.2%;
+}
+#podMenu button,
+#podMenu p {
+  height: 20%;
+  width: 100%;
+  padding: 0 5%;
+  font-weight: 540;
+  justify-content: space-between;
+  border-radius: 0;
+  gap: 6%;
+  line-height: 1.35;
+}
+#podMenu p {
+  display: grid;
+  height: 100%;
+  place-content: center;
+  color: var(--faded);
+}
+#podMenu small {
+  max-width: 38%;
+  flex: none;
+}
+#podMenu button:hover {
+  background-color: #e1effc;
+}
+#podMenu button.selected {
+  background: linear-gradient(#38baff, #0086dd);
+  color: white;
+}
+#podMenu .selected small {
+  color: white;
+}
+#podWheel {
+  position: absolute;
+  left: 18.4%;
+  top: 50.34%;
+  width: 62.95%;
+  height: 38.93%;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: grab;
+}
+#podWheel:active {
+  cursor: grabbing;
+}
+#podWheel button {
+  border-radius: 50%;
+  position: absolute;
+  width: 32%;
+  height: 32%;
+}
+#podWheel button:hover {
+  background: #0057aa08;
+}
+#podWheel button:active {
+  box-shadow: inset 0 2px 7px #1b252f16;
+}
+#podBack {
+  top: 0;
+  left: 34%;
+}
+#podWheel [data-action="prev"] {
+  left: 0;
+  top: 34%;
+}
+#podWheel [data-action="next"] {
+  right: 0;
+  top: 34%;
+}
+#podPlay {
+  bottom: 0;
+  left: 34%;
+}
+#podWheel #podSelect {
+  inset: 31%;
+  width: 38%;
+  height: 38%;
+}
+
+/* 右侧曲库 */
+#podLibrary {
+  width: min(55vw, 94vh, 1040px);
+  height: min(85vh, 57vw, 955px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: clamp(14px, min(1.62vw, 2.62vh), 26px);
+}
+.pod-title,
+#podTabs,
+.pod-row {
+  display: flex;
+  align-items: center;
+}
+.pod-title {
+  flex: none;
+  height: 12%;
+  gap: 1em;
+  padding: 0 0.52em 0.5em 0.6em;
+  margin-inline: 0.5em;
+  border-bottom: 1px solid var(--divider);
+}
+.pod-title h1 {
+  font-size: 2em;
+  margin: 0 auto 0 0;
+  letter-spacing: 0.01em;
+}
+.pod-title:has(input:not([hidden])) h1 {
+  display: none;
+}
+#podSearch {
+  flex: 1;
+  font-size: 1.12em;
+}
+.pod-title button,
+.pod-row,
+#podTabs button {
+  color: var(--subtle);
+}
+.pod-title button {
+  width: 1.7em;
+  height: 1.7em;
+}
+.pod-title svg {
+  width: 1.68em;
+  height: 1.68em;
+}
+#podTabs {
+  font-weight: 580;
+  margin: 0 0.5em 1em;
+  padding-inline: 0.22em;
+  gap: 2.56em;
+  height: 9.7%;
+  flex: none;
+  border-bottom: 1px solid var(--divider);
+}
+#podTabs button {
+  height: 100%;
+  position: relative;
+  padding-inline: 0.35em;
+}
+#podTabs button[aria-pressed="true"] {
+  color: inherit;
+}
+#podTabs button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.23em;
+  border-radius: 0.2em;
+  background-color: #0da8f6;
+}
+#podRows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: contain;
+}
+.pod-row {
+  position: relative;
+  height: 16.66%;
+  min-height: 3.7em;
+  border-radius: 0.53em;
+  padding: 0 3% 0 2.3%;
+  gap: 6%;
+}
+.pod-row::after {
+  content: "";
+  position: absolute;
+  inset: auto 2% 0;
+  height: 1px;
+  background: var(--divider);
+}
+.pod-row:hover {
+  background: var(--hover);
+}
+.pod-row.active {
+  background-color: var(--selected);
+}
+.pod-song {
+  align-items: center;
+  justify-content: flex-start;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  gap: 0;
+  text-align: left;
+  display: grid;
+  grid-template-columns: 8.5% auto 1.15fr 0.87fr auto;
+}
+.pod-marker {
+  color: var(--blue);
+}
+.pod-marker svg {
+  width: 1.13em;
+}
+.pod-song .art {
+  height: 82%;
+  border-radius: 0.44em;
+}
+.pod-song b {
+  margin: 0 7% 0 12%;
+  color: var(--ink);
+  font-size: 1.11em;
+  font-weight: 590;
+}
+.pod-song time {
+  text-align: right;
+  min-width: 3em;
+}
+.pod-row .love {
+  font-size: 1em;
+}
+.pod-title button:hover,
+#podTabs button:hover {
+  color: var(--blue);
+}
+@media (max-width: 970px) {
+  #openPod {
+    font-size: 13px;
+    gap: 3px;
+  }
+  #podTabs {
+    gap: 1.7em;
+  }
+}

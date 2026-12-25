@@ -284,8 +284,9 @@ impl Controller {
                 self.audio.set_volume(value);
                 self.save_at = Some(Instant::now() + Duration::from_millis(300));
             }
-            "shuffle" | "repeat" | "dark" => {
+            "shuffle" | "repeat" | "dark" | "portable" => {
                 match action {
+                    "portable" => self.library.portable = !self.library.portable,
                     "shuffle" => self.library.queue.shuffle = !self.library.queue.shuffle,
                     "repeat" => self.library.queue.repeat = (self.library.queue.repeat % 3 + 1) % 3,
                     _ => self.library.dark = !self.library.dark,
@@ -979,6 +980,25 @@ mod tests {
             self.tx.send(Input::Shutdown).unwrap();
             self.event("closed");
         }
+    }
+
+    #[test]
+    fn portable_view_defaults_on_and_remembers_the_users_choice() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("library.json");
+        let mut old = json!(Library::default());
+        old.as_object_mut().unwrap().remove("portable");
+        fs::write(&path, old.to_string()).unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(session.event("library")["data"]["portable"], true);
+        session.cmd(json!({"cmd":"portable"}));
+        assert_eq!(session.event("library")["data"]["portable"], false);
+        session.close();
+        let data = Library::load(&path).unwrap();
+        assert!(!data.portable);
+        assert_eq!(data.queue.current, Some(1));
+        assert_eq!(data.queue.ids, [1, 2]);
     }
 
     #[test]

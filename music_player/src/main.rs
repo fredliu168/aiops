@@ -14,9 +14,9 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    window::WindowBuilder,
+    window::{Window, WindowBuilder},
 };
-use wry::{DragDropEvent, WebViewBuilder};
+use wry::{DragDropEvent, WebView, WebViewBuilder};
 use xingxun_music::media;
 
 enum Ui {
@@ -28,6 +28,8 @@ enum Ui {
 fn page() -> String {
     include_str!("../ui/index.html")
         .replace("/*STYLE*/", include_str!("../ui/style.css"))
+        .replace("/*PORTABLE_STYLE*/", include_str!("../ui/portable.css"))
+        .replace("/*PORTABLE*/", include_str!("../ui/portable.js"))
         .replace("/*TURNTABLE*/", include_str!("../ui/turntable.css"))
         .replace("<!--TONEARM-->", include_str!("../ui/tonearm.svg"))
         .replace("<!--ICONS-->", include_str!("../ui/tabler.svg"))
@@ -45,6 +47,14 @@ fn page() -> String {
             &STANDARD.encode(include_bytes!("../ui/night.jpg")),
         )
         .replace("{{os}}", std::env::consts::OS)
+        .replace(
+            "{{portable}}",
+            &STANDARD.encode(include_bytes!("../ui/portable.webp")),
+        )
+        .replace(
+            "{{graphite}}",
+            &STANDARD.encode(include_bytes!("../ui/graphite.webp")),
+        )
 }
 
 #[cfg(target_os = "macos")]
@@ -85,20 +95,92 @@ fn menu() -> muda::Result<muda::Menu> {
     Ok(menu)
 }
 
+const LIBRARY_MIN: LogicalSize<f64> = LogicalSize::new(850., 555.);
+const COMPACT_MIN: LogicalSize<f64> = LogicalSize::new(308., 513.);
+
+fn resize_player(
+    window: &Window,
+    view: &WebView,
+    compact: bool,
+    saved: &mut Option<LogicalSize<f64>>,
+) {
+    // 全屏和最大化时只切换页面布局，恢复普通窗口时再处理尺寸。
+    if compact == saved.is_some() || window.fullscreen().is_some() || window.is_maximized() {
+        return;
+    }
+    let scale = window.scale_factor();
+    let inner = window.inner_size().to_logical::<f64>(scale);
+    let (mut size, min) = if let Some(previous) = saved.take() {
+        (previous, LIBRARY_MIN)
+    } else {
+        // 保存逻辑尺寸，跨屏切换缩放比例后仍能恢复。
+        *saved = Some(inner);
+        let height = inner.height.clamp(COMPACT_MIN.height, 630.);
+        let width = (height * 955. / 1591.).round();
+        (LogicalSize::new(width, height), COMPACT_MIN)
+    };
+    // 收起后可能已拖至另一块屏幕或屏幕边缘，尽量保持窗口左上角不动。
+    if let Some(screen) = window.current_monitor() {
+        let bounds = screen.size().to_logical::<f64>(scale);
+        let outer = window.outer_size().to_logical::<f64>(scale);
+        let width = bounds.width - (outer.width - inner.width);
+        let height = bounds.height - (outer.height - inner.height);
+        size.width = size.width.min(width).max(min.width);
+        size.height = size.height.min(height).max(min.height);
+        if let Ok(pos) = window.outer_position() {
+            let origin = screen.position().to_logical::<f64>(scale);
+            let mut point = pos.to_logical::<f64>(scale);
+            point.x = point
+                .x
+                .clamp(origin.x, origin.x + (width - size.width).max(0.));
+            point.y = point
+                .y
+                .clamp(origin.y, origin.y + (height - size.height).max(0.));
+            if point.to_physical::<i32>(scale) != pos {
+                window.set_outer_position(point);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::WindowExtMacOS;
+        window.set_resizable(!compact);
+        window.set_decorations(!compact);
+        if compact {
+            window.set_minimizable(true);
+            window.set_closable(true);
+        } else {
+            // tao 切换装饰时会重建样式掩码，需重新覆盖标题栏。
+            window.set_fullsize_content_view(true);
+            window.set_titlebar_transparent(true);
+            window.set_title("星巡音乐");
+        }
+        // tao 更改样式会将键盘焦点交还给父视图。
+        let _ = view.focus();
+    }
+    window.set_min_inner_size(Some(min));
+    window.set_inner_size(size);
+    let active = compact && cfg!(target_os = "macos");
+    let _ = view.evaluate_script(&format!(
+        "window.receive({{event:'compactWindow',active:{active}}})"
+    ));
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let events = EventLoopBuilder::<Ui>::with_user_event().build();
     let builder = WindowBuilder::new()
         .with_title("星巡音乐")
         .with_inner_size(LogicalSize::new(1180., 730.))
-        .with_min_inner_size(LogicalSize::new(850., 555.));
+        .with_min_inner_size(LIBRARY_MIN);
     #[cfg(target_os = "macos")]
     let builder = {
-        use tao::{dpi::LogicalPosition, platform::macos::WindowBuilderExtMacOS};
+        use tao::platform::macos::WindowBuilderExtMacOS;
+        // 使用系统默认交通灯位置。tao 的自定义 inset 在无边框重绘时也会查找标题栏按钮。
         builder
+            .with_transparent(true)
             .with_title_hidden(true)
             .with_titlebar_transparent(true)
             .with_fullsize_content_view(true)
-            .with_traffic_light_inset(LogicalPosition::new(17., 14.))
     };
     let window = builder.build(&events)?;
     #[cfg(target_os = "macos")]
@@ -119,6 +201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let drag = events.create_proxy();
     let importer = player.clone();
     let builder = WebViewBuilder::new()
+        .with_transparent(cfg!(target_os = "macos"))
         .with_html(page())
         .with_devtools(false)
         .with_navigation_handler(|url| url == "about:blank")
@@ -151,6 +234,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         builder.build_gtk(window.default_vbox().ok_or("无法创建播放器窗口")?)?
     };
 
+    let mut compact = false;
+    let mut saved_size = None;
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -158,6 +243,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => *flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => resize_player(&window, &view, compact, &mut saved_size),
             Event::LoopDestroyed => {
                 let _ = player.send(Input::Shutdown);
                 let _ = done.recv_timeout(Duration::from_secs(2));
@@ -166,6 +255,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = view.evaluate_script(&format!("window.receive({msg})"));
             }
             Event::UserEvent(Ui::Command(cmd)) => match cmd["cmd"].as_str() {
+                Some("compact") => {
+                    compact = cmd["enabled"] == true;
+                    resize_player(&window, &view, compact, &mut saved_size);
+                }
+                Some("minimizeWindow") => window.set_minimized(true),
+                Some("closeWindow") => *flow = ControlFlow::Exit,
                 Some("dragWindow") => {
                     let _ = window.drag_window();
                 }
