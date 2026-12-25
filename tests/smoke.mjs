@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {createHash,randomBytes} from "node:crypto";
-import {mkdtemp,mkdir,realpath,writeFile,truncate,rm,symlink} from "node:fs/promises";
+import {mkdtemp,mkdir,open,readdir,realpath,writeFile,truncate,rm,symlink} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {once} from "node:events";
@@ -155,7 +155,41 @@ try {
   assert.equal((await request({op:"range",path:args.path,offset:4194304})).data,"YQ==");
   await truncate(join(dir,"data",args.path),10*1024**3);
   assert.equal((await request({op:"range",path:args.path,offset:10*1024**3-1})).data,"AA==");
-  await assert.rejects(request({...args,total:10*1024**3+1,offset:0}));
+
+  // Resume beyond 10 GiB without transferring a multi-gigabyte test fixture.
+  const offset = 10 * 1024**3 + 1;
+  const file = {direction:"upload",path:"large.bin",id:args.id,total:offset+1};
+  const {token} = await request({op:"transfer",file});
+  const send = (position,body) => fetch(base+"/v1/data",{
+    method:"POST",body,headers:{
+      Authorization:"Bearer "+token,"X-Offset":String(position),
+      ...(body == null ? {"X-Probe":"1"} : {}),
+    },
+  });
+  assert.deepEqual(await (await send(0)).json(),{offset:0});
+  const parts = (await readdir(browseHome)).filter(name=>name.startsWith(".api-part-"));
+  assert.equal(parts.length,1);
+  await truncate(join(browseHome,parts[0]),offset);
+  assert.deepEqual(await (await send(0)).json(),{offset});
+  assert.equal((await request({...args,path:file.path,total:file.total,offset:0})).offset,offset);
+  const history = operation => call(key,operation,base+"/history");
+  const record = {...file,direction:"上传",rid:"large",name:file.path,offset,state:"待续传"};
+  await history({op:"save",record});
+  assert.deepEqual(await history({op:"list"}),[record]);
+  await assert.rejects(history({op:"save",record:{...record,offset:file.total+1}}),/无效传输记录/);
+  await assert.rejects(history({op:"save",record:{...record,direction:"下载"}}),/无效传输记录/);
+  assert.equal((await send(offset-1,"a")).status,409);
+  assert.equal((await send(offset,"ab")).status,409);
+  assert.deepEqual(await (await send(offset,"a")).json(),{offset:file.total});
+  const large = await open(join(browseHome,file.path));
+  try {
+    assert.equal((await large.stat()).size,file.total);
+    const tail = await large.read(Buffer.alloc(1),0,1,offset);
+    assert.equal(tail.buffer.toString(),"a");
+  } finally {
+    await large.close();
+  }
+  await assert.rejects(request({op:"range",path:file.path,offset}),/文件大小或偏移超限/);
   await request({op:"mkdir",path:"docs"});
   const path="docs/note";
   await request({op:"upload",path,data:"YQ=="});

@@ -31,8 +31,9 @@ def execute(op):
     if op["op"] == "list":
         return [dict(row) for row in db.execute("SELECT * FROM transfers ORDER BY updated DESC")]
     row = op["record"]
+    limit = 2**63 - 1 if row["direction"] == "上传" else 10 * 1024**3
     if (op["op"] != "save" or row["direction"] not in ("上传", "下载")
-            or not 0 <= row["offset"] <= row["total"] <= 10 * 1024**3
+            or not 0 <= row["offset"] <= row["total"] <= limit
             or row["state"] not in ("传输中", "已完成", "待续传")):
         raise ValueError("无效传输记录")
     db.execute("""INSERT INTO transfers VALUES(:rid,:direction,:path,:name,:total,:offset,:state,:id,:updated)

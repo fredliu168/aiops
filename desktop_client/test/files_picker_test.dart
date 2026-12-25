@@ -69,6 +69,28 @@ _UploadPicker _installPicker({Uri? folder}) {
 
 class _Network extends HttpOverrides {}
 
+// 模拟一个超过旧上限的大文件，首块读完后截断，无需在磁盘创建真实大文件。
+class _TruncatedFile extends Fake implements File, RandomAccessFile {
+  static const size = 10 * 1024 * 1024 * 1024 + 1;
+  final reads = <int>[];
+  bool closed = false;
+
+  @override
+  Uri get uri => Uri.file('large.bin');
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) async => this;
+  @override
+  Future<int> length() async => size;
+  @override
+  Future<Uint8List> read(int count) async {
+    reads.add(count);
+    return Uint8List(reads.length == 1 ? count : 0);
+  }
+
+  @override
+  Future<void> close() async => closed = true;
+}
+
 class _TransferApi extends ServerApi {
   _TransferApi(int port)
     : super(
@@ -150,6 +172,32 @@ class _TransferApi extends ServerApi {
 }
 
 void main() {
+  testWidgets('超过 10 GiB 仍按块校验并报告进度，源文件截断时停止上传', (tester) async {
+    final api = CrossWindowApi();
+    await boot(tester, api);
+    final dynamic panel = tester.state(
+      find.byWidgetPredicate((w) => w.runtimeType.toString() == '_FilesPanel'),
+    );
+    final file = _TruncatedFile();
+    await IOOverrides.runZoned(
+      () => expectLater(
+        panel.upload('large.bin', ''),
+        throwsA(
+          isA<StateError>().having((e) => e.message, 'message', '源文件已更改'),
+        ),
+      ),
+      createFile: (_) => file,
+      fseGetType: (_, _) async => FileSystemEntityType.file,
+    );
+    const chunk = 4 * 1024 * 1024;
+    expect(file.reads, [chunk, chunk]);
+    expect(file.closed, isTrue);
+    expect(panel.activity, startsWith('校验 large.bin'));
+    expect(panel.progress, chunk / _TruncatedFile.size);
+    expect(api.calls.where((op) => op['op'] == 'transfer'), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('工具栏上传多文件，分块下载同名文件时保留本地原件', (tester) async {
     final root = Directory.systemTemp.createTempSync('xx-transfer-');
     final cache = Directory('${root.path}/cache')..createSync();
@@ -199,6 +247,11 @@ void main() {
     expect(api.remote['empty.txt'], isEmpty);
     expect(api.offsets['upload/empty.txt'], [0]);
     expect(api.offsets['upload/$name'], [0, chunk]);
+    // 旧客户端的续传 ID 为 SHA256(各块十六进制摘要的拼接)，空文件也须兼容。
+    expect(api.tokens.values.map((file) => file['id']), [
+      '619417c3be044d68d176e73c721c445148b3caf203da9b10fe01cf0bc69836ba',
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    ]);
     await tester.tap(find.text(name));
     await tester.pumpAndSettle();
     await transfer('下载所选', copy.existsSync);

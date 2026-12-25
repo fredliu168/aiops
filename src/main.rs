@@ -69,6 +69,9 @@ mod video;
 
 #[cfg(unix)]
 const MAX_TOTAL: u64 = 10 * 1024 * 1024 * 1024;
+// Uploads use signed 64-bit file offsets on the desktop and in the legacy journal.
+#[cfg(unix)]
+const MAX_UPLOAD: u64 = i64::MAX as u64;
 #[cfg(unix)]
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
 /// A single command session is killed after this long.
@@ -299,10 +302,14 @@ async fn journal(db: &sqlx::SqlitePool, plain: &[u8]) -> io::Result<Value> {
             Ok(Value::Array(records))
         }
         Request::Save { record } => {
+            let limit = match record.direction.as_str() {
+                "上传" => MAX_UPLOAD,
+                "下载" => MAX_TOTAL,
+                _ => return Err(io::Error::other("无效传输记录")),
+            };
             if record.rid.is_empty()
                 || record.offset > record.total
-                || record.total > 10 * 1024_u64.pow(3)
-                || !matches!(record.direction.as_str(), "上传" | "下载")
+                || record.total > limit
                 || !matches!(record.state.as_str(), "传输中" | "已完成" | "待续传")
             {
                 return Err(io::Error::other("无效传输记录"));
@@ -529,7 +536,7 @@ fn write_part(
 ) -> io::Result<u64> {
     use sha2::Digest;
     use std::io::{Seek, SeekFrom};
-    if *total > MAX_TOTAL || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if *total > MAX_UPLOAD || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(io::Error::other("文件超限或任务标识无效"));
     }
     static LOCK: Mutex<()> = Mutex::new(());
@@ -555,20 +562,19 @@ fn write_part(
             .truncate(false),
     )?;
     let pos = f.metadata()?.len();
-    let mut next = pos;
-    if let Some(data) = data {
-        let bytes = data;
-        if pos != *offset || bytes.len() > FILE_LIMIT || pos + bytes.len() as u64 > *total {
-            return Err(io::Error::other("请重新查询续传位置"));
-        }
-        f.seek(SeekFrom::Start(pos))?;
-        f.write_all(bytes)?;
-        f.sync_data()?;
-        next += bytes.len() as u64;
-        if next == *total {
-            dir.hard_link(&tmp, &dir, name)?;
-            dir.remove_file(&tmp)?;
-        }
+    let Some(data) = data else {
+        return Ok(pos);
+    };
+    let next = pos
+        .checked_add(data.len() as u64)
+        .filter(|&end| end <= *total && pos == *offset && data.len() <= FILE_LIMIT)
+        .ok_or_else(|| io::Error::other("请重新查询续传位置"))?;
+    f.seek(SeekFrom::Start(pos))?;
+    f.write_all(data)?;
+    f.sync_data()?;
+    if next == *total {
+        dir.hard_link(&tmp, &dir, name)?;
+        dir.remove_file(&tmp)?;
     }
     Ok(next)
 }

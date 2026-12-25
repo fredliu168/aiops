@@ -1170,18 +1170,26 @@ class _FilesPanelState extends State<_FilesPanel>
     final handle = await File(local).open();
     try {
       final total = await handle.length();
-      if (total > 10 * 1024 * 1024 * 1024) throw StateError('文件超过 10 GiB');
-      final hashes = StringBuffer();
-      status('校验 $name');
-      for (var n = 0; n < total; n += chunk) {
-        check();
-        hashes.write(sha256.convert(await handle.read(min(chunk, total - n))));
+      // 续传 ID 仍按每块 SHA-256 的十六进制文本依次计算，避免保留所有块的摘要。
+      Stream<List<int>> blockHashes() async* {
+        final timer = Stopwatch()..start();
+        transferStatus('校验 $name', 0, total, 0, timer);
+        for (var n = 0; n < total; n += chunk) {
+          check();
+          final length = min(chunk, total - n);
+          final bytes = await handle.read(length);
+          if (bytes.length != length) throw StateError('源文件已更改');
+          yield sha256.convert(bytes).toString().codeUnits;
+          transferStatus('校验 $name', n + length, total, 0, timer);
+        }
       }
+
+      final id = await sha256.bind(blockHashes()).single;
       final op = {
         'direction': 'upload',
         'path': target,
         'total': total,
-        'id': sha256.convert(utf8.encode(hashes.toString())).toString(),
+        'id': id.toString(),
       };
       if (previous != null && previous['id'] != op['id']) {
         throw StateError('文件内容与原任务不同');
@@ -2187,7 +2195,9 @@ class _FilesPanelState extends State<_FilesPanel>
 
   Widget _transferDetails(FileTransferTask task, bool compact) {
     final label = Text(
-      task.label,
+      task.direction == '上传' && !task.finished && task.detail.isNotEmpty
+          ? task.detail
+          : task.label,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
