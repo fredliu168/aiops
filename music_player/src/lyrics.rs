@@ -7,11 +7,35 @@ use std::{fs, io::Read, path::Path};
 
 pub const MAX_BYTES: usize = 1024 * 1024;
 const MAX_LINES: usize = 10_000;
+const MAX_WORDS: usize = 50_000;
+
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct Word {
+    pub text: String,
+    /// 相对于整首歌曲的秒数。增强 LRC 可能省略最后一个词的结束时间。
+    pub start: f64,
+    pub end: Option<f64>,
+}
 
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct Line {
     pub time: Option<f64>,
     pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Word>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub beats: Vec<f64>,
+}
+
+impl Line {
+    fn shift(&mut self, delta: f64) {
+        let adjust = |t: f64| (t + delta).max(0.0);
+        self.time = self.time.map(adjust);
+        for word in &mut self.words {
+            word.start = adjust(word.start);
+            word.end = word.end.map(adjust);
+        }
+    }
 }
 
 /// 只有音频路径时使用。已有曲目信息时可直接调用 sidecar，避免重复读取标签。
@@ -49,7 +73,11 @@ pub(crate) fn lrc_stem(name: &str) -> Option<&str> {
         return None;
     }
     let (stem, ext) = name.rsplit_once('.')?;
-    (!stem.trim().is_empty() && ext.eq_ignore_ascii_case("lrc")).then_some(stem)
+    (!stem.trim().is_empty()
+        && ["lrc", "elrc", "yrc"]
+            .iter()
+            .any(|allowed| ext.eq_ignore_ascii_case(allowed)))
+    .then_some(stem)
 }
 
 /// 本地和远程均只匹配实际列出的文件名，不用标签拼接路径。
@@ -66,7 +94,7 @@ pub fn best_sidecar<'a>(
     let artist_first = format!("{artist}-{title}");
     let title_first = format!("{title}-{artist}");
     let mut best = None;
-    let mut priority = 0;
+    let mut priority = (0, false);
     for name in candidates {
         let Some(raw) = lrc_stem(name) else { continue };
         if raw == audio && name.ends_with(".lrc") {
@@ -84,6 +112,12 @@ pub fn best_sidecar<'a>(
         } else {
             continue;
         };
+        let rank = (
+            rank,
+            Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc")),
+        );
         if rank > priority {
             priority = rank;
             best = Some(name);
@@ -197,6 +231,96 @@ fn timestamp(tag: &str) -> Option<f64> {
     Some(minutes as f64 * 60.0 + seconds as f64 + millis as f64 / 1000.0)
 }
 
+// 只在有限范围内查找闭合符，避免一长串未闭合的标签反复扫描整行。
+fn tags(text: &str, left: char, right: u8) -> impl Iterator<Item = (usize, usize, &str)> {
+    text.match_indices(left).filter_map(move |(at, _)| {
+        let begin = at + left.len_utf8();
+        let len = text.as_bytes()[begin..]
+            .iter()
+            .take(36)
+            .position(|&b| b == right)?;
+        Some((at, begin + len + 1, &text[begin..begin + len]))
+    })
+}
+
+fn enhanced_words(text: &str, mut start: f64) -> Option<Vec<Word>> {
+    let mut words = Vec::new();
+    let mut from = 0;
+    for (at, after, tag) in tags(text, '<', b'>') {
+        let Some(time) = timestamp(tag) else { continue };
+        // 首个词可以直接使用行时间，行尾的时间标记只用于结束最后一个词。
+        if at > from {
+            words.push(Word {
+                text: text[from..at].into(),
+                start,
+                end: Some(time),
+            });
+        }
+        start = time;
+        from = after;
+    }
+    if from == 0 {
+        return None;
+    }
+    if from < text.len() {
+        words.push(Word {
+            text: text[from..].into(),
+            start,
+            end: None,
+        });
+    }
+    Some(words)
+}
+
+fn milliseconds(tag: &str) -> Option<(f64, f64)> {
+    let (start, length) = tag.split_once(',')?;
+    let start = start.parse::<u32>().ok()?;
+    let end = start.checked_add(length.parse::<u32>().ok()?)?;
+    Some((start as f64 / 1000., end as f64 / 1000.))
+}
+
+/// 仅处理明文。时间在词前时为 (起始毫秒,时长,标记)，在词后时为 (起始毫秒,时长)。
+fn millisecond_words(text: &str) -> Option<Vec<Word>> {
+    let prefix = text.starts_with('(');
+    let mut marks = tags(text, '(', b')')
+        .filter_map(|(at, after, tag)| {
+            let pair = if prefix {
+                let (pair, flag) = tag.rsplit_once(',')?;
+                flag.parse::<u32>().ok()?;
+                pair
+            } else {
+                tag
+            };
+            Some((at, after, milliseconds(pair)?))
+        })
+        .peekable();
+    let mut words = Vec::new();
+    let mut from = 0;
+    while let Some((at, after, (start, end))) = marks.next() {
+        let word = if prefix {
+            if words.is_empty() && at != 0 {
+                return None;
+            }
+            &text[after..marks.peek().map_or(text.len(), |m| m.0)]
+        } else {
+            &text[from..at]
+        };
+        if word.is_empty() {
+            return None;
+        }
+        words.push(Word {
+            text: word.into(),
+            start,
+            end: Some(end),
+        });
+        from = after;
+    }
+    if words.is_empty() || (!prefix && from != text.len()) {
+        return None;
+    }
+    Some(words)
+}
+
 pub fn parse(input: &str) -> Vec<Line> {
     if input.len() > MAX_BYTES || input.contains('\0') {
         return vec![];
@@ -205,15 +329,25 @@ pub fn parse(input: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut offset = 0;
     let mut remaining = MAX_BYTES;
+    let mut remaining_words = MAX_WORDS;
     let mut times = Vec::new();
     for mut text in input.lines().map(str::trim) {
         times.clear();
+        let mut words = None;
         while let Some((tag, rest)) = text.strip_prefix('[').and_then(|s| s.split_once(']')) {
             if let Some(time) = timestamp(tag) {
                 if times.len() == MAX_LINES {
                     return vec![];
                 }
                 times.push(Some(time));
+            } else if times.is_empty()
+                && let Some((start, _)) = milliseconds(tag)
+                && let Some(parsed) = millisecond_words(rest.trim_start())
+            {
+                times.push(Some(start));
+                words = Some(parsed);
+                text = rest.trim_start();
+                break;
             } else if let Some((key, value)) = tag.split_once(':')
                 && key.bytes().all(|b| b.is_ascii_alphabetic())
             {
@@ -229,24 +363,63 @@ pub fn parse(input: &str) -> Vec<Line> {
             continue;
         }
         if times.is_empty() {
-            times.push(None);
+            times.push(
+                text.strip_prefix('<')
+                    .and_then(|s| s.split_once('>'))
+                    .and_then(|(tag, _)| timestamp(tag)),
+            );
         }
         // 一行可以有多个时间标签，展开后也要限制文本总量。
         if lines.len() + times.len() > MAX_LINES || text.len() > remaining / times.len() {
             return vec![];
         }
         remaining -= text.len() * times.len();
-        lines.extend(times.iter().map(|&time| Line {
-            time,
-            text: text.to_owned(),
-        }));
+        let base = times[0];
+        let words = words.or_else(|| base.and_then(|t| enhanced_words(text, t)));
+        let clean = match &words {
+            Some(words) => words.iter().map(|w| w.text.as_str()).collect::<String>(),
+            None => text.to_owned(),
+        };
+        if clean.trim().is_empty() {
+            continue;
+        }
+        let mut words = words.unwrap_or_default();
+        // 时间倒退时保留可读的行文本，让界面按普通逐行歌词处理。
+        if words.iter().any(|w| w.end.is_some_and(|end| end < w.start))
+            || words.windows(2).any(|pair| pair[0].start > pair[1].start)
+            || words.first().is_some_and(|w| Some(w.start) < base)
+        {
+            words.clear();
+        }
+        if words.len() > remaining_words / times.len() {
+            return vec![];
+        }
+        remaining_words -= words.len() * times.len();
+        let first = lines.len();
+        lines.push(Line {
+            time: base,
+            text: clean,
+            words,
+            beats: Vec::new(),
+        });
+        // 多个行标签共用一句歌词，逐词时间跟随行时间一起平移。
+        if let Some(base) = base {
+            for &time in times[1..].iter().flatten() {
+                let mut line = lines[first].clone();
+                line.shift(time - base);
+                line.time = Some(time);
+                lines.push(line);
+            }
+        }
     }
     if lines.iter().any(|line| line.time.is_some()) {
         lines.retain(|line| line.time.is_some());
         lines.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
         // LRC 的正偏移量表示提前显示，单位是毫秒。标签也可能在文件末尾。
-        for line in &mut lines {
-            line.time = line.time.map(|t| (t - offset as f64 / 1000.0).max(0.0));
+        if offset != 0 {
+            for line in &mut lines {
+                line.shift(-(offset as f64) / 1000.0);
+            }
         }
     }
     lines
@@ -376,6 +549,86 @@ mod tests {
             ]
         );
         assert_eq!(parse("[offset:-500]\n[00:01:25]测试")[0].time, Some(1.75));
+    }
+
+    #[test]
+    fn enhanced_lrc_preserves_spacing_and_shifts_repeated_words() {
+        let lines = parse(
+            "[00:01.00][00:08.00]<00:01.25>甲<00:01.50> hello <00:02>乙<00:02.75>\n[offset:+250]",
+        );
+        assert_eq!(lines.len(), 2);
+        for (line, start) in lines.iter().zip([1., 8.]) {
+            assert_eq!(line.time, Some(start - 0.25));
+            assert_eq!(line.text, "甲 hello 乙");
+            let parts: Vec<_> = line
+                .words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start, w.end))
+                .collect();
+            assert_eq!(
+                parts,
+                [
+                    ("甲", start, Some(start + 0.25)),
+                    (" hello ", start + 0.25, Some(start + 0.75)),
+                    ("乙", start + 0.75, Some(start + 1.5)),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn optional_first_and_final_markers_and_mixed_sources() {
+        let lines = parse(
+            "[00:00.1]甲<00:00.5>乙\n<00:02.115>丙<00:02.5>\n[00:03]普通行 <b>\n[offset:+200]",
+        );
+        assert_eq!(lines[0].words[0].start, 0.);
+        assert_eq!(lines[0].words[0].end, Some(0.3));
+        assert_eq!(lines[0].words[1].end, None);
+        assert!((lines[1].words[0].start - 1.915).abs() < 1e-6);
+        assert_eq!(lines[1].words[0].text, "丙");
+        let plain = serde_json::to_value(&lines[2]).unwrap();
+        assert_eq!(plain["text"], "普通行 <b>");
+        assert!(plain.get("words").is_none() && plain.get("beats").is_none());
+        assert_eq!(parse("纯文本")[0].text, "纯文本");
+    }
+
+    #[test]
+    fn millisecond_tags_before_and_after_words_keep_silent_gaps() {
+        for text in [
+            "[1000,1000](1000,250,0)甲(1500,500,0)乙",
+            "[1000,1000]甲(1000,250)乙(1500,500)",
+        ] {
+            let line = &parse(text)[0];
+            assert_eq!(line.time, Some(1.));
+            assert_eq!(line.text, "甲乙");
+            assert_eq!(line.words.len(), 2);
+            assert_eq!(line.words[0].end, Some(1.25));
+            assert_eq!(line.words[1].start, 1.5);
+            assert_eq!(line.words[1].end, Some(2.));
+        }
+    }
+
+    #[test]
+    fn invalid_timing_keeps_readable_text_and_caps_expansion() {
+        let line = &parse("[00:01]甲<00:02>乙<00:01.5>")[0];
+        assert_eq!(line.text, "甲乙");
+        assert!(line.words.is_empty());
+        assert!(parse("[00:00]<00:01><00:02>").is_empty());
+        let raw = "[00:01]".repeat(MAX_LINES) + &"<00:01>甲".repeat(6);
+        assert!(parse(&raw).is_empty());
+        assert!(milliseconds("4294967295,1").is_none());
+    }
+
+    #[test]
+    fn plain_text_lyric_extensions_keep_existing_lrc_priority() {
+        let song = track(Path::new("01.flac"));
+        let yrc = "01.yrc";
+        let elrc = "01.ELRC";
+        let lrc = "01.LRC";
+        assert_eq!(best_sidecar(&song, [elrc]), Some(elrc));
+        assert_eq!(best_sidecar(&song, [yrc]), Some(yrc));
+        assert_eq!(best_sidecar(&song, [yrc, lrc, elrc]), Some(lrc));
+        assert_eq!(best_sidecar(&song, ["01.bin", "01.yrc.mp3"]), None);
     }
 
     #[test]

@@ -34,6 +34,7 @@ fn page() -> String {
         .replace("<!--TONEARM-->", include_str!("../ui/tonearm.svg"))
         .replace("<!--ICONS-->", include_str!("../ui/tabler.svg"))
         .replace("/*APP*/", include_str!("../ui/app.js"))
+        .replace("/*KARAOKE*/", include_str!("../ui/karaoke.js"))
         .replace(
             "{{logo}}",
             &STANDARD.encode(include_bytes!("../ui/logo.png")),
@@ -279,7 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         && let Some(path) = rfd::FileDialog::new()
                             .set_parent(&window)
                             .set_title("关联歌词")
-                            .add_filter("LRC 歌词", &["lrc"])
+                            .add_filter("歌词", &["lrc", "elrc", "yrc"])
                             .pick_file()
                     {
                         let _ = player.send(Input::LinkLyrics(id, path));

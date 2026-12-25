@@ -704,7 +704,7 @@ dialog {
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 26px;
+  gap: 18px;
   color: var(--faded);
   font-size: 13px;
   padding: 13px 0 0;
@@ -1054,4 +1054,43 @@ p.loading {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* 当前字按演唱进度从左至右点亮，颜色沿用各播放器的当前行主题。 */
+.karaoke {
+  display: block;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  .karaoke > span {
+    background: linear-gradient(to right, currentColor var(--lit, 0%), var(--unlit, var(--faded)) 0);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+}
+#recordLines .karaoke {
+  --unlit: var(--lyric-ink, #594639);
+}
+#lyricMode {
+  border: 1px solid currentColor;
+  padding: 0.14em 0.55em;
+  border-radius: 1em;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--faded);
+  flex: none;
+}
+#lyricMode:hover {
+  color: var(--active);
+}
+.record-credit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.record-credit #lyricMode {
+  margin-top: 0.46em;
 }

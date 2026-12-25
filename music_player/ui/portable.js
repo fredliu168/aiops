@@ -214,8 +214,9 @@ function createPortable() {
     display.hidden = !name;
     $("podNow").hidden = !!name;
     $("podHeading").textContent =
-      { main: "主菜单", queue: "播放队列", all: "全部歌曲", liked: "我喜欢", options: "播放设置" }[name] ||
-      "正在播放";
+      { main: "主菜单", queue: "播放队列", all: "全部歌曲", liked: "我喜欢", options: "播放设置" }[
+        name
+      ] || "正在播放";
     if (name) renderMenu();
     else {
       items = [];
@@ -233,9 +234,10 @@ function createPortable() {
       items = [
         "随机播放　" + (lib.queue.shuffle ? "开" : "关"),
         "循环播放　" + ["关", "列表", "单曲"][lib.queue.repeat],
+        "同步歌词　" + (lib.lyrics_by_line ? "逐行" : "逐字"),
         lib.dark ? "切换到浅色" : "切换到深色",
         favorites.has(songId) ? "取消喜欢" : "加入我喜欢",
-        "关联 LRC 歌词",
+        "关联歌词文件",
         "恢复自动匹配歌词",
       ];
     else items = page === "queue" ? lib.queue.ids : page === "liked" ? lib.favorites : lib.songs;
@@ -263,11 +265,19 @@ function createPortable() {
       return showMenu(["", "queue", "all", "liked", "options"][selection]);
     }
     if (page === "options") {
-      if (selection >= 3 && !songId) return toast("请先选择歌曲");
-      send(["shuffle", "repeat", "dark", "favorite", "linkLyrics", "unlinkLyrics"][selection], {
-        id: songId,
-      });
-      if (selection >= 4 || selection === 2) showMenu("");
+      const action = [
+        "shuffle",
+        "repeat",
+        "lyricMode",
+        "dark",
+        "favorite",
+        "linkLyrics",
+        "unlinkLyrics",
+      ][selection];
+      if (["favorite", "linkLyrics", "unlinkLyrics"].includes(action) && !songId)
+        return toast("请先选择歌曲");
+      send(action, { id: songId });
+      if (["dark", "linkLyrics", "unlinkLyrics"].includes(action)) showMenu("");
       return;
     }
     if (page === "queue") play(items[selection]);

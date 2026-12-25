@@ -149,7 +149,7 @@ impl AssetFolder {
         let artist_album = pair(artist, &album);
         let lookup = |index: &Index, keys: &[&str]| {
             let mut best = None;
-            let mut score = 0;
+            let mut score = (0, false);
             let mut ambiguous = false;
             for path in keys
                 .iter()
@@ -164,7 +164,13 @@ impl AssetFolder {
                     by_artist |= dir == artist || dir == artist_album;
                     by_album |= dir == album || dir == artist_album;
                 }
-                let rank = u8::from(by_artist) + u8::from(by_album);
+                let rank = (
+                    u8::from(by_artist) + u8::from(by_album),
+                    !cover
+                        && path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc")),
+                );
                 if best.is_none() || rank > score {
                     best = Some(path);
                     score = rank;
@@ -240,6 +246,18 @@ mod tests {
         assert_eq!((index.lyric_count(), index.cover_count()), (0, 0));
         assert_eq!(AssetFolder::scan(dir, &|| true).unwrap_err(), "已取消");
         assert!(AssetFolder::scan(&dir.join("01.txt"), &|| false).is_err());
+    }
+
+    #[test]
+    fn lyric_variants_prefer_existing_lrc_and_support_inline_times() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        fs::write(dir.join("01.elrc"), "[00:01]甲<00:01.20>乙").unwrap();
+        let index = AssetFolder::scan(dir, &|| false).unwrap();
+        assert_eq!(index.lyrics(&song())[0].words[1].start, 1.2);
+        fs::write(dir.join("01.lrc"), "[00:02]原始").unwrap();
+        let index = AssetFolder::scan(dir, &|| false).unwrap();
+        assert_eq!(index.lyrics(&song())[0].text, "原始");
     }
 
     #[test]

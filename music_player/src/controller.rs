@@ -349,6 +349,10 @@ impl Controller {
                 }
                 self.snapshot();
             }
+            "lyricMode" => {
+                self.library.lyrics_by_line = !self.library.lyrics_by_line;
+                self.changed();
+            }
             "onlineLyrics" => {
                 self.library.online_lyrics = cmd["enabled"].as_bool().ok_or("歌词设置无效")?;
                 self.lyrics = None;
@@ -828,7 +832,7 @@ impl Controller {
             }
             Work::LinkLyrics(id, bytes) => {
                 let result = self.lyric_store(id).and_then(|store| {
-                    let data = bytes.ok_or("无法读取歌词，请选择不超过 1 MiB 的 LRC 文件")?;
+                    let data = bytes.ok_or("无法读取歌词，请选择不超过 1 MiB 的歌词文件")?;
                     store.link(&data)
                 });
                 if let Err(err) = result {
@@ -1122,6 +1126,30 @@ mod tests {
         let lyrics = session.event("lyrics");
         assert_eq!(lyrics["source"], "local");
         assert_eq!(lyrics["lines"][0]["time"], 3.0);
+        session.close();
+    }
+
+    #[test]
+    fn lyric_mode_and_inline_times_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        let file = dir.path().join("逐字.elrc");
+        fs::write(&file, "[00:01]<00:01>甲<00:01.25>乙<00:02>").unwrap();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(session.event("library")["data"]["lyrics_by_line"], false);
+        session.cmd(json!({"cmd":"lyricMode"}));
+        assert_eq!(session.event("library")["data"]["lyrics_by_line"], true);
+        session.tx.send(Input::LinkLyrics(1, file)).unwrap();
+        assert_eq!(session.event("lyrics")["lines"][0]["text"], "甲乙");
+        session.close();
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(session.event("library")["data"]["lyrics_by_line"], true);
+        session.cmd(json!({"cmd":"lyrics","id":1}));
+        let words = session.event("lyrics")["lines"][0]["words"].clone();
+        assert_eq!(words[1]["start"], 1.25);
+        assert_eq!(words[1]["end"], 2.0);
         session.close();
     }
 

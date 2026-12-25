@@ -88,6 +88,14 @@ fn read_music_from_aiops() {
     assert!(client.lyrics(&track, &|| false).unwrap().is_empty());
     assert_eq!(client.lyrics(&track, &|| true).unwrap_err(), "已取消");
 
+    let enhanced = root.join("专辑/无声 - 测试.elrc");
+    fs::write(&enhanced, "[00:01]甲<00:01.25>乙<00:01.80>").unwrap();
+    let lines = client.lyrics(&track, &|| false).unwrap();
+    assert_eq!(lines[0].text, "甲乙");
+    assert_eq!(lines[0].words[1].start, 1.25);
+    assert_eq!(lines[0].words[1].end, Some(1.8));
+    fs::remove_file(enhanced).unwrap();
+
     // 超出上限的同名文件不应被下载，也不应阻碍查找其他候选。
     let sidecar = root.join("专辑/无声 - 测试.lrc");
     fs::File::create(&sidecar)

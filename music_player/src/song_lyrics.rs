@@ -101,7 +101,17 @@ pub struct Request {
 
 impl Request {
     pub fn resolve(&self, cancelled: &dyn Fn() -> bool) -> Found {
-        self.find(cancelled, |track| online::lookup(track, cancelled))
+        let mut result = self.find(cancelled, |track| online::lookup(track, cancelled));
+        let audio = match self.song.source {
+            Source::Local => Some(self.song.track.path.as_path()),
+            Source::Remote => self.remote_file.as_deref(),
+            Source::Demo => None,
+        };
+        // 只读本机已有的音频。带词级时间的行始终使用原始时间。
+        if let Some(path) = audio {
+            xingxun_music::lyric_rhythm::estimate(path, &mut result.lines, cancelled);
+        }
+        result
     }
 
     fn find(

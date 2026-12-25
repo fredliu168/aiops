@@ -377,6 +377,7 @@ document.addEventListener("pointerdown", wakePlayer);
 document.addEventListener("keydown", wakePlayer);
 
 function updateStatus(next) {
+  statusAt = performance.now();
   const changed =
     status.playing !== next.playing || status.id !== next.id || status.loading !== next.loading;
   status = next;
@@ -488,7 +489,7 @@ function settings() {
     <input type="checkbox" id="onlineLyrics" role="switch" ${lib.online_lyrics ? "checked" : ""}></label>
     <label class="pref auto-pref"><span>自动联网获取封面<small>缺少封面时，用歌手、歌名和专辑名查询酷狗音乐或 MusicBrainz，不上传音频。</small></span>
     <input type="checkbox" id="onlineCovers" role="switch" ${lib.online_covers ? "checked" : ""}></label>
-    <p>空格键播放或暂停，左右方向键快退或快进 5 秒。点击「词」查看歌词或关联 LRC 文件。</p>`,
+    <p>空格键播放或暂停，左右方向键快退或快进 5 秒。点击「词」切换逐字或逐行显示，也可以关联歌词文件。</p>`,
   );
   renderFolderSettings();
   for (const option of ["onlineLyrics", "onlineCovers"]) {
@@ -547,7 +548,8 @@ function renderFolderSettings() {
     </section>`;
   };
   rows.innerHTML =
-    row("lyrics", "歌词", "file-music", "LRC") + row("covers", "封面", "disc", "JPG · PNG · WebP");
+    row("lyrics", "歌词", "file-music", "LRC · ELRC · YRC") +
+    row("covers", "封面", "disc", "JPG · PNG · WebP");
   $("rescanFolders").disabled = !configured || !!busy;
 }
 let listing, pending;
@@ -638,6 +640,10 @@ modal.onclose = () => {
   modal.innerHTML = "";
   pending = null;
 };
+/*KARAOKE*/
+let statusAt = 0,
+  lyricFrame,
+  lastMode;
 let lines = [],
   activeLine = -1,
   lyricId,
@@ -695,18 +701,58 @@ recordLines.onwheel = $("podLines").onwheel = () => {
 const lyricResize = new ResizeObserver(() => centerLine(false));
 lyricResize.observe(recordLines);
 lyricResize.observe($("podLines"));
+function describeLyricMode(line) {
+  const label = lib.lyrics_by_line
+    ? "逐行"
+    : line?.words?.length
+      ? "逐字同步"
+      : karaoke.usesBeats(line)
+        ? "节奏估算"
+        : "逐字估算";
+  const help = lib.lyrics_by_line ? "切换到逐字点亮" : "切换到逐行高亮";
+  for (const button of all('[data-action="lyricMode"]')) {
+    button.hidden = lines[0]?.time == null;
+    button.textContent = label;
+    button.title = help;
+    button.setAttribute("aria-label", label + "，" + help);
+  }
+}
 function highlight(smooth = true) {
-  if (lyricId !== status.id || !lines.length) return;
+  cancelAnimationFrame(lyricFrame);
+  if (!lib.portable && turntable.hidden && !lyricsOpen()) return;
+  if (lyricId !== status.id || lines[0]?.time == null) return;
+  // Rust 每 250 ms 校正一次播放位置。两个消息之间用单调时钟插值，
+  // 暂停、缓冲或丢失更新时不继续跑，跳转后直接按新进度重画。
+  const elapsed = status.playing && !status.loading ? (performance.now() - statusAt) / 1000 : 0;
+  const time = status.position + Math.min(0.4, elapsed);
+  if (!lib.lyrics_by_line && status.playing && !status.loading && elapsed < 0.4)
+    lyricFrame = requestAnimationFrame(() => highlight());
   let i = activeLine;
-  while (i >= 0 && lines[i].time > status.position) i--;
-  while (i + 1 < lines.length && lines[i + 1].time != null && lines[i + 1].time <= status.position) i++;
-  if (i === activeLine) return;
-  for (const area of [lyricsOpen() && $("lines"), !turntable.hidden && recordLines, lib.portable && $("podLines")]) {
+  while (i >= 0 && lines[i].time > time) i--;
+  while (i + 1 < lines.length && lines[i + 1].time <= time) i++;
+  if (i === activeLine && lastMode === lib.lyrics_by_line) {
+    karaoke.paint(time, reducedMotion.matches);
+    return;
+  }
+  lastMode = lib.lyrics_by_line;
+  const rows = [];
+  for (const area of [
+    lyricsOpen() && $("lines"),
+    !turntable.hidden && recordLines,
+    lib.portable && $("podLines"),
+  ]) {
     if (!area) continue;
     area.children[activeLine]?.classList.remove("on");
-    area.children[i]?.classList.add("on");
+    const row = area.children[i];
+    if (row) {
+      row.classList.add("on");
+      rows.push(row);
+    }
   }
   activeLine = i;
+  describeLyricMode(lines[i] ?? lines[0]);
+  karaoke.mount(rows, lib.lyrics_by_line ? null : lines[i], lines[i + 1]?.time, status.duration);
+  karaoke.paint(time, reducedMotion.matches);
   if (lyricsOpen()) {
     $("lines").children[i]?.scrollIntoView({
       block: "center",
@@ -719,13 +765,16 @@ function highlight(smooth = true) {
 const lyricSources = {
   manual: "手动关联",
   folder: "指定文件夹",
-  local: "本地 LRC",
-  remote: "AIOps LRC",
+  local: "本地文件",
+  remote: "AIOps 文件",
   embedded: "内嵌歌词",
   online: "LRCLIB",
 };
 function findingLyrics(id) {
   if (id !== lyricId) return;
+  cancelAnimationFrame(lyricFrame);
+  karaoke.clear();
+  $("lyricMode").hidden = true;
   lines = [];
   activeLine = -1;
   clearTimeout(followTimer);
@@ -744,6 +793,8 @@ function findingLyrics(id) {
 function showLyrics(msg) {
   if (msg.id !== lyricId || msg.id !== lib.queue.current) return;
   if (!lib.portable && turntable.hidden && !lyricsOpen()) return;
+  cancelAnimationFrame(lyricFrame);
+  karaoke.clear();
   lines = msg.lines;
   const demo = byId.get(lyricId)?.source === "demo";
   const manual = msg.source === "manual";
@@ -762,7 +813,7 @@ function showLyrics(msg) {
   if (lib.portable) pod.lyrics(lines.length ? content : "", timed);
   if (lyricsOpen()) {
     $("lyricSource").textContent = lines.length
-      ? `${lyricSources[msg.source]} · ${msg.message || (timed ? "逐行同步" : "纯文本")}`
+      ? `${lyricSources[msg.source]} · ${msg.message || (timed ? "同步歌词" : "纯文本")}`
       : "";
     const actions = $("lyricActions");
     actions.hidden = false;
@@ -774,7 +825,8 @@ function showLyrics(msg) {
           ? ""
           : '<button data-action="refreshLyrics">重新匹配</button>'
     }
-    <button data-action="linkLyrics">${manual ? "更换" : "关联"} LRC</button>`;
+    <button data-action="linkLyrics">${manual ? "更换" : "关联"}歌词</button>
+    ${timed ? '<button data-action="lyricMode"></button>' : ""}`;
     $("lines").innerHTML = content;
   }
   if (!turntable.hidden) {
@@ -783,12 +835,13 @@ function showLyrics(msg) {
     if (!lines.length && !status.loading) {
       recordLines.firstElementChild.insertAdjacentHTML(
         "beforeend",
-        '<button class="pill" data-action="linkLyrics">关联 LRC</button>',
+        '<button class="pill" data-action="linkLyrics">关联歌词</button>',
       );
     }
     recordLines.scrollTop = 0;
   }
   activeLine = -1;
+  describeLyricMode(lines[0]);
   highlight(false);
 }
 
@@ -1046,7 +1099,8 @@ window.receive = (msg) => {
     case "library": {
       const retryLyrics =
         (lib?.portable || !turntable.hidden) &&
-        lyricId != null && lyricId === msg.data.queue.current &&
+        lyricId != null &&
+        lyricId === msg.data.queue.current &&
         ((folderStatus.lyrics?.busy && !msg.folders.lyrics?.busy) ||
           lib.online_lyrics !== msg.data.online_lyrics);
       if (coverRevision !== msg.coverRevision) {
@@ -1066,6 +1120,10 @@ window.receive = (msg) => {
       lib = msg.data;
       connected = msg.connected;
       render();
+      if (lastMode !== lib.lyrics_by_line && lines.length) {
+        describeLyricMode(lines[activeLine] ?? lines[0]);
+        highlight(false);
+      }
       if (retryLyrics && !lyricsOpen()) requestLyrics(lyricId);
       renderFolderSettings();
       break;
