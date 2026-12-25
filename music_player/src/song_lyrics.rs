@@ -5,8 +5,10 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use xingxun_music::{
+    asset_folder::AssetFolder,
     library::{Song, Source},
     lyrics::{self, Line},
     media::Track,
@@ -91,6 +93,7 @@ impl Found {
 pub struct Request {
     pub song: Song,
     pub store: Option<Store>,
+    pub preferred: Option<Arc<AssetFolder>>,
     pub remote_file: Option<PathBuf>,
     pub client: Option<Client>,
     pub online: bool,
@@ -112,6 +115,12 @@ impl Request {
             let lines = store.read(true);
             if !lines.is_empty() {
                 return Found::new("manual", lines);
+            }
+        }
+        if let Some(folder) = &self.preferred {
+            let lines = folder.lyrics(track);
+            if !lines.is_empty() {
+                return Found::new("folder", lines);
             }
         }
         let mut warning = None;
@@ -204,6 +213,7 @@ mod tests {
         Request {
             store: Store::new(&dir.join("library.json"), &song),
             song,
+            preferred: None,
             remote_file: None,
             client: None,
             online: false,
@@ -212,6 +222,56 @@ mod tests {
 
     fn offline(req: &Request) -> Found {
         req.find(&|| false, |_| panic!("不应该发起联网查询"))
+    }
+
+    fn scan(dir: &Path) -> Arc<AssetFolder> {
+        Arc::new(AssetFolder::scan(dir, &|| false).unwrap())
+    }
+
+    #[test]
+    fn manual_then_preferred_folder_then_local_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let mut req = request(dir.path());
+        fs::write(dir.path().join("录音.lrc"), "同目录占位").unwrap();
+        fs::write(folder.path().join("录音.lrc"), "[00:01]指定目录占位").unwrap();
+        req.preferred = Some(scan(folder.path()));
+        let store = req.store.as_ref().unwrap();
+        store.link("手动占位".as_bytes()).unwrap();
+        assert_eq!(offline(&req).source, "manual");
+        store.unlink().unwrap();
+        let found = offline(&req);
+        assert_eq!(found.source, "folder");
+        assert_eq!(found.lines[0].text, "指定目录占位");
+        assert!(!store.manual.exists() && !store.online.exists());
+
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join("无关.lrc"), "无关占位").unwrap();
+        req.preferred = Some(scan(other.path()));
+        assert_eq!(offline(&req).source, "local");
+    }
+
+    #[test]
+    fn preferred_folder_beats_remote_song_cache_without_overwriting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let mut req = request(dir.path());
+        req.online = true;
+        req.song.source = Source::Remote;
+        req.song.track.path = "专辑/录音.mp3".into();
+        req.song.server = "https://one.example".into();
+        req.store = Store::new(&dir.path().join("library.json"), &req.song);
+        let store = req.store.as_ref().unwrap();
+        Store::write(&store.online, "历史缓存".as_bytes()).unwrap();
+        req.preferred = Some(scan(folder.path()));
+        assert_eq!(offline(&req).source, "online");
+        fs::write(folder.path().join("录音.lrc"), "远程曲目占位").unwrap();
+        req.preferred = Some(scan(folder.path()));
+        let found = offline(&req);
+        assert_eq!(found.source, "folder");
+        assert_eq!(found.lines[0].text, "远程曲目占位");
+        assert_eq!(fs::read_to_string(&store.online).unwrap(), "历史缓存");
+        assert!(!store.manual.exists());
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub fn load(audio: &Path) -> Vec<Line> {
     }
 }
 
-fn normalize(name: &str) -> String {
+pub(crate) fn normalize(name: &str) -> String {
     name.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

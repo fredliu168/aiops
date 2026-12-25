@@ -820,6 +820,52 @@ dialog form input:focus {
 .crumb button {
   font-size: 14px;
 }
+.folder-row {
+  padding: 19px 0 16px;
+  border-bottom: 1px solid var(--edge);
+}
+.folder-row .line {
+  gap: 10px;
+}
+.folder-row .line + .line {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.folder-row svg {
+  color: var(--active);
+  width: 19px;
+  height: 19px;
+}
+.folder-row b {
+  font-weight: 560;
+}
+.folder-row small,
+.folder-tip {
+  font-size: 13px;
+}
+.folder-warning {
+  color: #d57c19;
+}
+.folder-path {
+  flex: 1;
+  min-width: 0;
+  color: var(--faded);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.folder-row .pill {
+  height: 30px;
+  font-size: 13px;
+}
+.folder-tip {
+  margin-top: 14px;
+}
+.back-settings {
+  margin-right: auto;
+  gap: 2px;
+}
 .auto-pref {
   cursor: pointer;
   gap: 22px;

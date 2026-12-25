@@ -306,19 +306,20 @@ pub fn local_cover(track: &Track) -> Option<String> {
         entry.file_name().into_string().ok()
     });
     // 只打开目录中实际存在的普通文件，不用标签内容拼接路径。
-    directory_covers(track, names).find_map(|name| {
-        let path = parent.join(name);
-        let metadata = path.symlink_metadata().ok()?;
-        if !metadata.is_file() || metadata.len() > MAX_COVER_BYTES {
-            return None;
-        }
-        let file = File::open(path).ok()?;
-        let mut bytes = Vec::new();
-        file.take(MAX_COVER_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        thumbnail(&bytes)
-    })
+    directory_covers(track, names).find_map(|name| read_cover(&parent.join(name)))
+}
+
+pub fn read_cover(path: &Path) -> Option<String> {
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_COVER_BYTES {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_COVER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    thumbnail(&bytes)
 }
 
 pub fn thumbnail(bytes: &[u8]) -> Option<String> {

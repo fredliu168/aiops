@@ -1,11 +1,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod controller;
+mod folders;
 mod song_cover;
 mod song_lyrics;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use controller::Input;
+use folders::Kind;
 use serde_json::{Value, json};
 use std::{sync::mpsc, time::Duration};
 use tao::{
@@ -164,6 +166,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::UserEvent(Ui::Command(cmd)) => match cmd["cmd"].as_str() {
                 Some("dragWindow") => {
                     let _ = window.drag_window();
+                }
+                Some("pickAssetFolder") => {
+                    if let Some(kind) = Kind::parse(&cmd)
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_parent(&window)
+                            .set_title(kind.title())
+                            .pick_folder()
+                    {
+                        let _ = player.send(Input::AssetFolder(kind, path));
+                    }
                 }
                 Some("linkLyrics") => {
                     if let Some(id) = cmd["id"].as_u64()

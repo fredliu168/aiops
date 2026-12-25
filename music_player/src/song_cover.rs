@@ -6,11 +6,12 @@ use std::{
     fs,
     io::{Read, Write},
     path::PathBuf,
-    sync::{Weak, mpsc},
+    sync::{Arc, Weak, mpsc},
     thread,
 };
 use xingxun_music::{
     artwork,
+    asset_folder::AssetFolder,
     library::{Song, Source},
     media,
     remote::Client,
@@ -25,6 +26,7 @@ pub enum Mode {
 
 pub struct Request {
     pub song: Song,
+    pub preferred: Option<Arc<AssetFolder>>,
     pub mode: Mode,
     pub directory: Option<PathBuf>,
     pub audio: Option<PathBuf>,
@@ -100,6 +102,11 @@ impl Request {
     }
 
     fn local(&self) -> Option<String> {
+        if let Some(folder) = &self.preferred
+            && let Some(image) = folder.cover(&self.song.track)
+        {
+            return Some(image);
+        }
         match self.song.source {
             Source::Local => {
                 if let Some(image) = media::local_cover(&self.song.track) {
@@ -234,11 +241,12 @@ pub fn start(emit: impl Fn(Response) + Send + Clone + 'static) -> mpsc::Sender<R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{path::Path, sync::Arc, time::Duration};
+    use std::{path::Path, time::Duration};
     use xingxun_music::media::Track;
 
     fn request(root: &Path, guard: &Arc<()>) -> Request {
         Request {
+            preferred: None,
             song: Song {
                 id: 5,
                 source: Source::Local,
@@ -261,9 +269,62 @@ mod tests {
     }
 
     fn image(root: &Path, size: u32) -> String {
-        let path = root.join("样图.png");
-        image::RgbImage::new(size, size).save(&path).unwrap();
+        named_image(&root.join("样图.png"), size)
+    }
+
+    fn named_image(path: &Path, size: u32) -> String {
+        image::RgbImage::new(size, size).save(path).unwrap();
         media::thumbnail(&fs::read(path).unwrap()).unwrap()
+    }
+
+    fn scan(dir: &Path) -> Arc<AssetFolder> {
+        Arc::new(AssetFolder::scan(dir, &|| false).unwrap())
+    }
+
+    #[test]
+    fn preferred_folder_beats_local_art_and_cache_even_on_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let guard = Arc::new(());
+        let mut req = request(dir.path(), &guard);
+        req.save(Origin::Online, &image(dir.path(), 40)).unwrap();
+        let cached = req.cached(Origin::Online).unwrap();
+        let local = named_image(&dir.path().join("01.png"), 20);
+        assert_ne!(local, cached);
+        named_image(&folder.path().join("无关.png"), 30);
+        req.preferred = Some(scan(folder.path()));
+        assert_eq!(req.local().unwrap(), local);
+
+        let expected = named_image(&folder.path().join("01.png"), 60);
+        req.preferred = Some(scan(folder.path()));
+        assert_eq!(req.local().unwrap(), expected);
+        req.mode = Mode::Refresh;
+        req.online = true;
+        assert_eq!(req.local().unwrap(), expected);
+        assert_eq!(req.cached(Origin::Online).unwrap(), cached);
+    }
+
+    #[test]
+    fn preferred_folder_beats_aiops_cache_without_overwriting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let guard = Arc::new(());
+        let mut req = request(dir.path(), &guard);
+        req.song.source = Source::Remote;
+        req.song.track.path = "专辑/01.wav".into();
+        req.song.server = "https://one.example".into();
+        req.save(Origin::Remote, &image(dir.path(), 40)).unwrap();
+        let cached = req.cached(Origin::Remote).unwrap();
+        req.preferred = Some(scan(folder.path()));
+        assert_eq!(req.local().unwrap(), cached);
+        let expected = named_image(&folder.path().join("01.png"), 60);
+        req.preferred = Some(scan(folder.path()));
+        for mode in [Mode::Visible, Mode::Playing, Mode::Refresh] {
+            req.mode = mode;
+            assert_eq!(req.local().unwrap(), expected);
+        }
+        assert_eq!(req.cached(Origin::Remote).unwrap(), cached);
+        assert!(req.cached(Origin::Online).is_none());
     }
 
     #[test]

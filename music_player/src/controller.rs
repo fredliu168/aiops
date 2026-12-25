@@ -1,5 +1,6 @@
 //! 音频和曲库只由控制线程修改。扫描、封面与网络请求在其他线程执行。
 use crate::{
+    folders::{Indexes, Kind, Scanned},
     song_cover::{self, Mode as CoverMode},
     song_lyrics::{Found, Request, Store},
 };
@@ -24,6 +25,7 @@ use xingxun_music::{
 pub enum Input {
     Cmd(Value),
     Import(Vec<PathBuf>),
+    AssetFolder(Kind, PathBuf),
     LinkLyrics(u64, PathBuf),
     Shutdown,
 }
@@ -35,6 +37,7 @@ type Download = Result<(NamedTempFile, Option<Track>), String>;
 
 enum Work {
     Imported(Scan),
+    Indexed(Scanned),
     Cover(song_cover::Response),
     Lyrics(Token, Found),
     LinkLyrics(u64, Option<Vec<u8>>),
@@ -59,6 +62,7 @@ enum State {
 struct Controller {
     emit: Box<dyn Fn(Value)>,
     library: Library,
+    indexes: Indexes,
     path: Option<PathBuf>,
     save_at: Option<Instant>,
     audio: Audio,
@@ -71,6 +75,7 @@ struct Controller {
     cache_dir: Option<TempDir>,
     covers: mpsc::Sender<song_cover::Request>,
     cover_jobs: HashMap<u64, (CoverMode, Arc<()>)>,
+    cover_revision: u64,
     lyrics: Option<LyricJob>,
     work: mpsc::Sender<Work>,
 }
@@ -94,6 +99,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
         let mut app = Controller {
             emit: Box::new(emit),
             library,
+            indexes: Indexes::default(),
             path,
             save_at: None,
             audio,
@@ -106,9 +112,11 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             cache_dir: None,
             covers,
             cover_jobs: HashMap::new(),
+            cover_revision: 0,
             lyrics: None,
             work,
         };
+        app.sync_folders(false);
         let mut tick = Instant::now();
         loop {
             match inputs.recv_timeout(Duration::from_millis(50)) {
@@ -118,6 +126,13 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
                     }
                 }
                 Ok(Input::Import(paths)) => app.import(paths),
+                Ok(Input::AssetFolder(kind, path)) => {
+                    if path.is_absolute() && path.to_str().is_some() {
+                        app.set_folder(kind, Some(path));
+                    } else {
+                        app.toast("无法识别这个文件夹的路径");
+                    }
+                }
                 Ok(Input::LinkLyrics(id, path)) => {
                     let work = app.work.clone();
                     thread::spawn(move || {
@@ -179,7 +194,9 @@ impl Controller {
 
     fn snapshot(&self) {
         (self.emit)(json!({
-            "event":"library", "data":self.library, "connected":self.client.is_some()
+            "event":"library", "data":self.library, "connected":self.client.is_some(),
+            "folders":self.indexes.status(&self.library.asset_folders),
+            "coverRevision":self.cover_revision
         }));
     }
 
@@ -313,6 +330,20 @@ impl Controller {
                 if self.library.queue.current != previous {
                     self.status();
                 }
+            }
+            "clearAssetFolder" => {
+                self.set_folder(Kind::parse(&cmd).ok_or("请选择文件夹类型")?, None);
+            }
+            "rescanAssetFolders" => {
+                self.sync_folders(true);
+                let paths = &self.library.asset_folders;
+                match (paths.lyrics.is_some(), paths.covers.is_some()) {
+                    (true, true) => self.refresh_assets(Kind::Both),
+                    (true, false) => self.refresh_assets(Kind::Lyrics),
+                    (false, true) => self.refresh_assets(Kind::Covers),
+                    _ => {}
+                }
+                self.snapshot();
             }
             "onlineLyrics" => {
                 self.library.online_lyrics = cmd["enabled"].as_bool().ok_or("歌词设置无效")?;
@@ -508,7 +539,49 @@ impl Controller {
         self.status();
     }
 
+    fn sync_folders(&mut self, rescan: bool) {
+        let work = self.work.clone();
+        self.indexes
+            .sync(&self.library.asset_folders, rescan, move |result| {
+                let _ = work.send(Work::Indexed(result));
+            });
+    }
+
+    fn set_folder(&mut self, kind: Kind, path: Option<PathBuf>) {
+        kind.set(&mut self.library.asset_folders, path);
+        self.sync_folders(false);
+        self.refresh_assets(kind);
+        self.changed();
+    }
+
+    fn refresh_assets(&mut self, kind: Kind) {
+        let current = self
+            .library
+            .queue
+            .current
+            .filter(|_| self.state != State::Stopped);
+        if kind != Kind::Lyrics {
+            self.cover_revision += 1;
+            self.cover_jobs.clear();
+            if let Some(id) = current {
+                self.find_cover(id, CoverMode::Playing);
+            }
+        }
+        if kind != Kind::Covers {
+            self.lyrics = None;
+            if let Some(id) = current {
+                self.find_lyrics(id);
+            }
+        }
+    }
+
     fn find_cover(&mut self, id: u64, mode: CoverMode) {
+        let Ok(preferred) = self.indexes.get(&self.library.asset_folders.covers) else {
+            if mode == CoverMode::Refresh {
+                self.toast("正在扫描封面文件夹，完成后会自动更新");
+            }
+            return;
+        };
         if mode == CoverMode::Visible && self.cover_jobs.contains_key(&id) {
             return;
         }
@@ -532,6 +605,7 @@ impl Controller {
         let guard = Arc::new(());
         let job = song_cover::Request {
             song: song.clone(),
+            preferred,
             mode,
             directory: self
                 .path
@@ -556,6 +630,10 @@ impl Controller {
     }
 
     fn find_lyrics(&mut self, id: u64) {
+        let Ok(preferred) = self.indexes.get(&self.library.asset_folders.lyrics) else {
+            (self.emit)(json!({"event":"findingLyrics","id":id}));
+            return;
+        };
         if let Some(job) = &self.lyrics
             && job.id == id
         {
@@ -575,6 +653,7 @@ impl Controller {
         };
         let request = Request {
             store: self.lyric_store(id).ok(),
+            preferred,
             client: self.client.clone().filter(|c| c.url() == song.server),
             remote_file: self
                 .cache
@@ -661,6 +740,12 @@ impl Controller {
 
     fn result(&mut self, event: Work) {
         match event {
+            Work::Indexed(result) => {
+                if let Some(kind) = self.indexes.complete(result, &self.library.asset_folders) {
+                    self.refresh_assets(kind);
+                    self.snapshot();
+                }
+            }
             Work::Cover(response) if response.token.strong_count() != 0 => {
                 self.cover_jobs.remove(&response.id);
                 (self.emit)(json!({"event":"cover","id":response.id,"data":response.data}));
@@ -822,6 +907,17 @@ mod tests {
             }
         }
 
+        fn indexed(&self) -> Value {
+            loop {
+                let snapshot = self.event("library");
+                if snapshot["folders"]["lyrics"]["busy"] != true
+                    && snapshot["folders"]["covers"]["busy"] != true
+                {
+                    return snapshot;
+                }
+            }
+        }
+
         fn close(self) {
             self.tx.send(Input::Shutdown).unwrap();
             self.event("closed");
@@ -979,6 +1075,73 @@ mod tests {
         assert!(saved.online_covers);
         assert!(!saved.online_lyrics);
         assert!(!fs::read_to_string(&path).unwrap().contains("data:image"));
+    }
+
+    #[test]
+    fn preferred_folder_selection_rescan_restart_and_independent_clear() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.json");
+        let folder = tmp.path().join("歌词和图");
+        let nested = folder.join("歌手");
+        fs::create_dir_all(&nested).unwrap();
+        let track = Track {
+            path: tmp.path().join("文件.wav"),
+            title: "歌名".into(),
+            artist: "歌手".into(),
+            album: "专辑".into(),
+            duration: 20.,
+        };
+        let mut library = Library::default();
+        library.add(track, Source::Local, "");
+        library.queue.replace(vec![3], 3);
+        library.save(&path).unwrap();
+        let sidecar = tmp.path().join("文件.lrc");
+        fs::write(&sidecar, "同目录").unwrap();
+        let session = Session::new(&path);
+        session
+            .tx
+            .send(Input::AssetFolder(Kind::Both, folder.clone()))
+            .unwrap();
+        let state = session.indexed();
+        assert_eq!(state["folders"]["lyrics"]["count"], 0);
+        session.cmd(json!({"cmd":"lyrics","id":3}));
+        assert_eq!(session.event("lyrics")["source"], "local");
+
+        fs::write(nested.join("歌手 - 歌名.LRC"), "[00:02]指定目录").unwrap();
+        image::RgbImage::new(16, 16)
+            .save(nested.join("专辑.png"))
+            .unwrap();
+        session.cmd(json!({"cmd":"rescanAssetFolders"}));
+        let fresh = session.indexed();
+        assert_eq!(fresh["folders"]["lyrics"]["count"], 1);
+        assert_eq!(fresh["folders"]["covers"]["count"], 1);
+        assert_ne!(fresh["coverRevision"], state["coverRevision"]);
+        session.cmd(json!({"cmd":"lyrics","id":3}));
+        let lines = session.event("lyrics");
+        assert_eq!(lines["source"], "folder");
+        assert_eq!(lines["lines"][0]["time"], 2.);
+        session.cmd(json!({"cmd":"cover","id":3}));
+        assert!(session.event("cover")["data"].is_string());
+        session.close();
+
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        let restored = session.indexed();
+        assert_eq!(restored["data"]["asset_folders"]["lyrics"], json!(folder));
+        assert_eq!(restored["folders"]["covers"]["count"], 1);
+        session.cmd(json!({"cmd":"clearAssetFolder","kind":"lyrics"}));
+        session.cmd(json!({"cmd":"lyrics","id":3}));
+        assert_eq!(session.event("lyrics")["source"], "local");
+        session.cmd(json!({"cmd":"cover","id":3}));
+        assert!(session.event("cover")["data"].is_string());
+        session.cmd(json!({"cmd":"clearAssetFolder","kind":"covers"}));
+        session.cmd(json!({"cmd":"cover","id":3}));
+        assert!(session.event("cover")["data"].is_null());
+        session.close();
+        let removed = Library::load(&path).unwrap();
+        assert!(removed.asset_folders.covers.is_none() && removed.asset_folders.lyrics.is_none());
+        assert!(nested.join("专辑.png").exists());
+        assert!(nested.join("歌手 - 歌名.LRC").exists());
     }
 
     #[test]

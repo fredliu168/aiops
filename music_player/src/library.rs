@@ -32,6 +32,13 @@ pub struct Playlist {
     pub ids: Vec<u64>,
 }
 
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderPaths {
+    pub lyrics: Option<PathBuf>,
+    pub covers: Option<PathBuf>,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
@@ -43,6 +50,7 @@ pub struct Library {
     pub dark: bool,
     pub online_lyrics: bool,
     pub online_covers: bool,
+    pub asset_folders: FolderPaths,
     pub server: String,
     pub queue: Queue,
     next_id: u64,
@@ -59,6 +67,7 @@ impl Default for Library {
             dark: false,
             online_lyrics: false,
             online_covers: false,
+            asset_folders: FolderPaths::default(),
             server: String::new(),
             queue: Queue::default(),
             next_id: 1,

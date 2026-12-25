@@ -42,6 +42,8 @@ let sortKey = "",
 // Cache only a limited number of decoded artwork URLs, even for a large library.
 const covers = new Map();
 const requested = new Set();
+let folderStatus = {};
+let coverRevision;
 const logoNames = ["morning", "night"];
 all(".feature img").forEach((img, i) =>
   document.documentElement.style.setProperty("--" + logoNames[i], `url(${img.src})`),
@@ -60,6 +62,7 @@ function art(t) {
 // 同一首歌可能同时出现在播放栏、歌单、列表和歌词面板里。
 const visibleArt = new Set();
 function requestCovers() {
+  if (folderStatus.covers?.busy) return;
   const ids = new Set([...visibleArt].map((el) => Number(el.dataset.cover)));
   for (const id of requested) {
     if (!ids.has(id)) {
@@ -370,15 +373,73 @@ function settings() {
     `<div class="pref"><span>外观</span><button class="pill" data-action="dark">${icon(lib.dark ? "sun" : "moon")}切换到${lib.dark ? "浅" : "深"}色</button></div>
     <div class="pref"><span class="label">AIOps 服务器<small>${connected ? esc(lib.server) : "未连接"}</small></span>
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
-    <label class="pref auto-pref"><span>自动联网匹配歌词<small>同目录和歌曲内都没有歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
+    <div class="pref"><span class="label">歌词与封面<small id="folderSummary"></small></span>
+    <button class="pill" data-action="assetFolders">${icon("folder")}优先查找文件夹</button></div>
+    <label class="pref auto-pref"><span>自动联网匹配歌词<small>找不到本地或 AIOps 歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
     <input type="checkbox" id="onlineLyrics" role="switch" ${lib.online_lyrics ? "checked" : ""}></label>
     <label class="pref auto-pref"><span>自动联网获取封面<small>缺少封面时，用歌手、歌名和专辑名查询酷狗音乐或 MusicBrainz，不上传音频。</small></span>
     <input type="checkbox" id="onlineCovers" role="switch" ${lib.online_covers ? "checked" : ""}></label>
     <p>空格键播放或暂停，左右方向键快退或快进 5 秒。点击「词」查看歌词或关联 LRC 文件。</p>`,
   );
+  renderFolderSettings();
   for (const option of ["onlineLyrics", "onlineCovers"]) {
     $(option).onchange = (e) => send(option, { enabled: e.target.checked });
   }
+}
+function folderSettings() {
+  dialog(
+    "优先查找文件夹",
+    `<p>播放本地和 AIOps 音乐时，先在指定的本机文件夹及子文件夹中查找。手动关联的歌词始终优先。</p>
+      <div id="folderRows"></div>
+      <p class="folder-tip">文件名可用「歌手 - 歌名」或歌名，封面也可用专辑名。新增或改名后请重新扫描。</p>
+      <div class="actions">
+        <button class="back-settings" data-action="settings">${icon("chevron-left")}设置</button>
+        <button id="rescanFolders" class="pill" data-action="rescanAssetFolders">重新扫描</button>
+        <button class="primary pill" data-action="pickAssetFolder" data-kind="both">${icon("folder")}选择共用文件夹</button>
+      </div>`,
+  );
+  renderFolderSettings();
+}
+function renderFolderSettings() {
+  const paths = lib.asset_folders;
+  const busy = folderStatus.lyrics?.busy || folderStatus.covers?.busy;
+  const configured = paths.lyrics || paths.covers;
+  if ($("folderSummary")) {
+    const count = [paths.lyrics && "歌词", paths.covers && "封面"].filter(Boolean);
+    $("folderSummary").textContent = busy
+      ? "正在扫描文件夹…"
+      : folderStatus.lyrics?.error || folderStatus.covers?.error
+        ? "有文件夹无法读取"
+        : configured
+          ? `${count.join("和")}已指定文件夹`
+          : "可指定本机文件夹";
+  }
+  const rows = $("folderRows");
+  if (!rows) return;
+  const row = (kind, label, svg, formats) => {
+    const path = paths[kind],
+      state = folderStatus[kind];
+    const status = !path
+      ? formats
+      : state?.busy
+        ? "扫描中…"
+        : state?.error
+          ? "无法读取，已沿用原匹配方式"
+          : `找到 ${state?.count || 0} 个文件`;
+    return `<section class="folder-row">
+      <div class="line">${icon(svg)}<b>${label}文件夹</b>
+        <small class="${state?.error ? "folder-warning" : ""}">${status}</small>
+      </div>
+      <div class="line">
+        <span class="folder-path" title="${esc(path || "")}">${esc(path || "未指定")}</span>
+        ${path ? `<button class="muted" data-action="clearAssetFolder" data-kind="${kind}" title="取消指定${label}文件夹，不删除文件">清除</button>` : ""}
+        <button class="pill" data-action="pickAssetFolder" data-kind="${kind}" aria-label="选择${label}文件夹">${path ? "更换" : "选择"}</button>
+      </div>
+    </section>`;
+  };
+  rows.innerHTML =
+    row("lyrics", "歌词", "file-music", "LRC") + row("covers", "封面", "disc", "JPG · PNG · WebP");
+  $("rescanFolders").disabled = !configured || !!busy;
 }
 let listing, pending;
 function connect(url = lib.server) {
@@ -515,6 +576,7 @@ function highlight() {
 }
 const lyricSources = {
   manual: "手动关联",
+  folder: "指定文件夹",
   local: "本地 LRC",
   remote: "AIOps LRC",
   embedded: "内嵌歌词",
@@ -638,6 +700,13 @@ function activate(el) {
       modal.onchange();
       break;
     }
+    case "assetFolders":
+      folderSettings();
+      break;
+    case "pickAssetFolder":
+    case "clearAssetFolder":
+      send(action, { kind: el.dataset.kind });
+      break;
     case "settings":
       settings();
       break;
@@ -790,6 +859,12 @@ $("seek").onpointercancel = () => (busySeek = false);
 window.receive = (msg) => {
   switch (msg.event) {
     case "library":
+      if (coverRevision !== msg.coverRevision) {
+        coverRevision = msg.coverRevision;
+        requested.clear();
+        covers.clear();
+      }
+      folderStatus = msg.folders;
       if (
         lib?.online_covers !== msg.data.online_covers ||
         connected !== msg.connected ||
@@ -801,6 +876,7 @@ window.receive = (msg) => {
       lib = msg.data;
       connected = msg.connected;
       render();
+      renderFolderSettings();
       break;
     case "status":
       updateStatus(msg);
