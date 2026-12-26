@@ -2,6 +2,7 @@
 mod lrc;
 use crate::{analysis::Output, tempo::Tempo};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -173,14 +174,14 @@ impl Store {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Found {
-    source: &'static str,
-    lines: Vec<Line>,
-    message: String,
-    tempo: Option<Tempo>,
-    no_tempo: bool,
-    no_lyrics: bool,
+    pub source: &'static str,
+    pub lines: Vec<Line>,
+    pub message: String,
+    pub tempo: Option<Tempo>,
+    pub no_tempo: bool,
+    pub no_lyrics: bool,
 }
 
 impl Found {
@@ -201,6 +202,56 @@ impl Found {
             ..Self::new("none", vec![])
         }
     }
+
+    pub fn event(&self, id: u64, simplified: bool) -> Value {
+        // 保留识别原文，切换显示方式时不重新匹配，也不改动用于导出 LRC 的缓存。
+        let mut event = if simplified && self.source == "ai" {
+            let mut display = self.clone();
+            for line in &mut display.lines {
+                simplify_line(line);
+            }
+            json!(display)
+        } else {
+            json!(self)
+        };
+        event["event"] = "lyrics".into();
+        event["id"] = id.into();
+        event
+    }
+}
+
+fn simplify_line(line: &mut Line) {
+    // 含假名、谚文的行保留原文，避免把日文、韩文中的汉字也转为简体。
+    if line.text.is_ascii()
+        || line
+            .text
+            .chars()
+            .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{ac00}'..='\u{d7af}'))
+    {
+        return;
+    }
+    // 词组可能跨越多个识别时间段。先整行转换，再按原来的字符边界分配高亮文本。
+    let text = hanconv::t2s(&line.text);
+    if text == line.text {
+        return;
+    }
+    if !line.words.is_empty() {
+        let mut chars = text.chars();
+        let aligned = line
+            .words
+            .iter()
+            .flat_map(|w| w.text.chars())
+            .eq(line.text.chars())
+            && text.chars().count() == line.text.chars().count();
+        for word in &mut line.words {
+            word.text = if aligned {
+                chars.by_ref().take(word.text.chars().count()).collect()
+            } else {
+                hanconv::t2s(&word.text)
+            };
+        }
+    }
+    line.text = text;
 }
 
 pub struct Request {
@@ -390,6 +441,20 @@ mod tests {
     }
 
     #[test]
+    fn simplified_display_preserves_other_sources_and_non_chinese_lines() {
+        let lines = lyrics::parse("[00:00]風聲\n[00:02]風の音\n[00:04]한글 風\n[00:05]Music");
+        for source in ["manual", "folder", "local", "remote", "embedded", "online"] {
+            let found = Found::new(source, lines.clone());
+            assert_eq!(found.event(1, true)["lines"], json!(lines));
+        }
+        let event = Found::new("ai", lines).event(1, true);
+        assert_eq!(event["lines"][0]["text"], "风声");
+        assert_eq!(event["lines"][1]["text"], "風の音");
+        assert_eq!(event["lines"][2]["text"], "한글 風");
+        assert_eq!(event["lines"][3]["text"], "Music");
+    }
+
+    #[test]
     fn export_uses_audio_stem_and_keeps_word_times_until_corrected() {
         let dir = tempfile::tempdir().unwrap();
         let mut req = request(dir.path());
@@ -398,7 +463,7 @@ mod tests {
         let store = req.store.as_ref().unwrap();
         let path = dir.path().join("录音.现场版.lrc");
         fs::write(&req.song.track.path, [0; 10]).unwrap();
-        let lines = lyrics::parse("[00:01.12]<00:01.12>甲<00:01.23>乙<00:02>\n[00:59.999]下一行");
+        let lines = lyrics::parse("[00:01.12]<00:01.12>風<00:01.23>聲<00:02>\n[00:59.999]下一行");
         assert!(
             store
                 .save_analysis(output(store.stamp(), lines, None), true)
@@ -406,19 +471,21 @@ mod tests {
         );
         assert!(store.export_lrc(&req.song, None, &|| false).unwrap());
         let text = fs::read_to_string(&path).unwrap();
-        assert_eq!(text, "[by:星巡音乐 AI]\n[00:01.12]甲乙\n[01:00.00]下一行\n");
+        assert_eq!(text, "[by:星巡音乐 AI]\n[00:01.12]風聲\n[01:00.00]下一行\n");
         assert_eq!(lyrics::parse(&text)[1].time, Some(60.0));
         req.preferred = Some(scan(dir.path()));
         let found = offline(&req);
         assert_eq!(found.source, "ai");
         assert_eq!(found.lines[0].words[1].start, 1.23);
+        assert_eq!(found.event(req.song.id, true)["lines"][0]["text"], "风声");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
         req.preferred = None;
         // 导出的逐行副本不能挡住后来补入的逐字歌词。
         let enhanced = path.with_extension("elrc");
         fs::write(&enhanced, "[00:02]<00:02>逐<00:03>字").unwrap();
         assert_eq!(offline(&req).lines[0].text, "逐字");
         fs::remove_file(enhanced).unwrap();
-        let corrected = text.replace("甲乙", "校订");
+        let corrected = text.replace("風聲", "校订");
         fs::write(&path, &corrected).unwrap();
         assert!(!store.export_lrc(&req.song, None, &|| false).unwrap());
         let found = offline(&req);

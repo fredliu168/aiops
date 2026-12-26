@@ -1632,6 +1632,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "hanconv"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57f3e78b2101ade87122e0549abb9bb3c3e50a71d2ac68f71cdafe24a5960ff4"
+
+[[package]]
 name = "hashbrown"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5322,6 +5328,7 @@ dependencies = [
  "bzip2",
  "dirs",
  "encoding_rs",
+ "hanconv",
  "hex",
  "hkdf",
  "image",

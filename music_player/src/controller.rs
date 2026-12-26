@@ -60,7 +60,7 @@ enum Work {
 struct LyricJob {
     id: u64,
     guard: Arc<()>,
-    response: Option<Value>,
+    response: Option<Found>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,11 +71,9 @@ struct AnalysisPlan {
 }
 
 impl AnalysisPlan {
-    fn missing(source: Source, response: &Value) -> Option<Self> {
-        let tempo = response["tempo"].is_null() && response["no_tempo"] != true;
-        let lyrics = source != Source::Demo
-            && response["lines"].as_array()?.is_empty()
-            && response["no_lyrics"] != true;
+    fn missing(source: Source, response: &Found) -> Option<Self> {
+        let tempo = response.tempo.is_none() && !response.no_tempo;
+        let lyrics = source != Source::Demo && response.lines.is_empty() && !response.no_lyrics;
         (tempo || lyrics).then_some(Self {
             automatic: true,
             tempo,
@@ -444,6 +442,20 @@ impl Controller {
             "lyricMode" => {
                 self.library.lyrics_by_line = !self.library.lyrics_by_line;
                 self.changed();
+            }
+            "simplifiedLyrics" => {
+                let enabled = cmd["enabled"].as_bool().ok_or("简体歌词设置无效")?;
+                if self.library.simplified_lyrics != enabled {
+                    self.library.simplified_lyrics = enabled;
+                    self.changed();
+                    if let Some(job) = &self.lyrics
+                        && Some(job.id) == self.library.queue.current
+                        && let Some(response) = &job.response
+                        && response.source == "ai"
+                    {
+                        (self.emit)(response.event(job.id, enabled));
+                    }
+                }
             }
             "autoAnalysis" => {
                 let enabled = cmd["enabled"].as_bool().ok_or("自动识别设置无效")?;
@@ -969,7 +981,7 @@ impl Controller {
             return;
         }
         // 升级前的转写和曾因目录只读而未能导出的结果，在播放时从缓存补写。
-        if response["source"] == "ai" {
+        if response.source == "ai" {
             self.export_lrc(id);
         }
         if let Some(song) = self.library.song(id)
@@ -1077,12 +1089,12 @@ impl Controller {
         let automatic = job.plan.automatic;
         let show_notice = !automatic || output.failed;
         let notice = std::mem::take(&mut output.notice);
-        let tempo = output.tempo.as_ref().map(|value| json!(value));
+        let tempo = output.tempo.clone();
         let lyrics = !output.lines.is_empty();
         let no_tempo = output.no_tempo;
         let no_lyrics = output.no_lyrics;
         if tempo.is_some() || lyrics || no_tempo || no_lyrics {
-            let lines = lyrics.then(|| json!(output.lines));
+            let lines = output.lines.clone();
             let accepted = self.lyric_store(id)?.save_analysis(output, automatic)?;
             if accepted {
                 self.export_lrc(id);
@@ -1095,25 +1107,22 @@ impl Controller {
                 .and_then(|job| job.response.as_mut())
             {
                 if let Some(tempo) = tempo {
-                    response["tempo"] = tempo;
-                    response["no_tempo"] = json!(false);
-                    (self.emit)(json!({"event":"tempo","id":id,"tempo":response["tempo"]}));
-                } else if no_tempo && response["tempo"].is_null() {
-                    response["no_tempo"] = json!(true);
+                    response.tempo = Some(tempo);
+                    response.no_tempo = false;
+                    (self.emit)(json!({"event":"tempo","id":id,"tempo":response.tempo}));
+                } else if no_tempo && response.tempo.is_none() {
+                    response.no_tempo = true;
                 }
-                if let Some(lines) = lines
-                    && accepted
-                    && (!automatic || response["source"] == "none")
-                {
-                    response["source"] = json!("ai");
-                    response["message"] = json!("");
-                    response["no_lyrics"] = json!(false);
-                    response["lines"] = lines;
-                    (self.emit)(response.clone());
-                } else if no_lyrics && response["source"] == "none" {
-                    response["no_lyrics"] = json!(true);
-                    response["message"] = json!("未识别到清晰人声");
-                    (self.emit)(response.clone());
+                if accepted && (!automatic || response.source == "none") {
+                    response.source = "ai";
+                    response.message.clear();
+                    response.no_lyrics = false;
+                    response.lines = lines;
+                    (self.emit)(response.event(id, self.library.simplified_lyrics));
+                } else if no_lyrics && response.source == "none" {
+                    response.no_lyrics = true;
+                    response.message = "未识别到清晰人声".into();
+                    (self.emit)(response.event(id, self.library.simplified_lyrics));
                 }
             } else if lyrics || no_lyrics || !job.plan.lyrics {
                 self.lyrics = None;
@@ -1135,7 +1144,7 @@ impl Controller {
             && job.id == id
         {
             if let Some(response) = &job.response {
-                (self.emit)(response.clone());
+                (self.emit)(response.event(id, self.library.simplified_lyrics));
                 self.auto_analyze();
             }
             return;
@@ -1268,11 +1277,8 @@ impl Controller {
             }
             Work::Lyrics(token, result) if token.strong_count() != 0 => {
                 if let Some(job) = &mut self.lyrics {
-                    let mut response = json!(result);
-                    response["event"] = json!("lyrics");
-                    response["id"] = json!(job.id);
-                    job.response = Some(response.clone());
-                    (self.emit)(response);
+                    (self.emit)(result.event(job.id, self.library.simplified_lyrics));
+                    job.response = Some(result);
                     self.auto_analyze();
                 }
             }
@@ -1553,30 +1559,25 @@ mod tests {
 
     #[test]
     fn automatic_analysis_only_requests_unfinished_parts() {
-        let missing =
-            |source, value| AnalysisPlan::missing(source, &value).map(|p| (p.tempo, p.lyrics));
-        let empty = json!({"lines":[]});
-        assert_eq!(missing(Source::Demo, empty.clone()), Some((true, false)));
-        assert_eq!(missing(Source::Local, empty), Some((true, true)));
-        assert_eq!(
-            missing(Source::Remote, json!({"lines":[{"text":"原词"}]})),
-            Some((true, false))
-        );
-        assert_eq!(
-            missing(Source::Local, json!({"lines":[], "tempo":{"bpm":98.}})),
-            Some((false, true))
-        );
-        assert_eq!(
-            missing(
-                Source::Remote,
-                json!({"lines":[], "no_tempo":true, "no_lyrics":true})
-            ),
-            None
-        );
-        assert_eq!(
-            missing(Source::Local, json!({"lines":[{}], "tempo":{}})),
-            None
-        );
+        let missing = |source, response: &Found| {
+            AnalysisPlan::missing(source, response).map(|p| (p.tempo, p.lyrics))
+        };
+        let mut response = Found::empty("");
+        assert_eq!(missing(Source::Demo, &response), Some((true, false)));
+        assert_eq!(missing(Source::Local, &response), Some((true, true)));
+        response.lines = lyrics::parse("原词");
+        assert_eq!(missing(Source::Remote, &response), Some((true, false)));
+        response.tempo = Some(crate::tempo::Tempo {
+            bpm: 98.,
+            beats: vec![],
+        });
+        assert_eq!(missing(Source::Local, &response), None);
+        response.lines.clear();
+        assert_eq!(missing(Source::Local, &response), Some((false, true)));
+        response.tempo = None;
+        response.no_tempo = true;
+        response.no_lyrics = true;
+        assert_eq!(missing(Source::Remote, &response), None);
     }
 
     #[test]
@@ -1949,6 +1950,50 @@ mod tests {
         let lyrics = session.event("lyrics");
         assert_eq!(lyrics["source"], "local");
         assert_eq!(lyrics["lines"][0]["time"], 3.0);
+        session.close();
+    }
+
+    #[test]
+    fn simplified_ai_lyrics_default_on_and_switch_without_rewriting_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        fs::write(&path, "{}").unwrap();
+        let library = Library::load(&path).unwrap();
+        let store = Store::new(&path, library.song(1).unwrap()).unwrap();
+        let lines = lyrics::parse("[00:01]<00:01>乾<00:02>坤與<00:03>樂聲<00:04>\n[00:05]Blue 藍");
+        let original = json!(lines);
+        let output = analysis::Output {
+            lines,
+            ..Default::default()
+        };
+        assert!(store.save_analysis(output, true).unwrap());
+
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(session.event("library")["data"]["simplified_lyrics"], true);
+        session.cmd(json!({"cmd":"lyrics","id":1}));
+        let shown = session.event("lyrics");
+        assert_eq!(shown["source"], "ai");
+        assert_eq!(shown["lines"][0]["text"], "乾坤与乐声");
+        assert_eq!(shown["lines"][0]["words"][0]["text"], "乾");
+        assert_eq!(
+            shown["lines"][0]["words"][1],
+            json!({"text":"坤与","start":2.0,"end":3.0})
+        );
+        assert_eq!(shown["lines"][1]["text"], "Blue 蓝");
+
+        session.cmd(json!({"cmd":"simplifiedLyrics","enabled":false}));
+        assert_eq!(session.event("library")["data"]["simplified_lyrics"], false);
+        assert_eq!(session.event("lyrics")["lines"], original);
+        session.close();
+
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"lyrics","id":1}));
+        assert_eq!(session.event("lyrics")["lines"], original);
+        session.cmd(json!({"cmd":"simplifiedLyrics","enabled":true}));
+        assert_eq!(session.event("lyrics"), shown);
+        session.cmd(json!({"cmd":"lyrics","id":1}));
+        assert_eq!(session.event("lyrics"), shown);
         session.close();
     }
 

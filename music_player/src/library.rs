@@ -57,6 +57,7 @@ pub struct Library {
     pub auto_analysis: bool,
     pub online_lyrics: bool,
     pub lyrics_by_line: bool,
+    pub simplified_lyrics: bool,
     pub online_covers: bool,
     pub asset_folders: FolderPaths,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,6 +82,7 @@ impl Default for Library {
             auto_analysis: true,
             online_lyrics: false,
             lyrics_by_line: false,
+            simplified_lyrics: true,
             online_covers: false,
             asset_folders: FolderPaths::default(),
             comment_file: None,

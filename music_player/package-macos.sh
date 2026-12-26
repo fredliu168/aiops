@@ -38,6 +38,7 @@ icons="$work/AppIcon.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$icons"
 install -m 755 "target/$profile/xingxun-music" "$contents/MacOS/xingxun-music"
 install -m 644 Spleeter-LICENSE "$contents/Resources/Spleeter-LICENSE"
+install -m 644 Hanconv-LICENSE "$contents/Resources/Hanconv-LICENSE"
 for size in 16 32 128 256 512; do
     base="$icons/icon_${size}x${size}"
     sips -z "$size" "$size" ui/logo.png --out "$base.png" >/dev/null

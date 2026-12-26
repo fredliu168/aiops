@@ -491,6 +491,8 @@ function settings() {
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
     <div class="pref"><span class="label">歌词与封面<small id="folderSummary"></small></span>
     <button class="pill" data-action="assetFolders">${icon("folder")}优先查找文件夹</button></div>
+    <label class="pref auto-pref"><span>用简体中文显示 AI 识别的歌词<small>关闭后显示识别原文，歌词文件保持不变。</small></span>
+    <input type="checkbox" id="simplifiedLyrics" role="switch" ${lib.simplified_lyrics !== false ? "checked" : ""}></label>
     <label class="pref auto-pref"><span>播放时自动识别节奏和缺失歌词<small>在本机分离人声后识别歌词，在歌曲目录（含 AIOps）新建同名 LRC，不覆盖已有歌词。首次按需从 GitHub 下载节奏模型（约 11&nbsp;MB）和人声分离模型（约 75&nbsp;MB），从 Hugging Face 下载歌词模型（约 190&nbsp;MB）。</small></span>
     <input type="checkbox" id="autoAnalysis" role="switch" ${lib.auto_analysis !== false ? "checked" : ""}></label>
     <label class="pref auto-pref"><span>自动联网匹配歌词<small>找不到本地或 AIOps 歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
@@ -500,7 +502,7 @@ function settings() {
     <p>空格键播放或暂停，左右方向键快退或快进 5 秒。点击「词」切换逐字或逐行显示，也可以关联歌词文件。</p>`,
   );
   renderFolderSettings();
-  for (const option of ["autoAnalysis", "onlineLyrics", "onlineCovers"]) {
+  for (const option of ["simplifiedLyrics", "autoAnalysis", "onlineLyrics", "onlineCovers"]) {
     $(option).onchange = (e) => send(option, { enabled: e.target.checked });
   }
 }

@@ -240,6 +240,7 @@ function createPortable() {
         "随机播放　" + (lib.queue.shuffle ? "开" : "关"),
         "循环播放　" + ["关", "列表", "单曲"][lib.queue.repeat],
         "同步歌词　" + (lib.lyrics_by_line ? "逐行" : "逐字"),
+        "识别歌词　" + (lib.simplified_lyrics !== false ? "简体" : "原文"),
         analysis ? "取消 AI 识别" : "AI 识别歌词和节奏",
         lib.dark ? "切换到浅色" : "切换到深色",
         favorites.has(songId) ? "取消喜欢" : "加入我喜欢",
@@ -281,12 +282,15 @@ function createPortable() {
         "shuffle",
         "repeat",
         "lyricMode",
+        "simplifiedLyrics",
         "analysis",
         "dark",
         "favorite",
         "linkLyrics",
         "unlinkLyrics",
       ][selection];
+      if (action === "simplifiedLyrics")
+        return send(action, { enabled: lib.simplified_lyrics === false });
       if (action === "analysis") {
         showMenu("");
         return openAnalysis();
