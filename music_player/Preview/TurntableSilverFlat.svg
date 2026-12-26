@@ -1,5 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
-  <title id="title">星巡音乐 · 银黑唱机</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" aria-hidden="true">
   <path fill="#CED2D8" d="M288 48H736
     C820 48 862 48 901 69 C925 82 942 99 955 123 C976 162 976 204 976 288V736
     C976 820 976 862 955 901 C942 925 925 942 901 955 C862 976 820 976 736 976H288
@@ -7,15 +6,17 @@
     C48 204 48 162 69 123 C82 99 99 82 123 69 C162 48 204 48 288 48Z"/>
 
   <g transform="translate(448 504)">
-    <circle r="354" fill="#17181B"/>
-    <g fill="none" stroke="#40434A" stroke-width="10" stroke-linecap="round">
-      <path d="M-292.93 -95.18 A308 308 0 0 1 -10.75 -307.81"/>
-      <path d="M-251.08 -81.58 A264 264 0 0 1 -9.21 -263.84"/>
-      <path d="M224.45 72.93 A236 236 0 0 1 8.24 235.86"/>
-      <path d="M182.60 59.33 A192 192 0 0 1 6.70 191.88"/>
+    <g class="brand-disc">
+      <circle r="354" fill="#17181B"/>
+      <g class="grooves" fill="none" stroke="#40434A" stroke-width="10" stroke-linecap="round">
+        <path d="M-292.93 -95.18 A308 308 0 0 1 -10.75 -307.81"/>
+        <path d="M-251.08 -81.58 A264 264 0 0 1 -9.21 -263.84"/>
+        <path d="M224.45 72.93 A236 236 0 0 1 8.24 235.86"/>
+        <path d="M182.60 59.33 A192 192 0 0 1 6.70 191.88"/>
+      </g>
+      <circle r="144" fill="#FF501C"/>
+      <circle r="24" fill="#FAFAFA"/>
     </g>
-    <circle r="144" fill="#FF501C"/>
-    <circle r="24" fill="#FAFAFA"/>
   </g>
 
   <g fill="#17181B">
@@ -25,11 +26,11 @@
   <circle cx="852" cy="828" r="18" fill="#FF501C"/>
 
   <defs>
-    <path id="arm" d="M852 236V432A200 200 0 0 1 793.42 573.42L655 712"/>
+    <path id="brand-arm" d="M852 236V432A200 200 0 0 1 793.42 573.42L655 712"/>
   </defs>
   <g fill="none">
-    <use href="#arm" stroke="#17181B" stroke-width="64"/>
-    <use href="#arm" stroke="#FAFAFA" stroke-width="42"/>
+    <use href="#brand-arm" stroke="#17181B" stroke-width="64"/>
+    <use href="#brand-arm" stroke="#FAFAFA" stroke-width="42"/>
   </g>
   <circle cx="852" cy="236" r="50" fill="#CED2D8" stroke="#17181B" stroke-width="10"/>
   <rect x="-58" y="-34" width="116" height="68" rx="16" fill="#FF501C" transform="translate(655 712) rotate(-45)"/>

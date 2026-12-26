@@ -198,10 +198,22 @@ aside {
   padding-top: 24px;
   height: 96px;
 }
-.brand img {
+.brand svg {
   width: 1.46em;
   height: 1.46em;
-  pointer-events: none;
+}
+.brand-disc {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: record-spin 6s linear infinite paused;
+}
+body:not(.listening) .brand.playing .brand-disc {
+  animation-play-state: running;
+}
+/* 在侧栏的小尺寸下加亮唱片纹路，方便看清旋转方向。 */
+.brand.playing .grooves {
+  stroke: #777d86;
+  stroke-width: 16;
 }
 nav button,
 #lists button {

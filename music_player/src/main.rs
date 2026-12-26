@@ -46,8 +46,8 @@ fn page() -> String {
         .replace("/*APP*/", include_str!("../ui/app.js"))
         .replace("/*KARAOKE*/", include_str!("../ui/karaoke.js"))
         .replace(
-            "{{logo}}",
-            &STANDARD.encode(include_bytes!("../ui/logo.png")),
+            "<!--LOGO-->",
+            include_str!("../Preview/TurntableSilverFlat.svg"),
         )
         .replace(
             "{{morning}}",

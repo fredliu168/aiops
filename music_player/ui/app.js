@@ -385,6 +385,7 @@ function updateStatus(next) {
   status = next;
   const { loading, id, duration, progress, playing, position } = status;
   if (changed) {
+    document.querySelector(".brand").classList.toggle("playing", playing && !loading);
     $("toggle").innerHTML = icon(
       loading ? "loader-2" : playing ? "player-pause-fill" : "player-play-fill",
     );
