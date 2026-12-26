@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod analysis;
+mod comments;
 mod controller;
 mod folders;
 mod models;
@@ -33,6 +34,8 @@ enum Ui {
 fn page() -> String {
     include_str!("../ui/index.html")
         .replace("/*STYLE*/", include_str!("../ui/style.css"))
+        .replace("/*COMMENTS_STYLE*/", include_str!("../ui/comments.css"))
+        .replace("/*COMMENTS*/", include_str!("../ui/comments.js"))
         .replace("/*PORTABLE_STYLE*/", include_str!("../ui/portable.css"))
         .replace("/*PORTABLE*/", include_str!("../ui/portable.js"))
         .replace("/*TURNTABLE*/", include_str!("../ui/turntable.css"))

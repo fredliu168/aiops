@@ -64,7 +64,7 @@
   min-width: 30px;
   height: 30px;
 }
-.pod-bar button:first-child {
+.pod-bar button:is([data-action="portable"], [data-action="comments"]) {
   padding-inline: 6px;
   gap: 4px;
 }
@@ -416,6 +416,9 @@
 }
 #podMenu {
   height: 88.2%;
+}
+#podMenu.main-menu button {
+  height: calc(100% / 6);
 }
 #podMenu button,
 #podMenu p {

@@ -12,6 +12,7 @@
       /*STYLE*/
       /*TURNTABLE*/
       /*PORTABLE_STYLE*/
+      /*COMMENTS_STYLE*/
     </style>
   </head>
   <body>
@@ -105,6 +106,7 @@
         </div>
       </div>
       <div class="tools">
+        <button data-action="comments" data-icon="message" title="热门评论" aria-label="热门评论"></button>
         <button id="words" data-action="lyrics" title="歌词">词</button>
         <button id="mute" data-action="mute" title="静音"></button>
         <input id="volume" aria-label="音量" type="range" min="0" max="100" value="70" />
@@ -114,6 +116,9 @@
     <section id="portable" aria-label="随身听" hidden>
       <!--HEADSET-->
       <div class="pod-bar" data-drag>
+        <button data-action="comments" title="查看当前歌曲的热门评论">
+          <span data-icon="message"></span>评论
+        </button>
         <button data-action="portable" title="返回完整曲库 (Esc)">
           <span data-icon="library"></span>完整曲库
         </button>
@@ -181,6 +186,7 @@
     <div id="toast" role="status" hidden></div>
     <div id="drop" hidden>松开以添加音乐或文件夹</div>
     <script>
+      /*COMMENTS*/
       /*PORTABLE*/
       /*APP*/
     </script>

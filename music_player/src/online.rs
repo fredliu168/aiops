@@ -40,26 +40,29 @@ struct Record {
 }
 
 pub fn searchable(track: &Track) -> bool {
-    track.duration.is_finite()
-        && track.duration > 0.0
-        && [&track.title, &track.artist].into_iter().all(|s| {
-            let s = s.trim();
-            s.len() <= 512
-                && !s.contains(['/', '\\', '@'])
-                && !s.chars().any(char::is_control)
-                && !matches!(
-                    s.to_lowercase().as_str(),
-                    "" | "未知"
-                        | "未知歌手"
-                        | "未知艺术家"
-                        | "未知歌曲"
-                        | "未知曲目"
-                        | "unknown"
-                        | "unknown artist"
-                        | "unknown title"
-                        | "<unknown>"
-                )
-        })
+    track.duration.is_finite() && track.duration > 0.0 && searchable_names(track)
+}
+
+/// 联网匹配歌词或评论时，只允许歌名和歌手作为搜索条件。
+pub fn searchable_names(track: &Track) -> bool {
+    [&track.title, &track.artist].into_iter().all(|s| {
+        let s = s.trim();
+        s.len() <= 512
+            && !s.contains(['/', '\\', '@'])
+            && !s.chars().any(char::is_control)
+            && !matches!(
+                s.to_lowercase().as_str(),
+                "" | "未知"
+                    | "未知歌手"
+                    | "未知艺术家"
+                    | "未知歌曲"
+                    | "未知曲目"
+                    | "unknown"
+                    | "unknown artist"
+                    | "unknown title"
+                    | "<unknown>"
+            )
+    })
 }
 
 fn select(track: &Track, records: Vec<Record>) -> Option<String> {

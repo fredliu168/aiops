@@ -1,0 +1,201 @@
+/* 展开随身听时，热评占用原来曲库的位置，保留曲库滚动位置和左侧播放控件。 */
+#podLibrary:has(> #drawer) {
+  position: relative;
+}
+#podLibrary:has(> #drawer) > :not(#drawer) {
+  visibility: hidden;
+}
+#portable:has(#podLibrary > #drawer) #podHeadset {
+  mask-image: linear-gradient(90deg, #000 32%, #0002 41% 86%, #000 92%);
+}
+#podLibrary > #drawer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0 0.9em;
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  color: inherit;
+}
+#podLibrary > #drawer h3 {
+  font-size: 1.65em;
+}
+#drawer[data-mode="comments"] {
+  --panel-accent: var(--active);
+}
+body.listening #drawer[data-mode="comments"] {
+  --panel-accent: #cc631f;
+}
+.dark body.listening #drawer[data-mode="comments"] {
+  --panel-accent: #ffab69;
+}
+[data-action="comments"][aria-expanded="true"] {
+  color: var(--active);
+}
+#drawer[data-mode="comments"] .frame-head,
+.comment-song,
+.comment-sources,
+.comment-meta,
+.comment-likes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+#drawer[data-mode="comments"] .plain {
+  color: var(--faded);
+}
+#drawer[data-mode="comments"] .plain:hover {
+  background: var(--hover);
+  color: var(--panel-accent);
+}
+.comment-song {
+  gap: 12px;
+  margin-bottom: 1em;
+}
+.comment-song .art {
+  height: 3.2em;
+  border-radius: 8px;
+}
+.comment-song .label {
+  flex: 1;
+}
+.comment-song b {
+  font-weight: 630;
+}
+#commentCurrent,
+.comment-state button {
+  color: var(--panel-accent);
+  font-size: 0.9em;
+  font-weight: 550;
+}
+.comment-sources {
+  gap: 1.6em;
+  border-bottom: 1px solid var(--edge);
+}
+.comment-sources button {
+  position: relative;
+  padding: 0.35em 0 0.85em;
+  font-size: 0.96em;
+  font-weight: 550;
+  color: var(--faded);
+}
+.comment-sources button[aria-pressed="true"],
+.comment-sources button:hover {
+  color: var(--panel-accent);
+}
+.comment-sources button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  border-radius: 3px;
+  background: currentColor;
+}
+#commentList {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 4px;
+  font-size: 0.94em;
+}
+#commentList article {
+  display: grid;
+  grid-template-columns: 2.5em minmax(0, 1fr);
+  gap: 0.44em 0.85em;
+  padding-block: 1.2em;
+}
+#commentList article + article {
+  border-top: 1px solid var(--edge);
+}
+.comment-avatar {
+  display: grid;
+  place-items: center;
+  grid-row: span 3;
+  width: 100%;
+  align-self: start;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #d9f2e9;
+  color: #226751;
+  font-weight: 600;
+}
+.comment-avatar.tone-1 {
+  background: #f9e4d5;
+  color: #964e24;
+}
+.comment-avatar.tone-2 {
+  background: #dceafa;
+  color: #335b91;
+}
+.comment-avatar.tone-3 {
+  background: #ece5fa;
+  color: #79519a;
+}
+.comment-meta b {
+  font-weight: 610;
+}
+.comment-likes,
+#commentList time {
+  color: var(--faded);
+  font-size: 0.86em;
+}
+#commentList time:empty {
+  display: none;
+}
+.comment-likes {
+  margin-left: auto;
+  gap: 4px;
+}
+.comment-likes svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+#commentList article p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.68;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.comment-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 85%;
+  color: var(--faded);
+  text-align: center;
+}
+.comment-state svg {
+  width: 2.2em;
+  height: 2.2em;
+  color: var(--panel-accent);
+}
+/* 收起曲库的迷你机身。 */
+.portable-mode > #drawer[data-mode="comments"] {
+  --panel-accent: #0086ea;
+  inset: 7% 4% 4%;
+  margin-inline: auto;
+  width: min(92%, 450px);
+  font-size: 13px;
+  padding: 12px;
+}
+.dark .portable-mode > #drawer[data-mode="comments"] {
+  --panel-accent: #52b2ff;
+}
+.portable-mode > #drawer[data-mode="comments"] .frame-head {
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.portable-mode > #drawer[data-mode="comments"] h3 {
+  font-size: 15px;
+}
+.portable-mode > #drawer #commentList article {
+  grid-template-columns: minmax(0, 1fr);
+}
+.portable-mode > #drawer .comment-avatar {
+  display: none;
+}

@@ -21,6 +21,7 @@ function createPortable() {
   new ResizeObserver(layoutHeadset).observe($("podHeadset"));
 
   function compact(value) {
+    closeDrawer();
     $("podLibrary").hidden = value;
     root.classList.toggle("compact", value);
     $("collapsePod").setAttribute("aria-expanded", String(!value));
@@ -134,7 +135,8 @@ function createPortable() {
     const open = !root.hidden;
     if (open !== lib.portable) {
       root.hidden = !lib.portable;
-      drawer.hidden = popup.hidden = true;
+      closeDrawer();
+      popup.hidden = true;
       document.body.classList.toggle("portable-mode", lib.portable);
       for (const el of all("aside,header,main,footer")) el.inert = lib.portable;
       if (!lib.portable) {
@@ -209,7 +211,7 @@ function createPortable() {
     return clock(value).replace(/^0/, "");
   }
 
-  // 只画小屏能容纳的五行，大曲库也无需复制整份列表到 DOM。
+  // 只画小屏能容纳的菜单项，大曲库也无需复制整份列表到 DOM。
   function showMenu(name, index = 0) {
     page = name;
     selection = index;
@@ -233,7 +235,8 @@ function createPortable() {
     showMenu("queue", lib.queue.ids.indexOf(songId));
   }
   function renderMenu() {
-    if (page === "main") items = ["正在播放", "播放队列", "全部歌曲", "我喜欢", "播放设置"];
+    display.classList.toggle("main-menu", page === "main");
+    if (page === "main") items = ["正在播放", "播放队列", "热门评论", "全部歌曲", "我喜欢", "播放设置"];
     else if (page === "options")
       items = [
         "随机播放　" + (lib.queue.shuffle ? "开" : "关"),
@@ -250,10 +253,11 @@ function createPortable() {
   }
   function drawMenu() {
     selection = Math.max(0, Math.min(items.length - 1, selection));
-    const first = Math.max(0, Math.min(items.length - 5, selection - 2));
+    const size = page === "main" ? 6 : 5;
+    const first = Math.max(0, Math.min(items.length - size, selection - 2));
     display.innerHTML =
       items
-        .slice(first, first + 5)
+        .slice(first, first + size)
         .map((item, i) => {
           const t = page === "all" ? item : byId.get(item);
           const label = t ? t.title : item;
@@ -262,12 +266,17 @@ function createPortable() {
         })
         .join("") || "<p>暂无歌曲</p>";
   }
-  function confirm() {
+  function confirm(event) {
     if (!page) return queue();
     if (!items.length) return showMenu("");
     if (page === "main") {
       if (selection === 1) return queue();
-      return showMenu(["", "queue", "all", "liked", "options"][selection]);
+      if (selection === 2) {
+        event?.stopPropagation();
+        showMenu("");
+        return comments.open(songId);
+      }
+      return showMenu(["", "queue", "", "all", "liked", "options"][selection]);
     }
     if (page === "options") {
       const action = [
@@ -313,7 +322,7 @@ function createPortable() {
     const btn = e.target.closest("[data-choice]");
     if (btn) {
       selection = +btn.dataset.choice;
-      confirm();
+      confirm(e);
     }
   };
   $("podBack").onclick = back;

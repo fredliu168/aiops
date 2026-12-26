@@ -126,7 +126,7 @@ function showPage(name, record = true) {
   sortKey = "";
   order = 1;
   search.value = "";
-  drawer.hidden = true;
+  closeDrawer();
   popup.hidden = true;
   limit = 150;
   render();
@@ -148,6 +148,7 @@ function libraryRows(page = view, term = search.value) {
 function render() {
   favorites = new Set(lib.favorites);
   byId = new Map(lib.songs.map((t) => [t.id, t]));
+  comments.sync();
   document.documentElement.classList.toggle("dark", lib.dark);
   if (pod.render()) {
     observeArt();
@@ -177,7 +178,7 @@ function render() {
   renderMusic();
   renderTurntable();
   renderFooter();
-  if (!drawer.hidden) renderDrawer();
+  if (!drawer.hidden && drawer.dataset.mode !== "comments") renderDrawer();
   observeArt();
 }
 function renderLocalRefresh() {
@@ -311,7 +312,8 @@ function wakePlayer() {
 function setTurntable(open) {
   const visible = !turntable.hidden;
   if (open === visible) return;
-  drawer.hidden = popup.hidden = true;
+  closeDrawer();
+  popup.hidden = true;
   turntable.hidden = !open;
   document.body.classList.toggle("listening", open);
   for (const el of all("aside, header, main")) el.inert = open;
@@ -352,7 +354,7 @@ function renderTurntable() {
   }
   if (openOnPlay === song.id) {
     openOnPlay = undefined;
-    drawer.hidden = true;
+    closeDrawer();
     setTurntable(true);
   }
   if (turntable.hidden) return;
@@ -431,6 +433,7 @@ function more(anchor, id) {
   const attrs = `data-id="${id}"`;
   const entries = [
     ["enqueue", lib.queue.ids.includes(id) ? "已在播放队列" : "加入播放队列", "playlist-add", attrs],
+    ["comments", "热门评论", "message", attrs],
     ["newList", "添加到新歌单", "plus", attrs],
     ...lib.lists.map((l, i) => [
       "inList",
@@ -723,6 +726,11 @@ function requestLyrics(id) {
   lyricId = id;
   findingLyrics(id);
   send("lyrics", { id });
+}
+function closeDrawer() {
+  if (drawer.hidden) return;
+  if (drawer.dataset.mode === "comments") comments.close();
+  drawer.hidden = true;
 }
 function renderDrawer() {
   const queue = drawer.dataset.mode === "queue";
@@ -1026,10 +1034,20 @@ function activate(el) {
       modal.close();
       break;
     case "closeDrawer":
-      drawer.hidden = true;
+      closeDrawer();
+      break;
+    case "comments":
+      comments.open(id ?? lib.queue.current);
+      break;
+    case "commentPlatform":
+      comments.select(el.dataset.platform);
+      break;
+    case "refreshComments":
+      comments.refresh();
       break;
     case "lyrics":
     case "queue":
+      if (drawer.dataset.mode === "comments") closeDrawer();
       drawer.hidden = !drawer.hidden && drawer.dataset.mode === action;
       drawer.dataset.mode = action;
       if (!drawer.hidden) {
@@ -1113,10 +1131,11 @@ document.addEventListener("click", (e) => {
   if (
     !modal.open &&
     !drawer.contains(e.target) &&
+    el?.dataset.action !== "comments" &&
     !e.target.closest("footer") &&
     !popup.contains(e.target)
   )
-    drawer.hidden = true;
+    closeDrawer();
   if (el && !el.disabled) activate(el);
 });
 document.addEventListener("mousedown", (e) => {
@@ -1140,6 +1159,14 @@ document.addEventListener("dblclick", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (modal.open) return;
+  if (!drawer.hidden && drawer.dataset.mode === "comments") {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeDrawer();
+      return;
+    }
+    if (drawer.contains(e.target)) return;
+  }
   if (lib?.portable && pod.keydown(e)) {
     e.preventDefault();
     return;
@@ -1172,7 +1199,7 @@ search.oninput = () => {
   renderMusic();
   observeArt();
   $("main").scrollTop = 0;
-  drawer.hidden = true;
+  closeDrawer();
 };
 $("volume").oninput = (e) => volume(+e.target.value);
 $("seek").oninput = (e) => {
@@ -1274,6 +1301,9 @@ window.receive = (msg) => {
     case "lyrics":
       showLyrics(msg);
       break;
+    case "comments":
+      comments.receive(msg);
+      break;
     case "listing":
       showListing(msg);
       break;
@@ -1315,5 +1345,6 @@ window.receive = (msg) => {
       break;
   }
 };
+const comments = createComments();
 const pod = createPortable();
 send("ready");

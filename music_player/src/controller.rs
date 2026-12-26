@@ -1,6 +1,6 @@
 //! 音频和曲库只由控制线程修改。扫描、封面与网络请求在其他线程执行。
 use crate::{
-    analysis,
+    analysis, comments,
     folders::{Indexes, Kind, Scanned},
     models::{BEAT, MEL, SPLEETER, WHISPER},
     song_cover::{self, Mode as CoverMode},
@@ -42,6 +42,7 @@ enum Work {
     LocalScan { scan: Scan, refresh: bool },
     Indexed(Scanned),
     Cover(song_cover::Response),
+    Comments(Token, Value),
     Lyrics(Token, Found),
     LrcFailed(u64, String),
     LinkLyrics(u64, Option<Vec<u8>>),
@@ -113,6 +114,7 @@ struct Controller {
     covers: mpsc::Sender<song_cover::Request>,
     cover_jobs: HashMap<u64, (CoverMode, Arc<()>)>,
     cover_revision: u64,
+    comment_job: Option<Arc<()>>,
     lyrics: Option<LyricJob>,
     analysis: Option<AnalysisJob>,
     auto_pending: bool,
@@ -155,6 +157,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             covers,
             cover_jobs: HashMap::new(),
             cover_revision: 0,
+            comment_job: None,
             lyrics: None,
             analysis: None,
             auto_pending: false,
@@ -492,6 +495,19 @@ impl Controller {
                     self.find_cover(id, CoverMode::Playing);
                 }
             }
+            "comments" => {
+                let platform = match cmd["platform"].as_str() {
+                    Some("qq") => "qq",
+                    Some("netease") => "netease",
+                    _ => return Err("请选择评论平台".into()),
+                };
+                self.comments(
+                    id()?,
+                    platform,
+                    cmd["request"].as_u64().ok_or("缺少请求编号")?,
+                );
+            }
+            "cancelComments" => self.comment_job = None,
             "cover" | "refreshCover" => {
                 let id = id()?;
                 self.find_cover(
@@ -805,6 +821,41 @@ impl Controller {
         };
         self.cover_jobs.insert(id, (mode, guard));
         let _ = self.covers.send(job);
+    }
+
+    // 评论只按用户打开的曲目查询。切歌不自动把下一首歌的信息发给平台。
+    fn comments(&mut self, id: u64, platform: &'static str, request: u64) {
+        self.comment_job = None;
+        let mut reply = json!({
+            "event":"comments", "id":id, "platform":platform, "request":request,
+            "items":[], "error":""
+        });
+        let track = match self.library.song(id) {
+            Some(song) if song.source != Source::Demo => song.track.clone(),
+            song => {
+                reply["error"] = if song.is_some() {
+                    json!("试听曲没有对应的平台评论")
+                } else {
+                    json!("曲库中没有这首歌")
+                };
+                (self.emit)(reply);
+                return;
+            }
+        };
+        let token = Arc::downgrade(self.comment_job.insert(Arc::new(())));
+        let work = self.work.clone();
+        thread::spawn(move || {
+            let cancelled = || token.strong_count() == 0;
+            let result = comments::lookup(&track, platform, &cancelled);
+            if cancelled() {
+                return;
+            }
+            match result {
+                Ok(items) => reply["items"] = json!(items),
+                Err(message) => reply["error"] = json!(message),
+            }
+            let _ = work.send(Work::Comments(token, reply));
+        });
     }
 
     fn lyric_store(&self, id: u64) -> Result<Store, String> {
@@ -1139,6 +1190,10 @@ impl Controller {
                     self.toast(notice);
                 }
             }
+            Work::Comments(token, reply) if token.strong_count() != 0 => {
+                self.comment_job = None;
+                (self.emit)(reply);
+            }
             Work::Lyrics(token, result) if token.strong_count() != 0 => {
                 if let Some(job) = &mut self.lyrics {
                     let mut response = json!(result);
@@ -1327,6 +1382,28 @@ mod tests {
             self.tx.send(Input::Shutdown).unwrap();
             self.event("closed");
         }
+    }
+
+    #[test]
+    fn comments_are_explicit_and_keep_song_and_request_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.json");
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"comments","id":1,"platform":"other","request":1}));
+        assert_eq!(session.event("toast")["text"], "请选择评论平台");
+        for (id, platform, request) in [(2, "qq", 7), (99, "netease", 8)] {
+            session.cmd(json!({"cmd":"comments","id":id,"platform":platform,"request":request}));
+            let reply = session.event("comments");
+            assert_eq!(reply["id"], id);
+            assert_eq!(reply["platform"], platform);
+            assert_eq!(reply["request"], request);
+            assert_eq!(reply["items"], json!([]));
+            assert!(!reply["error"].as_str().unwrap().is_empty());
+        }
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(session.event("library")["data"]["queue"]["current"], 1);
+        session.close();
+        assert!(!path.exists());
     }
 
     #[test]
