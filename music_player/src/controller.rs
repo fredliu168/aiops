@@ -268,7 +268,7 @@ impl Controller {
     }
 
     fn waveform(&self) {
-        if !self.waveform_visible || !self.library.portable {
+        if !self.waveform_visible {
             return;
         }
         let (end, levels) = self.audio.waveform().unwrap_or_default();
@@ -1526,13 +1526,18 @@ mod tests {
     }
 
     #[test]
-    fn waveform_updates_only_while_the_portable_view_is_visible() {
+    fn waveform_subscription_works_in_both_views_and_stops_when_hidden() {
         let dir = tempfile::tempdir().unwrap();
         let session = Session::new(&dir.path().join("library.json"));
         session.cmd(json!({"cmd":"watchWaveform","enabled":true}));
         let wave = session.event("waveform");
         assert_eq!(wave["end"], 0);
         assert_eq!(wave["levels"], json!([]));
+
+        session.cmd(json!({"cmd":"portable"}));
+        assert_eq!(session.event("library")["data"]["portable"], false);
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(session.event("waveform")["id"], 1);
 
         session.cmd(json!({"cmd":"watchWaveform","enabled":false}));
         session.cmd(json!({"cmd":"ready"}));

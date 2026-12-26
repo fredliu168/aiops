@@ -17,7 +17,6 @@ function createPortable() {
   let page = "",
     selection = 0,
     items = [];
-  const wave = createSpectrum($("podWaveform"), $("toggleSpectrum"));
   new ResizeObserver(layoutHeadset).observe($("podHeadset"));
 
   function compact(value) {
@@ -166,7 +165,6 @@ function createPortable() {
       if (song) requestLyrics(song.id);
       else lyrics("");
     }
-    wave.refresh(songId);
     if (page) renderMenu();
     update();
     return true;
@@ -410,7 +408,7 @@ function createPortable() {
   function refreshOptions() {
     if (page === "options") renderMenu();
   }
-  return { render, update, lyrics, keydown, resetList, refreshOptions, waveform: wave.receive };
+  return { render, update, lyrics, keydown, resetList, refreshOptions };
 }
 
 // 用机身宽度做比例尺，插头和自然垂下的线圈随机身缩放。末段接到耳塞分线器。
@@ -456,6 +454,8 @@ function spectrumHeights(levels) {
 
 function createSpectrum(canvas, button) {
   const ctx = canvas.getContext("2d");
+  // 两个界面共用画布和音频订阅，各自保留显隐选择。
+  const hiddenIn = new Set();
   const outer = 55; // 最低频只在正中央画一次。
   let visible = false,
     track,
@@ -465,11 +465,15 @@ function createSpectrum(canvas, button) {
     frame,
     tint;
 
-  // 只隐藏画布，保留同尺寸的按钮和键盘焦点，便于原位恢复。
+  function setHidden(hidden) {
+    canvas.hidden = hidden;
+    button.setAttribute("aria-pressed", String(!hidden));
+    button.title = hidden ? "显示双峰频谱" : "隐藏双峰频谱";
+  }
   button.onclick = () => {
-    canvas.hidden = !canvas.hidden;
-    button.setAttribute("aria-pressed", String(!canvas.hidden));
-    button.title = canvas.hidden ? "显示双峰频谱" : "隐藏双峰频谱";
+    if (canvas.hidden) hiddenIn.delete(button.parentElement);
+    else hiddenIn.add(button.parentElement);
+    setHidden(!canvas.hidden);
   };
   button.onkeydown = (event) => {
     if (event.code === "Space" || event.key === "Enter") event.stopPropagation();
@@ -562,7 +566,11 @@ function createSpectrum(canvas, button) {
       frame = requestAnimationFrame(animate);
     }
   }
-  function refresh(id) {
+  function refresh(id, host = button.parentElement) {
+    if (host !== button.parentElement) {
+      host.append(button);
+      setHidden(hiddenIn.has(host));
+    }
     if (id !== track) {
       reset();
       track = id;
@@ -577,7 +585,7 @@ function createSpectrum(canvas, button) {
   function resize() {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    const active = !document.hidden && width > 0 && height > 0;
+    const active = !canvas.hidden && !document.hidden && width > 0 && height > 0;
     if (visible !== active) {
       visible = active;
       send("watchWaveform", { enabled: active });

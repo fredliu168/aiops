@@ -150,7 +150,9 @@ function render(commentDatabase) {
   byId = new Map(lib.songs.map((t) => [t.id, t]));
   comments.sync(commentDatabase);
   document.documentElement.classList.toggle("dark", lib.dark);
-  if (pod.render()) {
+  const portable = pod.render();
+  spectrum.refresh(lib.queue.current, portable ? $("portable") : document.querySelector("footer"));
+  if (portable) {
     observeArt();
     return;
   }
@@ -1263,7 +1265,7 @@ window.receive = (msg) => {
       document.documentElement.classList.toggle("frameless", msg.active);
       break;
     case "waveform":
-      pod.waveform(msg);
+      spectrum.receive(msg);
       break;
     case "status":
       updateStatus(msg);
@@ -1354,4 +1356,5 @@ window.receive = (msg) => {
 };
 const comments = createComments();
 const pod = createPortable();
+const spectrum = createSpectrum($("podWaveform"), $("toggleSpectrum"));
 send("ready");

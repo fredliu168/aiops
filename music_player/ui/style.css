@@ -44,13 +44,15 @@
   box-sizing: border-box;
 }
 body {
+  --spectrum-space: clamp(32px, 5.4vh, 54px);
+  --player-height: calc(var(--foot) + var(--spectrum-space));
   margin: 0;
   background: var(--surface);
   color: var(--ink);
   height: 100vh;
   display: grid;
   grid-template-columns: var(--side) minmax(0, 1fr);
-  grid-template-rows: 64px minmax(0, 1fr) var(--foot);
+  grid-template-rows: 64px minmax(0, 1fr) var(--player-height);
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -527,15 +529,56 @@ main {
 .love:hover {
   color: #fa5260;
 }
+body:not(.listening):has(footer #toggleSpectrum[aria-pressed="false"]) {
+  --spectrum-space: clamp(19px, 3.1vh, 30px);
+}
+body.listening,
+body.portable-mode {
+  --spectrum-space: 0px;
+}
 footer {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-rows: var(--spectrum-space) 1fr;
   align-items: center;
   padding: 0 22px;
   border-top: 1px solid var(--edge);
   background: var(--surface);
   z-index: 4;
+}
+footer > :not(#toggleSpectrum) {
+  grid-row: 2;
+}
+footer #toggleSpectrum {
+  grid-area: 1 / 1 / 2 / -1;
+  justify-self: center;
+  width: min(92%, 1580px);
+  height: 100%;
+  min-height: 0;
+}
+body.listening #toggleSpectrum {
+  display: none;
+}
+#podWaveform {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  mask-image: linear-gradient(to right, #0003, black 6%, black 94%, #0003);
+}
+#toggleSpectrum:active {
+  transform: none;
+}
+/* 收起后保留整行点击区域，短横线提示可以原位展开。 */
+footer #toggleSpectrum[aria-pressed="false"]::after {
+  content: "";
+  width: 36px;
+  height: 3px;
+  background: var(--line);
+  border-radius: 3px;
+}
+footer #toggleSpectrum:is(:hover, :focus-visible)::after {
+  background: #269bf2;
 }
 #current {
   gap: 12px;
@@ -656,7 +699,7 @@ dialog {
 #drawer {
   right: 14px;
   top: 60px;
-  bottom: calc(var(--foot) + 10px);
+  bottom: calc(var(--player-height) + 10px);
   width: 370px;
   padding: 18px 20px;
   display: flex;
@@ -984,7 +1027,7 @@ p.loading {
   }
 }
 #toast {
-  bottom: calc(var(--foot) + 20px);
+  bottom: calc(var(--player-height) + 20px);
   left: 50%;
   transform: translateX(-50%);
   max-width: 76%;

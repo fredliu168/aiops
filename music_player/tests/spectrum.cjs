@@ -18,10 +18,11 @@ test("低音带动双峰，高频独立变化", () => {
   assert(high[45] > bass[45] && high[45] > high[46]);
 });
 
-test("在同一按钮切换频谱，隐藏后停止绘制和订阅，恢复时丢弃旧数据", () => {
+function fixture() {
   const watch = [];
   let resize, frame;
-  const bars = [], dots = [];
+  const bars = [],
+    dots = [];
   const ctx = {
     createLinearGradient: () => ({ addColorStop() {} }),
     clearRect() {
@@ -64,12 +65,29 @@ test("在同一按钮切换频谱，隐藏后停止绘制和订阅，恢复时�
     send: (cmd, { enabled }) => watch.push([cmd, enabled]),
   });
   const view = setup(canvas, button);
+  return {
+    view,
+    button,
+    canvas,
+    watch,
+    resize,
+    bars,
+    dots,
+    get frame() {
+      return frame;
+    },
+  };
+}
+
+test("在同一按钮切换频谱，隐藏后停止绘制和订阅，恢复时丢弃旧数据", () => {
+  const f = fixture();
+  const { view, button, canvas, watch, resize, bars, dots } = f;
   const sample = { id: 1, end: 100, levels: Array(56).fill(180) };
   view.refresh(1);
   resize();
   const idle = bars.slice();
   view.receive(sample);
-  frame(85);
+  f.frame(85);
   assert.deepEqual(bars, bars.slice().reverse());
   assert(Math.max(...bars) > Math.max(...idle));
   assert(dots.length > 0);
@@ -78,21 +96,62 @@ test("在同一按钮切换频谱，隐藏后停止绘制和订阅，恢复时�
   assert.equal(button["aria-pressed"], "false");
   assert.equal(canvas.hidden, true);
   view.receive(sample);
-  assert.equal(frame, null);
+  assert.equal(f.frame, null);
   button.onclick();
   resize();
   assert.equal(button["aria-pressed"], "true");
   assert.equal(canvas.hidden, false);
   assert.deepEqual(bars, idle);
-  assert.deepEqual(watch, [true, false, true].map((enabled) => ["watchWaveform", enabled]));
+  assert.deepEqual(
+    watch,
+    [true, false, true].map((enabled) => ["watchWaveform", enabled]),
+  );
   view.refresh(2);
   view.receive(sample);
-  assert.equal(frame, null);
+  assert.equal(f.frame, null);
   view.receive({ ...sample, id: 2 });
-  frame(85);
+  f.frame(85);
   assert(dots.length > 0);
-  frame(500);
+  f.frame(500);
   assert.equal(dots.length, 0);
   view.receive({ ...sample, id: 2, levels: Array(56).fill(0) });
   assert.deepEqual(bars, idle);
+});
+
+test("曲库播放栏和随身听共用画布，分别记住显隐，切换时不重复订阅", () => {
+  const { view, button, canvas, watch, resize } = fixture();
+  const host = () => ({
+    append(child) {
+      assert.equal(child, button);
+      child.parentElement = this;
+    },
+  });
+  const footer = host(),
+    portable = host();
+  function show(parent, id = 1) {
+    view.refresh(id, parent);
+    resize();
+    assert.equal(button.parentElement, parent);
+  }
+  show(footer);
+  show(portable);
+  assert.equal(watch.length, 1);
+  show(footer);
+  button.onclick();
+  resize();
+  show(footer, 2);
+  assert.equal(canvas.hidden, true);
+  assert.equal(button.title, "显示双峰频谱");
+  show(portable, 2);
+  assert.equal(canvas.hidden, false);
+  assert.equal(button.title, "隐藏双峰频谱");
+  show(footer, 2);
+  assert.equal(button["aria-pressed"], "false");
+  button.onclick();
+  resize();
+  assert.equal(canvas.hidden, false);
+  assert.deepEqual(
+    watch,
+    [true, false, true, false, true].map((enabled) => ["watchWaveform", enabled]),
+  );
 });

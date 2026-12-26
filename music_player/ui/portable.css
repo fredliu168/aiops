@@ -164,17 +164,15 @@
     --pod-width: min(92vw, 52.6vh, 590px);
   }
 }
-#toggleSpectrum {
+#portable #toggleSpectrum {
   position: absolute;
   bottom: 0;
   width: min(87vw, 142vh, 1580px);
   height: min(7.6vh, 85px, 9.5vh - 11px);
   align-items: flex-start;
 }
-#podWaveform {
-  width: 100%;
+#portable #podWaveform {
   height: min(6.64vh, 74px);
-  mask-image: linear-gradient(to right, #0003, black 6%, black 94%, #0003);
 }
 .compact .pod-bar,
 .compact #podHeadset,
