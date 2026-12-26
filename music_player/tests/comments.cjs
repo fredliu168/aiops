@@ -18,7 +18,14 @@ function fixture() {
   const byId = new Map(
     [1, 2].map((id) => [id, { title: "曲目" + id, artist: "歌手", source: "local" }]),
   );
-  const elements = { commentList: list, commentCount: {}, commentCurrent: {}, podLibrary: {} };
+  const elements = {
+    commentList: list,
+    commentCount: {},
+    commentCurrent: {},
+    podLibrary: {},
+    localTools: {},
+    commentTitle: {},
+  };
   let now = 1;
   const view = runInNewContext(script + "\ncreateComments()", {
     drawer,
@@ -37,8 +44,71 @@ function fixture() {
     const items = error ? [] : [{ author: "听众", text, likes: 100, time: 44057639000 }];
     view.receive({ ...request, items, error });
   }
-  return { view, queue, sent, list, reply, expire: () => (now += 300001) };
+  return { view, queue, sent, list, reply, tools: elements.localTools, expire: () => (now += 300001) };
 }
+
+test("本地优先，筛选不重复读库，回复按纯文本显示，刷新与重新打开均读新数据", () => {
+  const { view, sent, list, tools } = fixture();
+  view.sync("/test/comments.sqlite");
+  assert.equal(sent.length, 0);
+  view.open(1);
+  assert.deepEqual(sent[0], { cmd: "comments", id: 1, platform: "local", request: 1 });
+  const row = { author: "听众", likes: 1, time: 0, replies: [] };
+  const items = [
+    { ...row, text: "双标签", hot: true, latest: true, replies: [{ ...row, text: "<回复>" }] },
+    { ...row, text: "新评论", latest: true, time: 1600000000000 },
+    { ...row, text: "历史评论" },
+  ];
+  view.receive({ ...sent[0], items });
+  assert.match(list.innerHTML, /双标签/);
+  assert.match(list.innerHTML, /&lt;回复>/);
+  assert.doesNotMatch(list.innerHTML, /新评论/);
+  assert.match(tools.innerHTML, /全部 3/);
+  view.filter("latest");
+  assert.ok(list.innerHTML.indexOf("新评论") < list.innerHTML.indexOf("双标签"));
+  view.filter("all");
+  assert.equal(list.innerHTML.match(/双标签/g).length, 1);
+  assert.match(list.innerHTML, /历史评论/);
+  assert.equal(sent.length, 1);
+  view.refresh();
+  view.receive({ ...sent[1], items: [{ ...row, text: "已更新" }] });
+  assert.match(list.innerHTML, /已更新/);
+  view.close();
+  view.open(1);
+  assert.equal(sent.length, 3);
+  assert.ok(sent.every((r) => r.platform === "local"));
+});
+
+test("同名版本由用户选择，换库时取消旧请求，未匹配不会自动联网", () => {
+  const { view, sent, list, reply, tools } = fixture();
+  view.sync("/test/a.sqlite");
+  view.open(2);
+  const versions = [
+    { id: "5", count: 20 },
+    { id: "8", count: 10 },
+  ];
+  view.receive({ ...sent[0], items: [], versions, selected: "" });
+  assert.match(list.innerHTML, /选择/);
+  assert.match(tools.innerHTML, /编号 8/);
+  view.version("7");
+  assert.equal(sent.length, 1);
+  view.version("8");
+  assert.equal(sent[1].version, "8");
+  view.sync("/test/b.sqlite");
+  assert.equal(sent[2].cmd, "cancelComments");
+  assert.equal(sent[3].version, undefined);
+  reply(sent[3], "", "未收录");
+  reply(sent[1], "旧库");
+  assert.match(list.innerHTML, /未收录/);
+  assert.doesNotMatch(list.innerHTML, /旧库/);
+  assert.equal(sent.length, 4);
+  assert.equal(sent[3].platform, "local");
+  view.select("qq");
+  assert.equal(sent.at(-1).platform, "qq");
+  view.close();
+  view.open(1);
+  assert.equal(sent.at(-1).platform, "local");
+});
 
 test("只有主动查看才请求热评，播放队列变化不重置面板，关闭时取消", () => {
   const { view, queue, sent, list, reply } = fixture();

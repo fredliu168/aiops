@@ -59,6 +59,8 @@ pub struct Library {
     pub lyrics_by_line: bool,
     pub online_covers: bool,
     pub asset_folders: FolderPaths,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment_file: Option<PathBuf>,
     pub server: String,
     pub queue: Queue,
     next_id: u64,
@@ -81,6 +83,7 @@ impl Default for Library {
             lyrics_by_line: false,
             online_covers: false,
             asset_folders: FolderPaths::default(),
+            comment_file: None,
             server: String::new(),
             queue: Queue::default(),
             next_id: 1,

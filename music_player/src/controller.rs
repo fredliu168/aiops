@@ -2,6 +2,7 @@
 use crate::{
     analysis, comments,
     folders::{Indexes, Kind, Scanned},
+    local_comments,
     models::{BEAT, MEL, SPLEETER, WHISPER},
     song_cover::{self, Mode as CoverMode},
     song_lyrics::{Found, Request, Store},
@@ -29,6 +30,7 @@ pub enum Input {
     Cmd(Value),
     Import(Vec<PathBuf>),
     AssetFolder(Kind, PathBuf),
+    CommentFile(PathBuf),
     LinkLyrics(u64, PathBuf),
     Shutdown,
 }
@@ -43,6 +45,7 @@ enum Work {
     Indexed(Scanned),
     Cover(song_cover::Response),
     Comments(Token, Value),
+    CommentFile(Token, Result<PathBuf, String>),
     Lyrics(Token, Found),
     LrcFailed(u64, String),
     LinkLyrics(u64, Option<Vec<u8>>),
@@ -115,6 +118,8 @@ struct Controller {
     cover_jobs: HashMap<u64, (CoverMode, Arc<()>)>,
     cover_revision: u64,
     comment_job: Option<Arc<()>>,
+    comment_picker: Option<Arc<()>>,
+    comment_database: Option<PathBuf>,
     lyrics: Option<LyricJob>,
     analysis: Option<AnalysisJob>,
     auto_pending: bool,
@@ -158,6 +163,8 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             cover_jobs: HashMap::new(),
             cover_revision: 0,
             comment_job: None,
+            comment_picker: None,
+            comment_database: None,
             lyrics: None,
             analysis: None,
             auto_pending: false,
@@ -174,6 +181,18 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
                     }
                 }
                 Ok(Input::Import(paths)) => app.import(paths),
+                Ok(Input::CommentFile(path)) => {
+                    let token = Arc::downgrade(app.comment_picker.insert(Arc::new(())));
+                    let work = app.work.clone();
+                    thread::spawn(move || {
+                        let result = if path.is_absolute() && path.to_str().is_some() {
+                            local_comments::validate(&path).map(|()| path)
+                        } else {
+                            Err("无法识别评论库路径".into())
+                        };
+                        let _ = work.send(Work::CommentFile(token, result));
+                    });
+                }
                 Ok(Input::AssetFolder(kind, path)) => {
                     if path.is_absolute() && path.to_str().is_some() {
                         app.set_folder(kind, Some(path));
@@ -262,6 +281,7 @@ impl Controller {
         (self.emit)(json!({
             "event":"library", "data":self.library, "connected":self.client.is_some(),
             "folders":self.indexes.status(&self.library.asset_folders),
+            "commentDatabase":self.comment_database,
             "coverRevision":self.cover_revision
         }));
     }
@@ -495,8 +515,15 @@ impl Controller {
                     self.find_cover(id, CoverMode::Playing);
                 }
             }
+            "clearCommentFile" => {
+                self.comment_picker = None;
+                self.library.comment_file = None;
+                self.detect_comment_database();
+                self.changed();
+            }
             "comments" => {
                 let platform = match cmd["platform"].as_str() {
+                    Some("local") => "local",
                     Some("qq") => "qq",
                     Some("netease") => "netease",
                     _ => return Err("请选择评论平台".into()),
@@ -505,6 +532,7 @@ impl Controller {
                     id()?,
                     platform,
                     cmd["request"].as_u64().ok_or("缺少请求编号")?,
+                    cmd["version"].as_str().map(str::to_owned),
                 );
             }
             "cancelComments" => self.comment_job = None,
@@ -741,7 +769,24 @@ impl Controller {
         self.status();
     }
 
+    // 只在启动、切换目录和重新扫描时探测，不在每次播放状态更新时访问磁盘。
+    fn detect_comment_database(&mut self) {
+        let folders = &self.library.asset_folders;
+        self.comment_database = self.library.comment_file.clone().or_else(|| {
+            [
+                folders.lyrics.as_deref(),
+                folders.covers.as_deref(),
+                self.path.as_deref().and_then(Path::parent),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|dir| dir.join("comments.sqlite"))
+            .find(|path| path.symlink_metadata().is_ok_and(|m| m.is_file()))
+        });
+    }
+
     fn sync_folders(&mut self, rescan: bool) {
+        self.detect_comment_database();
         let work = self.work.clone();
         self.indexes
             .sync(&self.library.asset_folders, rescan, move |result| {
@@ -824,7 +869,7 @@ impl Controller {
     }
 
     // 评论只按用户打开的曲目查询。切歌不自动把下一首歌的信息发给平台。
-    fn comments(&mut self, id: u64, platform: &'static str, request: u64) {
+    fn comments(&mut self, id: u64, platform: &'static str, request: u64, version: Option<String>) {
         self.comment_job = None;
         let mut reply = json!({
             "event":"comments", "id":id, "platform":platform, "request":request,
@@ -843,15 +888,31 @@ impl Controller {
             }
         };
         let token = Arc::downgrade(self.comment_job.insert(Arc::new(())));
+        let database = self.comment_database.clone();
         let work = self.work.clone();
         thread::spawn(move || {
             let cancelled = || token.strong_count() == 0;
-            let result = comments::lookup(&track, platform, &cancelled);
+            let result = if platform == "local" {
+                database
+                    .as_deref()
+                    .ok_or_else(|| "未找到 comments.sqlite，请选择本地评论库".to_owned())
+                    .and_then(|path| {
+                        local_comments::read(path, &track, version.as_deref(), &cancelled)
+                    })
+                    .map(|page| {
+                        reply["versions"] = json!(page.versions);
+                        reply["selected"] = json!(page.selected);
+                        reply["truncated"] = json!(page.truncated);
+                        json!(page.items)
+                    })
+            } else {
+                comments::lookup(&track, platform, &cancelled).map(|items| json!(items))
+            };
             if cancelled() {
                 return;
             }
             match result {
-                Ok(items) => reply["items"] = json!(items),
+                Ok(items) => reply["items"] = items,
                 Err(message) => reply["error"] = json!(message),
             }
             let _ = work.send(Work::Comments(token, reply));
@@ -1190,6 +1251,17 @@ impl Controller {
                     self.toast(notice);
                 }
             }
+            Work::CommentFile(token, result) if token.strong_count() != 0 => {
+                self.comment_picker = None;
+                match result {
+                    Ok(path) => {
+                        self.library.comment_file = Some(path);
+                        self.detect_comment_database();
+                        self.changed();
+                    }
+                    Err(message) => self.toast(message),
+                }
+            }
             Work::Comments(token, reply) if token.strong_count() != 0 => {
                 self.comment_job = None;
                 (self.emit)(reply);
@@ -1404,6 +1476,53 @@ mod tests {
         assert_eq!(session.event("library")["data"]["queue"]["current"], 1);
         session.close();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn local_comments_detect_reload_and_remember_only_valid_files() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("library.json");
+        let (dir, db) = local_comments::tests::fixture();
+        let auto = dir.path().join("comments.sqlite");
+        let (other, _db) = local_comments::tests::fixture();
+        let manual = other.path().join("comments.sqlite");
+        let mut library = Library::default();
+        let id = library.add(local_comments::tests::track(), Source::Local, "");
+        library.asset_folders.lyrics = Some(dir.path().to_owned());
+        library.save(&path).unwrap();
+
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        assert_eq!(session.indexed()["commentDatabase"], json!(auto));
+        for request in 1..=2 {
+            session.cmd(json!({"cmd":"comments","id":id,"platform":"local","request":request}));
+            let reply = session.event("comments");
+            assert_eq!(reply["error"], "");
+            assert_eq!(reply["selected"], "1");
+            assert_eq!(reply["items"].as_array().unwrap().len(), 4 - request);
+            db.execute("DELETE FROM comments WHERE cmid='b'", [])
+                .unwrap();
+        }
+        session.tx.send(Input::CommentFile(manual.clone())).unwrap();
+        assert_eq!(session.event("library")["commentDatabase"], json!(manual));
+        session.tx.send(Input::CommentFile(path.clone())).unwrap();
+        assert!(
+            session.event("toast")["text"]
+                .as_str()
+                .unwrap()
+                .contains("评论库")
+        );
+        session.close();
+
+        let session = Session::new(&path);
+        session.cmd(json!({"cmd":"ready"}));
+        let snapshot = session.indexed();
+        assert_eq!(snapshot["data"]["comment_file"], json!(manual));
+        assert_eq!(snapshot["commentDatabase"], json!(manual));
+        session.cmd(json!({"cmd":"clearCommentFile"}));
+        assert_eq!(session.event("library")["commentDatabase"], json!(auto));
+        session.close();
+        assert!(Library::load(&path).unwrap().comment_file.is_none());
     }
 
     #[test]

@@ -145,10 +145,10 @@ function libraryRows(page = view, term = search.value) {
   if (ids) return ids.map((id) => byId.get(id)).filter(Boolean);
   return page === "home" ? [...lib.songs] : lib.songs.filter((t) => t.source === page);
 }
-function render() {
+function render(commentDatabase) {
   favorites = new Set(lib.favorites);
   byId = new Map(lib.songs.map((t) => [t.id, t]));
-  comments.sync();
+  comments.sync(commentDatabase);
   document.documentElement.classList.toggle("dark", lib.dark);
   if (pod.render()) {
     observeArt();
@@ -1042,6 +1042,12 @@ function activate(el) {
     case "commentPlatform":
       comments.select(el.dataset.platform);
       break;
+    case "commentFilter":
+      comments.filter(el.dataset.filter);
+      break;
+    case "commentVersion":
+      comments.version(el.dataset.version);
+      break;
     case "refreshComments":
       comments.refresh();
       break;
@@ -1243,7 +1249,7 @@ window.receive = (msg) => {
       }
       lib = msg.data;
       connected = msg.connected;
-      render();
+      render(msg.commentDatabase ?? null);
       if (lastMode !== lib.lyrics_by_line && lines.length) {
         describeLyricMode(lines[activeLine] ?? lines[0]);
         highlight(false);

@@ -72,7 +72,7 @@ body.listening #drawer[data-mode="comments"] {
   font-weight: 550;
 }
 .comment-sources {
-  gap: 1.6em;
+  gap: min(1.6em, 6%);
   border-bottom: 1px solid var(--edge);
 }
 .comment-sources button {
@@ -93,6 +93,49 @@ body.listening #drawer[data-mode="comments"] {
   height: 3px;
   border-radius: 3px;
   background: currentColor;
+}
+#localTools {
+  flex: none;
+  font-size: 0.88em;
+  color: var(--faded);
+}
+.local-bar,
+.local-versions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 0.7em;
+  gap: 0.3em;
+}
+.local-versions {
+  max-height: 6em;
+  overflow: auto;
+}
+#localTools button {
+  padding: 0.42em 0.58em;
+  border-radius: 6px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#localTools button[aria-pressed="true"],
+#localTools button:enabled:hover {
+  background: var(--hover);
+  color: var(--panel-accent);
+}
+#localTools button[aria-pressed="true"] {
+  font-weight: 650;
+  background: color-mix(in srgb, var(--panel-accent) 11%, transparent);
+}
+#localTools .local-file,
+#localTools [data-action="clearCommentFile"] {
+  padding-inline: 0.3em;
+}
+.local-file:not(:first-child) {
+  margin-left: auto;
+}
+.local-file:first-child {
+  color: var(--panel-accent);
 }
 #commentList {
   overscroll-behavior: contain;
@@ -159,7 +202,30 @@ body.listening #drawer[data-mode="comments"] {
   -webkit-user-select: text;
   user-select: text;
 }
+#commentList details {
+  grid-column: -2 / -1;
+  font-size: 0.94em;
+}
+#commentList summary {
+  cursor: pointer;
+  color: var(--panel-accent);
+  padding: 0.25em 0;
+}
+.comment-reply {
+  margin-top: 0.75em;
+  padding-left: 0.8em;
+  border-left: 2px solid var(--edge);
+}
+.comment-reply p {
+  margin-block: 0.3em;
+}
+.comment-limit {
+  font-size: 0.88em;
+  color: var(--faded);
+  text-align: center;
+}
 .comment-state {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -192,6 +258,9 @@ body.listening #drawer[data-mode="comments"] {
 }
 .portable-mode > #drawer[data-mode="comments"] h3 {
   font-size: 15px;
+}
+.portable-mode > #drawer #localTools button {
+  padding-inline: 0.23em;
 }
 .portable-mode > #drawer #commentList article {
   grid-template-columns: minmax(0, 1fr);

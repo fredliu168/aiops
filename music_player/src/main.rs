@@ -4,6 +4,7 @@ mod analysis;
 mod comments;
 mod controller;
 mod folders;
+mod local_comments;
 mod models;
 mod song_cover;
 mod song_lyrics;
@@ -294,6 +295,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .pick_folder()
                     {
                         let _ = player.send(Input::AssetFolder(kind, path));
+                    }
+                }
+                Some("pickCommentFile") => {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_parent(&window)
+                        .set_title("选择本地评论库")
+                        .add_filter("SQLite 评论库", &["sqlite", "sqlite3", "db"])
+                        .pick_file()
+                    {
+                        let _ = player.send(Input::CommentFile(path));
                     }
                 }
                 Some("linkLyrics") => {
