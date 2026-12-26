@@ -8,6 +8,7 @@ mod song_cover;
 mod song_lyrics;
 mod tempo;
 mod transcribe;
+mod vocals;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use controller::Input;

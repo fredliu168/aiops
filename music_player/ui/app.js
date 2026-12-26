@@ -485,7 +485,7 @@ function settings() {
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
     <div class="pref"><span class="label">歌词与封面<small id="folderSummary"></small></span>
     <button class="pill" data-action="assetFolders">${icon("folder")}优先查找文件夹</button></div>
-    <label class="pref auto-pref"><span>播放时自动识别节奏和缺失歌词<small>本机识别，AI 歌词在歌曲所在目录（含 AIOps）新建同名 LRC，已有歌词不覆盖。首次按需下载节奏模型（GitHub，约 11&nbsp;MB）和歌词模型（Hugging Face，约 190&nbsp;MB）。</small></span>
+    <label class="pref auto-pref"><span>播放时自动识别节奏和缺失歌词<small>在本机分离人声后识别歌词，在歌曲目录（含 AIOps）新建同名 LRC，不覆盖已有歌词。首次按需从 GitHub 下载节奏模型（约 11&nbsp;MB）和人声分离模型（约 75&nbsp;MB），从 Hugging Face 下载歌词模型（约 190&nbsp;MB）。</small></span>
     <input type="checkbox" id="autoAnalysis" role="switch" ${lib.auto_analysis !== false ? "checked" : ""}></label>
     <label class="pref auto-pref"><span>自动联网匹配歌词<small>找不到本地或 AIOps 歌词时，仅向 LRCLIB 发送歌名和歌手。匹配成功后保存在本机。</small></span>
     <input type="checkbox" id="onlineLyrics" role="switch" ${lib.online_lyrics ? "checked" : ""}></label>
@@ -660,13 +660,19 @@ function renderAnalysis() {
   document.body.classList.toggle("recognizing-lyrics", !!analysis?.lyrics);
   const progress = analysis?.progress == null ? "" : `${Math.round(analysis.progress)}%`;
   const stage = analysis ? [analysis.stage, progress].filter(Boolean).join(" ") : "";
-  // 节奏通常更早识别出来。下载或分析歌词时继续显示拍点，完整阶段名可悬停查看。
+  // 随身听小屏和带逐字按钮的标题栏只显示动作和整数拍速，完整阶段名可悬停查看。
   const bpm = tempo ? `${tempo.bpm} BPM` : "";
-  const label = bpm && analysis ? `${bpm} · ${progress || "分析中"}` : bpm || stage || "AI 识别";
   for (const button of all(".analysis")) {
     const portable = button.id === "podAnalysis";
     button.hidden = portable && (!$("podMenu").hidden || (!analysis && !tempo));
     if (button.hidden) continue;
+    let label = bpm || stage || "AI 识别";
+    if (tempo && analysis) {
+      if (!analysis.lyrics) label = `${bpm} · ${progress || "分析中"}`;
+      else if (portable || lines[0]?.time != null)
+        label = `${Math.round(tempo.bpm)} BPM ${analysis.stage.slice(0, 2)}${progress}`;
+      else label = `${bpm} · ${stage}`;
+    }
     button.dataset.action = analysis ? "cancelAnalysis" : "analysis";
     button.classList.toggle("has-tempo", !!tempo);
     button.title = analysis
@@ -690,6 +696,7 @@ function openAnalysis() {
   const allowLyrics = !demo && lyricSource !== "manual";
   const downloads = [];
   if (!models.tempo) downloads.push("节奏 · GitHub · 约 11 MB");
+  if (allowLyrics && !models.vocals) downloads.push("人声分离 · GitHub · 约 75 MB");
   if (allowLyrics && !models.lyrics) downloads.push("歌词 · Hugging Face · 约 190 MB");
   const note = demo
     ? "试听曲为纯音乐，可识别节奏。"
@@ -704,7 +711,7 @@ function openAnalysis() {
       ${downloads.length ? `<p>选择后按需下载模型<br>${downloads.join("<br>")}</p>` : ""}
       <div class="actions">
         <button id="analyzeTempo" data-action="analyze" data-download="${!models.tempo}" class="pill${allowLyrics ? "" : " primary"}">仅节奏</button>
-        ${allowLyrics ? `<button id="analyzeLyrics" data-action="analyze" data-download="${!models.tempo || !models.lyrics}" class="pill primary">歌词和节奏</button>` : ""}
+        ${allowLyrics ? `<button id="analyzeLyrics" data-action="analyze" data-download="${downloads.length > 0}" class="pill primary">歌词和节奏</button>` : ""}
       </div>
     </section>`,
   );

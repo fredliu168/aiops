@@ -8,15 +8,25 @@ use xingxun_music::lyrics::{Line, Word};
 const PER_TICK: usize = 160; // Whisper 时间戳的单位是 10 ms
 const CANCELLED: &str = "已取消歌词识别";
 
-// 长静音占满开头的语种检测窗口时，模型可能错判语言并反复输出无关文字。
-// 仅跳过至少 3 秒的连续全零采样，保留 150 ms 余量。极弱的前奏也完整保留。
-fn transcription_input(samples: &[f32]) -> (&[f32], i64) {
-    let silent_ticks = samples.iter().position(|&x| x != 0.).unwrap_or(0) / PER_TICK;
-    let skip = if silent_ticks >= 300 {
-        silent_ticks - 15
+// 长前奏会干扰语种检测，也容易把首句提前到零点。只在分离后用能量判断起声，
+// 忽略零星残留的伴奏，保留 150 ms 余量，原曲回退仍然只跳过连续的数字静音。
+fn transcription_input(samples: &[f32], separated: bool) -> (&[f32], i64) {
+    let start = if separated {
+        let power: Vec<_> = samples
+            .chunks_exact(PER_TICK)
+            .map(|frame| frame.iter().map(|s| s * s).sum::<f32>() / PER_TICK as f32)
+            .collect();
+        // 连续 40 ms 达到门限才算起声。限制门限上界，避免响亮副歌截掉轻声开头。
+        let threshold = (power.iter().copied().fold(0., f32::max) * 1e-4).clamp(1e-8, 1e-6);
+        power
+            .windows(4)
+            .position(|group| group.iter().all(|&p| p >= threshold))
+            .unwrap_or(0)
     } else {
-        0
+        let silent = samples.iter().position(|&x| x != 0.).unwrap_or(0) / PER_TICK;
+        if silent >= 300 { silent } else { 0 }
     };
+    let skip = start.saturating_sub(15);
     (&samples[skip * PER_TICK..], skip as i64)
 }
 
@@ -47,6 +57,7 @@ unsafe extern "C" fn report(
 pub fn recognize(
     model: &Path,
     samples: &[f32],
+    separated: bool,
     token: Weak<()>,
     progress: impl Fn(i32) + Send + Sync + 'static,
 ) -> Result<Vec<Line>, String> {
@@ -87,7 +98,7 @@ pub fn recognize(
         params.set_progress_callback(Some(report));
         params.set_progress_callback_user_data(data);
     }
-    let (input, offset) = transcription_input(samples);
+    let (input, offset) = transcription_input(samples, separated);
     let result = state.full(params, input);
     if callbacks.token.strong_count() == 0 {
         return Err(CANCELLED.into());
@@ -233,15 +244,30 @@ mod tests {
     fn skips_only_long_digital_silence_on_whole_tick_boundaries() {
         let mut samples = vec![0.; 3200 * PER_TICK + 31];
         samples[3200 * PER_TICK + 30] = 0.5;
-        let (input, offset) = transcription_input(&samples);
+        let (input, offset) = transcription_input(&samples, false);
         assert_eq!(offset, 3185);
         assert_eq!(input.len(), 15 * PER_TICK + 31);
         assert_eq!(input.last(), Some(&0.5));
 
         samples[299 * PER_TICK] = f32::MIN_POSITIVE;
-        let (input, offset) = transcription_input(&samples);
+        let (input, offset) = transcription_input(&samples, false);
         assert_eq!(offset, 0);
         assert_eq!(input.len(), samples.len());
+    }
+
+    #[test]
+    fn trims_only_the_separated_intro_and_preserves_a_short_attack() {
+        let mut samples = vec![0.00002; 250 * PER_TICK];
+        samples[50 * PER_TICK..52 * PER_TICK].fill(0.03);
+        assert_eq!(transcription_input(&samples, true).1, 0);
+        samples[200 * PER_TICK..].fill(0.1);
+        assert_eq!(transcription_input(&samples, false).1, 0);
+        let (input, offset) = transcription_input(&samples, true);
+        assert_eq!(offset, 185);
+        assert_eq!(input[15 * PER_TICK], 0.1);
+        samples[..10 * PER_TICK].fill(0.002);
+        samples[220 * PER_TICK..].fill(0.9);
+        assert_eq!(transcription_input(&samples, true).1, 0);
     }
 
     #[test]
@@ -286,13 +312,13 @@ mod tests {
         let token = Arc::downgrade(&guard);
         let model = Path::new("missing.bin");
         assert!(
-            recognize(model, &[0.; 1600], token.clone(), |_| {})
+            recognize(model, &[0.; 1600], false, token.clone(), |_| {})
                 .unwrap()
                 .is_empty()
         );
         drop(guard);
         assert_eq!(
-            recognize(model, &[1.; 1600], token, |_| {}).unwrap_err(),
+            recognize(model, &[1.; 1600], false, token, |_| {}).unwrap_err(),
             CANCELLED
         );
     }
@@ -311,6 +337,7 @@ mod tests {
         let lines = recognize(
             Path::new(&model),
             &samples,
+            false,
             Arc::downgrade(&guard),
             move |p| {
                 let _ = tx.send(p);
@@ -338,8 +365,14 @@ mod tests {
         }
         let mut delayed = vec![0.; 3200 * PER_TICK];
         delayed.extend_from_slice(&samples);
-        let shifted =
-            recognize(Path::new(&model), &delayed, Arc::downgrade(&guard), |_| {}).unwrap();
+        let shifted = recognize(
+            Path::new(&model),
+            &delayed,
+            false,
+            Arc::downgrade(&guard),
+            |_| {},
+        )
+        .unwrap();
         let bounds = 31.85..=delayed.len() as f64 / 16_000.;
         assert!(shifted.iter().any(|line| !line.words.is_empty()));
         for line in shifted {
@@ -351,7 +384,7 @@ mod tests {
         let token = Arc::downgrade(&guard);
         // 第一次 0 是启动通知，第二次是模型进入推理时的 C 回调。
         let keeper = Mutex::new(vec![guard.clone(), guard]);
-        let cancelled = recognize(Path::new(&model), &samples, token, move |_| {
+        let cancelled = recognize(Path::new(&model), &samples, false, token, move |_| {
             keeper.lock().unwrap().pop();
         });
         assert_eq!(cancelled.unwrap_err(), CANCELLED);

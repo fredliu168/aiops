@@ -1,8 +1,8 @@
-//! 两个模型共用一次单声道解码，播放和分析各自持有独立的文件句柄。
+//! 节拍始终使用原曲。仅在需要转写时，额外按双声道分块解码并分离人声。
 use crate::{
-    models::{BEAT, MEL, WHISPER},
+    models::{BEAT, MEL, SPLEETER, WHISPER},
     tempo::{self, Tempo},
-    transcribe,
+    transcribe, vocals,
 };
 use rodio::{Decoder, Source, conversions::SampleRateConverter};
 use std::{
@@ -38,6 +38,24 @@ pub struct Output {
 }
 
 impl Request {
+    fn isolate_vocals(
+        &self,
+        audio: Option<File>,
+        length: usize,
+        report: impl Fn(&'static str, Option<i32>),
+    ) -> Result<Vec<f32>, String> {
+        let audio = audio.ok_or("无法重新读取歌曲")?;
+        let cancelled = || self.token.strong_count() == 0;
+        report("校验人声模型", None);
+        let paths = SPLEETER.prepare(&self.models, self.download, &cancelled, |p| {
+            report("下载人声模型", Some(p))
+        })?;
+        report("分离人声", Some(0));
+        vocals::separate(audio, &paths, length, &cancelled, &|p| {
+            report("分离人声", Some(p))
+        })
+    }
+
     pub fn run(
         &self,
         audio: File,
@@ -51,6 +69,8 @@ impl Request {
             .metadata()
             .ok()
             .and_then(|m| Some((m.len(), m.modified().ok()?)));
+        // 副本与本次分析共用游标，等原曲解码结束后再回到开头，不影响播放游标。
+        let vocal_audio = self.lyrics.then(|| audio.try_clone().ok()).flatten();
         let samples = decode(audio, &cancelled)?;
         // 某一模型失败或没有可靠结果时，仍然返回另一项的有效结果。
         let mut output = Output {
@@ -104,13 +124,24 @@ impl Request {
         }
         if self.lyrics && !cancelled() {
             report("校验歌词模型", None);
+            let mut fallback = false;
             let words = WHISPER
                 .prepare(&self.models, self.download, &cancelled, |p| {
                     report("下载歌词模型", Some(p))
                 })
                 .and_then(|model| {
+                    let separated = self.isolate_vocals(vocal_audio, samples.len(), &report);
+                    if cancelled() {
+                        return Err("已取消识别".into());
+                    }
+                    fallback = separated.is_err();
+                    if fallback {
+                        output.failed = true;
+                        notes.push("人声分离不可用，已使用原曲识别".into());
+                    }
+                    let input = separated.unwrap_or(samples);
                     report("识别歌词", Some(0));
-                    transcribe::recognize(&model, &samples, self.token.clone(), move |p| {
+                    transcribe::recognize(&model, &input, !fallback, self.token.clone(), move |p| {
                         report("识别歌词", Some(p));
                     })
                 });
@@ -120,7 +151,8 @@ impl Request {
                     output.lines = lines;
                 }
                 Ok(_) => {
-                    output.no_lyrics = true;
+                    // 分离失败且原曲也没认到歌词时，允许下次播放重新尝试分离。
+                    output.no_lyrics = !fallback;
                     notes.push("未识别到清晰人声".into());
                 }
                 Err(err) => {
@@ -220,5 +252,64 @@ mod tests {
         assert!(result.failed && !result.no_tempo && !result.no_lyrics);
         assert!(result.notice.contains("确认下载"));
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    #[ignore = "需提供 XINGXUN_TEST_TRACK 与本机 Whisper 模型"]
+    fn offline_without_separator_still_transcribes_the_mix() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            std::env::var_os("XINGXUN_WHISPER_MODEL").unwrap(),
+            dir.path().join("ggml-small-q5_1.bin"),
+        )
+        .unwrap();
+        let guard = Arc::new(());
+        let request = Request {
+            models: dir.path().to_owned(),
+            tempo: false,
+            lyrics: true,
+            download: false,
+            token: Arc::downgrade(&guard),
+        };
+        let track = File::open(std::env::var_os("XINGXUN_TEST_TRACK").unwrap()).unwrap();
+        let result = request
+            .run(
+                track,
+                |stage, _| {
+                    assert!(!stage.contains("下载") && !stage.contains("节奏"));
+                },
+                |_| panic!(),
+            )
+            .unwrap();
+        assert!(result.failed && result.notice.contains("原曲"));
+        assert!(!result.lines.is_empty() && !result.no_lyrics);
+    }
+
+    #[test]
+    #[ignore = "需在 target/test-models 放置人声分离和歌词模型"]
+    fn cancelling_separation_does_not_fall_back_to_the_mix() {
+        let guard = Arc::new(());
+        let request = Request {
+            models: "target/test-models".into(),
+            tempo: false,
+            lyrics: true,
+            download: false,
+            token: Arc::downgrade(&guard),
+        };
+        let keeper = std::sync::Mutex::new(Some(guard));
+        let result = request
+            .run(
+                audio(),
+                move |stage, p| {
+                    assert_ne!(stage, "识别歌词");
+                    if stage == "分离人声" && p.is_some_and(|percent| percent > 0) {
+                        keeper.lock().unwrap().take();
+                    }
+                },
+                |_| panic!(),
+            )
+            .unwrap();
+        assert!(result.notice.contains("取消"));
+        assert!(!result.no_lyrics && result.lines.is_empty());
     }
 }

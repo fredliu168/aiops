@@ -2,7 +2,7 @@
 use crate::{
     analysis,
     folders::{Indexes, Kind, Scanned},
-    models::{BEAT, MEL, WHISPER},
+    models::{BEAT, MEL, SPLEETER, WHISPER},
     song_cover::{self, Mode as CoverMode},
     song_lyrics::{Found, Request, Store},
 };
@@ -822,6 +822,7 @@ impl Controller {
     fn model_status(&self) {
         if let Some(dir) = self.model_dir() {
             (self.emit)(json!({"event":"models", "lyrics":WHISPER.present(&dir),
+                "vocals":SPLEETER.present(&dir),
                 "tempo":MEL.present(&dir) && BEAT.present(&dir)}));
         }
     }
@@ -1402,6 +1403,20 @@ mod tests {
         }
     }
 
+    fn copy_analysis_models(dir: &Path) {
+        for name in [
+            "mel_spectrogram.onnx",
+            "beat_this_small.onnx",
+            "ggml-small-q5_1.bin",
+            "sherpa-onnx-spleeter-2stems/vocals.onnx",
+            "sherpa-onnx-spleeter-2stems/accompaniment.onnx",
+        ] {
+            let target = dir.join(name);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(Path::new("target/test-models").join(name), target).unwrap();
+        }
+    }
+
     #[test]
     #[ignore = "需要音频设备、target/test-models 和 XINGXUN_TEST_TRACK，播放器静音"]
     fn playback_fills_only_missing_results_and_reuses_them_after_restart() {
@@ -1413,18 +1428,7 @@ mod tests {
             .join("测试录音")
             .with_extension(source.extension().unwrap());
         fs::copy(source, &file).unwrap();
-        fs::create_dir(dir.join("models")).unwrap();
-        for name in [
-            "mel_spectrogram.onnx",
-            "beat_this_small.onnx",
-            "ggml-small-q5_1.bin",
-        ] {
-            fs::copy(
-                Path::new("target/test-models").join(name),
-                dir.join("models").join(name),
-            )
-            .unwrap();
-        }
+        copy_analysis_models(&dir.join("models"));
         let mut library = Library::default();
         library.volume = 0.;
         let id = library.add(media::read_track(file.clone()).unwrap(), Source::Local, "");
@@ -1459,6 +1463,7 @@ mod tests {
         assert_eq!(session.event("lyrics")["source"], "local");
         let stages = finish(&session, false);
         assert!(stages.contains("分析节奏") && !stages.contains("识别歌词"));
+        assert!(!stages.iter().any(|s| s.contains("人声")));
         assert_eq!(fs::read_to_string(&sidecar).unwrap(), "已有歌词");
         session.close();
         fs::remove_file(&sidecar).unwrap();
@@ -1468,6 +1473,7 @@ mod tests {
         assert!(first["tempo"]["bpm"].is_number());
         let stages = finish(&session, true);
         assert!(!stages.contains("分析节奏") && stages.contains("识别歌词"));
+        assert!(stages.contains("分离人声"));
         session.cmd(json!({"cmd":"lyrics","id":id}));
         let complete = session.event("lyrics");
         assert_eq!(complete["source"], "ai");
@@ -1486,6 +1492,7 @@ mod tests {
             let msg = session.rx.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_ne!(msg["event"], "analysis", "{msg}");
             if msg["event"] == "models" {
+                assert_eq!(msg["vocals"], true);
                 break;
             }
         }
@@ -1512,6 +1519,7 @@ mod tests {
         let models = session.event("models");
         assert_eq!(models["tempo"], false);
         assert_eq!(models["lyrics"], false);
+        assert_eq!(models["vocals"], false);
         session.cmd(json!({"cmd":"analyze","id":1,"lyrics":true}));
         assert!(
             session.event("toast")["text"]
@@ -1558,18 +1566,7 @@ mod tests {
         let models = dir.join("models");
         let download = std::env::var("XINGXUN_TEST_DOWNLOAD").as_deref() == Ok("1");
         if !download {
-            fs::create_dir(&models).unwrap();
-            for name in [
-                "mel_spectrogram.onnx",
-                "beat_this_small.onnx",
-                "ggml-small-q5_1.bin",
-            ] {
-                fs::copy(
-                    Path::new("target/test-models").join(name),
-                    models.join(name),
-                )
-                .unwrap();
-            }
+            copy_analysis_models(&models);
         }
         let mut library = Library::default();
         let id = library.add(media::read_track(file).unwrap(), Source::Local, "");
@@ -1594,6 +1591,7 @@ mod tests {
             }
         };
         assert!(stages.contains("分析节奏") && stages.contains("识别歌词"));
+        assert!(stages.contains("分离人声"));
         assert_eq!(result["source"], "ai");
         assert!(result["tempo"]["beats"].as_array().unwrap().len() >= 6);
         assert!(result["lines"][0]["words"].is_array());

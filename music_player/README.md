@@ -83,16 +83,19 @@ open dist/星巡音乐.app
 播放时默认自动识别，无需打开歌词面板或点击按钮。要关闭，可在完整曲库的「设置」中关闭「播放时自动识别节奏和缺失歌词」。关闭后仍能查看已保存的结果。
 
 - **节奏**由 Beat This! 检测。算好后立即显示 BPM（每分钟拍数），旁边的圆点按实际拍点闪动。暂停或开启系统「减少动态效果」时停止闪动。
-- **歌词**优先使用已有来源，包括手动关联、指定目录、同目录、内嵌和已有缓存。启用联网匹配时还会先尝试 LRCLIB。都找不到时，才用多语种 Whisper 在本机转写同步歌词。以后补入的歌词文件优先于自动转写。内置纯音乐只分析节奏。伴奏、和声和咬字会影响识别效果。
+- **歌词**优先使用已有来源，包括手动关联、指定目录、同目录、内嵌和已有缓存。启用联网匹配时还会先尝试 LRCLIB。都找不到时，先用 Spleeter 在本机分离人声，再用多语种 Whisper 转写同步歌词。以后补入的歌词文件优先于自动转写。内置纯音乐只分析节奏。
+- **人声分离**只在转写歌词时运行。播放器分段处理原曲，并根据分离后的人声起点校正前奏偏移。播放和节奏分析仍使用原曲。临时人声只保留在内存中。分离模型不可用时会提示并用原曲继续转写，取消或切歌时会停止。声音过轻、和声和混响仍可能造成漏词或错词。
 - **同名 LRC**。自动或主动识别出歌词后，在音频所在目录新建 UTF-8 逐行歌词，例如 `录音.现场版.flac` 对应 `录音.现场版.lrc`。AIOps 曲目只向原服务器的同目录写入歌词，不上传音频。已有匹配的 LRC、ELRC、YRC 一律跳过，包括空文件。即使重新识别也不会覆盖已有文件。
 - **本机缓存**。歌词、字词时间、BPM 和拍点保存在曲库文件旁的 `lyrics/*.ai.json`。目录只读时仍可使用缓存。启用自动识别后，播放时若使用了旧的 AI 歌词缓存，会尝试补写缺失的 LRC，无需重新识别。两项独立保存，重启后只补缺失项。已完成但没有稳定节拍或清晰人声的结果也会记住。本地文件大小或修改时间变化后，旧缓存失效。
 - **后台运行**支持 1 秒至 10 分钟的歌曲，AIOps 歌曲使用本机播放缓存。点击进度旁的 × 或切歌可取消，已完成的部分会保留。取消或失败的部分可在下次播放时重试。
 
-自动转写有错字时，可直接编辑歌曲旁的 LRC，再点「重新匹配」。未改动的自动导出副本会沿用缓存中的逐字时间，也不会阻止后续匹配更准确的歌词。可在「设置」开启「自动联网匹配歌词」，或手动关联对应录音版本的歌词。转写会跳过开头至少 3 秒的连续全零静音并还原时间偏移，有声前奏和伴奏仍可能影响识别。
+自动转写有错字时，可直接编辑歌曲旁的 LRC，再点「重新匹配」。未改动的自动导出副本会沿用缓存中的逐字时间，也不会阻止后续匹配更准确的歌词。可在「设置」开启「自动联网匹配歌词」，或手动关联对应录音版本的歌词。
 
 要主动重试，可在随身听选「MENU → 播放设置 → AI 识别歌词和节奏」，或点击唱机、歌词面板中的「AI 识别」或 BPM。主动识别的歌词成功后优先显示。此时要使用修改过的 LRC，可点「恢复自动匹配」，这会清除应用内的 AI 歌词缓存，保留节拍和歌曲旁的文件。
 
-首次识别时按需自动下载[节奏模型](https://github.com/danigb/beat-this-rs/tree/089b509247e6fdcec666511c0dcf0d5f39c21e73/models)（约 11 MB）和[歌词模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin)（约 190 MB），校验后保存在曲库文件旁的 `models/` 目录。之后可离线识别。模型下载请求不包含歌曲、文件路径或 AIOps 信息，音频只在本机处理。也可将 `mel_spectrogram.onnx`、`beat_this_small.onnx` 和 `ggml-small-q5_1.bin` 预先放入该目录，文件版本与校验值见 [models.rs](src/models.rs)。
+首次识别时按需自动下载[节奏模型](https://github.com/danigb/beat-this-rs/tree/089b509247e6fdcec666511c0dcf0d5f39c21e73/models)（约 11 MB）、[人声分离模型](https://github.com/k2-fsa/sherpa-onnx/releases/tag/source-separation-models)（约 75 MB）和[歌词模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin)（约 190 MB），校验后保存在曲库文件旁的 `models/` 目录。之后可离线识别。模型下载请求不包含歌曲、文件路径或 AIOps 信息，音频只在本机处理。
+
+离线安装可将 `mel_spectrogram.onnx`、`beat_this_small.onnx`、`ggml-small-q5_1.bin` 和 `sherpa-onnx-spleeter-2stems.tar.bz2` 预先放入该目录。播放器会从归档中校验并提取 `sherpa-onnx-spleeter-2stems/{vocals,accompaniment}.onnx`。人声模型来自 [Deezer Spleeter](https://github.com/deezer/spleeter)（[MIT 许可](Spleeter-LICENSE)），使用 [sherpa-onnx 转换的 FP32 版本](https://github.com/k2-fsa/sherpa-onnx/tree/master/scripts/spleeter)。文件版本与校验值见 [models.rs](src/models.rs)。
 
 ## 逐字点亮
 
@@ -119,9 +122,10 @@ cargo test --locked
 
 如已安装 Node.js 20 或更高版本，可以在同一目录用 `node --test tests/*.cjs` 验证逐字填色、回退、节奏估算、拍点提示和双峰频谱的显示切换，无需安装额外依赖。
 
-默认测试不会下载识别模型。将上述三个模型放到 `music_player/target/test-models/`，再从 `music_player/` 运行以下实测。后两项使用含清晰人声与稳定伴奏的测试录音。`analyze_and_reopen_song` 可设 `XINGXUN_TEST_DOWNLOAD=1` 在临时目录验证首次下载。最后一项需要音频输出设备，播放器音量设为零，验证自动识别、分项保存和重启复用。
+默认测试不会下载识别模型。将上述四个文件放到 `music_player/target/test-models/`，再从 `music_player/` 运行以下实测。第一项会校验并解出人声模型。后两项使用含清晰人声与稳定伴奏的测试录音。`analyze_and_reopen_song` 可设 `XINGXUN_TEST_DOWNLOAD=1` 在临时目录验证首次下载。最后一项需要音频输出设备，播放器音量设为零，验证自动识别、分项保存和重启复用。
 
 ```sh
+cargo test --locked --release --bin xingxun-music prepare_official_spleeter_offline -- --ignored
 cargo test --locked --release --bin xingxun-music recognizes_bundled_instrumentals -- --ignored
 XINGXUN_WHISPER_MODEL=target/test-models/ggml-small-q5_1.bin XINGXUN_SPEECH_PCM=/path/voice-16k-mono.s16le \
   cargo test --locked --release --bin xingxun-music local_speech -- --ignored
