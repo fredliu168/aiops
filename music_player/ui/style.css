@@ -215,6 +215,14 @@ body:not(.listening) .brand.playing .brand-disc {
   stroke: #777d86;
   stroke-width: 16;
 }
+.brand-tonearm {
+  transform-origin: 852px 236px;
+  transform: rotate(-15deg);
+  transition: transform 0.65s cubic-bezier(0.37, 0, 0.24, 1);
+}
+.brand.playing .brand-tonearm {
+  transform: rotate(6deg);
+}
 nav button,
 #lists button {
   justify-content: flex-start;

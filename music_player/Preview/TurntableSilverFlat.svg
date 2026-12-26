@@ -28,10 +28,10 @@
   <defs>
     <path id="brand-arm" d="M852 236V432A200 200 0 0 1 793.42 573.42L655 712"/>
   </defs>
-  <g fill="none">
+  <g class="brand-tonearm" fill="none">
     <use href="#brand-arm" stroke="#17181B" stroke-width="64"/>
     <use href="#brand-arm" stroke="#FAFAFA" stroke-width="42"/>
+    <rect x="-58" y="-34" width="116" height="68" rx="16" fill="#FF501C" transform="translate(655 712) rotate(-45)"/>
   </g>
   <circle cx="852" cy="236" r="50" fill="#CED2D8" stroke="#17181B" stroke-width="10"/>
-  <rect x="-58" y="-34" width="116" height="68" rx="16" fill="#FF501C" transform="translate(655 712) rotate(-45)"/>
 </svg>
