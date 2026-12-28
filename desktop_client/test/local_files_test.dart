@@ -207,11 +207,39 @@ void main() {
     await tester.tap(find.byTooltip('侧边栏'));
     await tester.pump();
     expect(find.text('选择目录…'), findsNothing);
+
+    // 将大小列拉到最宽，缩窄窗口时仍应给名称和日期留出空间。
+    double left(String text) => tester.getTopLeft(find.text(text)).dx;
+    final before = left('大小');
+    final sizeHeader = find.ancestor(
+      of: find.text('大小'),
+      matching: find.byType(InkWell),
+    );
+    await tester.dragFrom(
+      tester.getRect(sizeHeader).centerLeft,
+      const Offset(-800, 0),
+    );
+    await tester.pump();
+    expect(left('大小'), lessThan(before));
+    expect(left('大小') - left('名称'), greaterThan(80));
+    expect(left('5 B'), closeTo(left('大小'), .01));
+    final adjusted = left('大小');
+    final kindWidth = left('修改时间') - left('类型');
+    await tester.tap(find.byTooltip('侧边栏'));
+    await tester.pump();
+    expect(left('修改时间') - left('类型'), lessThan(kindWidth));
+    await tester.tap(find.byTooltip('侧边栏'));
+    await tester.pump();
+    expect(left('大小'), closeTo(adjusted, .01));
+
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.binding.setSurfaceSize(const Size(440, 380));
     await tester.pump();
     expect(find.text('类型'), findsNothing);
     expect(find.text('名称'), findsOneWidget);
+    expect(left('大小') - left('名称'), greaterThan(80));
+    expect(left('修改时间'), greaterThan(left('大小')));
+    expect(left('5 B'), closeTo(left('大小'), .01));
     expect(tester.takeException(), isNull);
 
     // 点目录进入下一层。

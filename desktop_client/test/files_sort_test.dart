@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey, TextInputAction;
 
@@ -200,6 +201,60 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(api.calls.lastWhere((op) => op['op'] == 'home')['path'], 'logs');
     expect(find.widgetWithText(TextButton, 'logs'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('拖动分隔线同步调整列宽，保留选中项和排序', (tester) async {
+    await openFiles(tester, SortApi());
+    await tester.tap(find.text('alpha.txt'));
+    await tester.pumpAndSettle();
+
+    double left(String text) => tester.getTopLeft(find.text(text)).dx;
+    Offset divider(String label) => tester
+        .getRect(
+          find.ancestor(of: find.text(label), matching: find.byType(InkWell)),
+        )
+        .centerLeft;
+    final size = left('大小');
+    final kind = left('类型');
+    final mouse = await tester.startGesture(
+      divider('大小'),
+      kind: PointerDeviceKind.mouse,
+    );
+    // 拉宽名称超过一列的余量，拖回时应恢复其它列的位置。
+    await mouse.moveBy(const Offset(110, 0));
+    await tester.pump();
+    expect(left('大小'), closeTo(size + 110, .01));
+    expect(left('类型'), greaterThan(kind));
+    expect(left('4.0 KB'), closeTo(left('大小'), .01));
+    expect(left('TXT 文档'), closeTo(left('类型'), .01));
+    await mouse.moveBy(const Offset(-86, 0));
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(left('大小'), closeTo(size + 24, .01));
+    expect(left('类型'), closeTo(kind, .01));
+    expect(find.text('已选 1 项'), findsOneWidget);
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(top('alpha.txt'), lessThan(top('zeta.log')));
+
+    await tester.tap(find.text('大小'));
+    await tester.pumpAndSettle();
+    expect(top('zeta.log'), lessThan(top('alpha.txt')));
+    expect(left('4.0 KB'), closeTo(size + 24, .01));
+
+    // 即使鼠标只上报一次位移，也能从其他分隔线向左调节。
+    final permissions = left('读写权限');
+    final drag = await tester.startGesture(
+      divider('读写权限'),
+      kind: PointerDeviceKind.mouse,
+    );
+    await drag.moveBy(const Offset(-40, 0));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(left('读写权限'), closeTo(permissions - 40, .01));
+    expect(left('-rw-rw-rw-'), closeTo(left('读写权限'), .01));
+    expect(left('类型'), closeTo(kind, .01));
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 

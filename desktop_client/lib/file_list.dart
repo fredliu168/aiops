@@ -1,15 +1,18 @@
 part of 'main.dart';
 
 enum _FileColumn {
-  name('名称'),
-  size('大小'),
-  kind('类型'),
-  permissions('读写权限'),
-  modified('修改时间');
+  name('名称', 80),
+  size('大小', 64),
+  kind('类型', 64),
+  permissions('读写权限', 84),
+  modified('修改时间', 88);
 
-  const _FileColumn(this.label);
+  const _FileColumn(this.label, this.minWidth);
   final String label;
+  final double minWidth;
 }
+
+typedef _ColumnWidths = Map<_FileColumn, double>;
 
 mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
   bool get busy;
@@ -19,6 +22,16 @@ mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
   void selectAllFiles(bool all);
   _FileColumn sortColumn = _FileColumn.name;
   bool sortAscending = true;
+
+  // 每个文件窗口独立保存列宽。拖动只更新表头和可见行，避免反复排序整个目录。
+  final _columnWidths = ValueNotifier<_ColumnWidths>({});
+  late ({double x, _ColumnWidths widths, _ColumnWidths saved}) _columnDrag;
+
+  @override
+  void dispose() {
+    _columnWidths.dispose();
+    super.dispose();
+  }
 
   // 保存打开菜单时的路径，复制文本无需下载或切换到条目所在目录。
   MacMenuEntry<String> copyPathEntry(
@@ -283,25 +296,129 @@ mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
   static const _gap = 5.0;
   static const _actions = 44.0;
 
-  // 表头和数据行共享列宽。窄窗口保留名称、大小和尽可能多的日期信息。
-  Widget _columns(double width, Widget Function(_FileColumn) cell) => Row(
-    children: [
-      Expanded(child: cell(_FileColumn.name)),
+  // 从分隔线附近逐列腾出空间，拖宽名称时也能利用类型、日期等列的余量。
+  double _shrinkColumns(
+    _ColumnWidths widths,
+    Iterable<_FileColumn> columns,
+    double amount,
+  ) {
+    var remaining = amount;
+    for (final column in columns) {
+      if (remaining <= 0) break;
+      final width = widths[column]!;
+      final take = min(remaining, width - column.minWidth);
+      widths[column] = width - take;
+      remaining -= take;
+    }
+    return amount - remaining;
+  }
+
+  _ColumnWidths _layoutColumns(double width, _ColumnWidths saved) {
+    final widths = <_FileColumn, double>{
       if (width >= 300)
-        SizedBox(width: width >= 615 ? 96 : 76, child: cell(_FileColumn.size)),
+        _FileColumn.size: saved[_FileColumn.size] ?? (width >= 615 ? 96 : 76),
       if (width >= 515)
-        SizedBox(
-          width: (width * .27).clamp(104.0, 208.0),
-          child: cell(_FileColumn.kind),
-        ),
+        _FileColumn.kind:
+            saved[_FileColumn.kind] ?? (width * .27).clamp(104.0, 208.0),
       if (width >= 840)
-        SizedBox(width: 128, child: cell(_FileColumn.permissions)),
+        _FileColumn.permissions: saved[_FileColumn.permissions] ?? 128,
       if (width >= 400)
-        SizedBox(
-          width: width >= 615 ? 144 : 128,
-          child: cell(_FileColumn.modified),
+        _FileColumn.modified:
+            saved[_FileColumn.modified] ?? (width >= 615 ? 144 : 128),
+    };
+    // 缩窄窗口时临时压缩其它列，放大后恢复用户设置。
+    final space = width - _check - _icon - _gap - _actions;
+    final name = widths.values.fold(space, (left, w) => left - w);
+    final freed = _shrinkColumns(
+      widths,
+      widths.keys,
+      _FileColumn.name.minWidth - name,
+    );
+    return {_FileColumn.name: max(0.0, name + freed), ...widths};
+  }
+
+  void _resizeColumn(_FileColumn right, double x) {
+    final widths = {..._columnDrag.widths};
+    final columns = widths.keys.toList();
+    final index = columns.indexOf(right);
+    if (index <= 0) return;
+    final delta = x - _columnDrag.x;
+    final growing = delta > 0 ? columns[index - 1] : right;
+    final shrinking = delta > 0
+        ? columns.skip(index)
+        : columns.sublist(0, index).reversed;
+    final freed = _shrinkColumns(widths, shrinking, delta.abs());
+    widths[growing] = widths[growing]! + freed;
+    // 只记住用户调整的列，其余列继续自适应，名称列占满剩余空间。
+    _columnWidths.value = {
+      ..._columnDrag.saved,
+      for (final column in columns.skip(1))
+        if (widths[column] != _columnDrag.widths[column])
+          column: widths[column]!,
+    };
+  }
+
+  Widget _columnDivider(
+    _FileColumn column,
+    double left,
+    Color color,
+    _ColumnWidths widths,
+  ) => Positioned(
+    key: ValueKey(column),
+    left: left - 5,
+    top: 0,
+    bottom: 0,
+    width: 11,
+    child: MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragStart: (event) {
+          _columnDrag = (
+            x: event.globalPosition.dx,
+            widths: widths,
+            saved: _columnWidths.value,
+          );
+        },
+        onHorizontalDragUpdate: (event) =>
+            _resizeColumn(column, event.globalPosition.dx),
+        child: _FinderHover(
+          builder: (hover) => Center(
+            child: Container(
+              width: hover ? 2 : 1,
+              height: 16,
+              color: hover ? Theme.of(context).colorScheme.primary : color,
+            ),
+          ),
         ),
-    ],
+      ),
+    ),
+  );
+
+  Widget _columns(
+    double width,
+    Widget Function(_FileColumn) cell, {
+    Color? divider,
+  }) => ValueListenableBuilder(
+    valueListenable: _columnWidths,
+    builder: (context, saved, _) {
+      final widths = _layoutColumns(width, saved);
+      final row = Row(
+        children: [
+          for (final entry in widths.entries)
+            SizedBox(width: entry.value, child: cell(entry.key)),
+        ],
+      );
+      if (divider == null) return row;
+      final children = <Widget>[row];
+      var left = widths[_FileColumn.name]!;
+      for (final column in widths.keys.skip(1)) {
+        children.add(_columnDivider(column, left, divider, widths));
+        left += widths[column]!;
+      }
+      return Stack(fit: StackFit.expand, children: children);
+    },
   );
 
   Widget _checkbox(bool checked, ValueChanged<bool?>? onChanged) => SizedBox(
@@ -333,10 +450,7 @@ mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
         }),
         child: Row(
           children: [
-            if (column != _FileColumn.name) ...[
-              Container(width: 1, height: 16, color: divider),
-              const SizedBox(width: 6),
-            ],
+            if (column != _FileColumn.name) const SizedBox(width: 7),
             Flexible(
               child: Text(
                 _ui(context, column.label),
@@ -383,7 +497,7 @@ mixin _FinderPresentation<T extends StatefulWidget> on State<T> {
               ),
             ),
           const SizedBox(width: _icon + _gap),
-          Expanded(child: _columns(width, headerCell)),
+          Expanded(child: _columns(width, headerCell, divider: divider)),
           const SizedBox(width: _actions),
         ],
       ),
