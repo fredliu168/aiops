@@ -26,16 +26,39 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
     output.dependencies.add(source.resolve(path));
   }
   Future<void> compile(bool align) async {
-    final result = await Process.run('cargo', [
-      'build',
-      '--release',
-      if (align) ...['--features', 'align-linkedit'],
-      '--locked',
-      '--target',
-      target,
-      '--target-dir',
-      'target',
-    ], workingDirectory: source.toFilePath());
+    Map<String, String>? environment;
+    if (os == OS.macOS) {
+      final sdk = await Process.run('xcrun', [
+        '--sdk',
+        'macosx',
+        '--show-sdk-path',
+      ]);
+      if (sdk.exitCode != 0) {
+        throw StateError('Cannot locate macOS SDK: ${sdk.stderr}');
+      }
+      final sdkPath = (sdk.stdout as String).trim();
+      final targetKey = target.replaceAll('-', '_');
+      environment = {
+        'SDKROOT': sdkPath,
+        'CFLAGS_$targetKey': '-isysroot $sdkPath',
+        'CXXFLAGS_$targetKey': '-isysroot $sdkPath',
+      };
+    }
+    final result = await Process.run(
+      'cargo',
+      [
+        'build',
+        '--release',
+        if (align) ...['--features', 'align-linkedit'],
+        '--locked',
+        '--target',
+        target,
+        '--target-dir',
+        'target',
+      ],
+      workingDirectory: source.toFilePath(),
+      environment: environment,
+    );
     if (result.exitCode != 0) {
       throw StateError('IronRDP build failed: ${result.stderr}');
     }
