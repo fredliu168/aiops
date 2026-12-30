@@ -23,6 +23,25 @@ impl Drop for Server {
 #[test]
 #[ignore = "先在仓库根目录 cargo build --locked，再执行此联调测试"]
 fn read_music_from_aiops() {
+    check_music(false);
+}
+
+#[test]
+#[ignore = "需要仓库根目录的调试版服务端、Node.js 和 OpenSSL"]
+fn read_music_from_self_signed_aiops() {
+    check_music(true);
+}
+
+struct HttpsProxy(Child);
+impl Drop for HttpsProxy {
+    fn drop(&mut self) {
+        // 关闭标准输入，让测试代理退出并清理临时证书。
+        self.0.stdin.take();
+        let _ = self.0.wait();
+    }
+}
+
+fn check_music(https: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let key = hex::encode(rand::random::<[u8; 32]>());
     let key_file = tmp.path().join("key");
@@ -68,7 +87,39 @@ fn read_music_from_aiops() {
                 .map(str::to_owned)
         })
         .unwrap();
-    let client = Client::new(&format!("http://{addr}"), &key).unwrap();
+    let mut proxy;
+    let client = if https {
+        proxy = HttpsProxy(
+            Command::new("node")
+                .args(["../tests/with-self-signed-https.mjs", &addr, "node", "-e"])
+                .arg("console.log(process.env.TEST_HTTPS_URL); process.stdin.resume()")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut url = String::new();
+        BufReader::new(proxy.0.stdout.take().unwrap())
+            .read_line(&mut url)
+            .unwrap();
+        let url = url.trim();
+        assert!(url.starts_with("https://127.0.0.1:"));
+        let check_strict = || {
+            let strict = Client::new(url, &key).unwrap();
+            let error = strict.list("", false, &|| false).err().unwrap();
+            assert!(error.contains("证书"), "{error}");
+        };
+        check_strict();
+        let client = Client::with_certificate_policy(url, &key, true).unwrap();
+        assert_eq!(client.list("", false, &|| false).unwrap().folders, ["专辑"]);
+        let wrong = Client::with_certificate_policy(url, &"00".repeat(32), true).unwrap();
+        let error = wrong.list("", false, &|| false).err().unwrap();
+        assert!(error.contains("认证失败"), "{error}");
+        check_strict();
+        client
+    } else {
+        Client::new(&format!("http://{addr}"), &key).unwrap()
+    };
     let items = client.list("", false, &|| false).unwrap();
     assert_eq!(items.folders, ["专辑"]);
     assert!(items.songs.is_empty());

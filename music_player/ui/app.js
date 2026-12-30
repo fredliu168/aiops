@@ -27,6 +27,7 @@ const modal = $("modal"),
   search = $("search");
 let lib,
   connected,
+  certificateException = false,
   view = "home",
   byId = new Map(),
   visible = [],
@@ -158,8 +159,9 @@ function render(commentDatabase) {
   }
   $("theme").innerHTML = icon(lib.dark ? "sun" : "moon");
   $("connection").classList.toggle("online", connected);
+  $("connection").classList.toggle("certificate-warning", certificateException);
   $("connection").innerHTML = connected
-    ? `${icon("circle-fill")}AIOps 已连接`
+    ? `${icon("circle-fill")}AIOps ${certificateException ? "证书未验证" : "已连接"}`
     : `${icon("cloud")}连接 AIOps`;
   $("connection").title = connected ? lib.server : "连接星巡服务器";
   $("back").disabled = cursor === 0;
@@ -483,11 +485,14 @@ function newList(id) {
   };
   $("name").oninput = () => $("name").setCustomValidity("");
 }
+function certificateNotice() {
+  return certificateException ? '<small class="certificate-warning">本次连接未验证 HTTPS 证书</small>' : "";
+}
 function settings() {
   dialog(
     "设置",
     `<div class="pref"><span>外观</span><button class="pill" data-action="dark">${icon(lib.dark ? "sun" : "moon")}切换到${lib.dark ? "浅" : "深"}色</button></div>
-    <div class="pref"><span class="label">AIOps 服务器<small>${connected ? esc(lib.server) : "未连接"}</small></span>
+    <div class="pref"><span class="label">AIOps 服务器<small>${connected ? esc(lib.server) : "未连接"}</small>${certificateNotice()}</span>
     <button class="pill" data-action="server">${connected ? "浏览音乐" : "连接"}</button></div>
     <div class="pref"><span class="label">歌词与封面<small id="folderSummary"></small></span>
     <button class="pill" data-action="assetFolders">${icon("folder")}优先查找文件夹</button></div>
@@ -567,12 +572,28 @@ function connect(url = lib.server) {
   dialog(
     "连接 AIOps",
     `<form id="connect">
-    <label>服务器地址<input required type="url" id="url" placeholder="https://music.example.com" value="${esc(url)}" autocomplete="off" spellcheck="false"></label>
-    <label>连接密钥<input required type="password" id="key" placeholder="64 位十六进制密钥" autocomplete="off" spellcheck="false"></label>
-    <p>填写星巡服务地址，末尾无需添加 /v1。连接密钥仅在本次运行中使用。</p>
+    <fieldset>
+      <label>服务器地址<input required type="url" id="url" placeholder="https://music.example.com" value="${esc(url)}" autocomplete="off" spellcheck="false"></label>
+      <label>连接密钥<input required type="password" id="key" placeholder="64 位十六进制密钥" autocomplete="off" spellcheck="false"></label>
+      <label class="pref auto-pref"><span>忽略 HTTPS 证书验证<small>仅限本次连接。开启后无法通过证书确认服务器身份。</small></span>
+      <input type="checkbox" id="allowInvalidCertificate" role="switch" autocomplete="off"></label>
+    </fieldset>
+    <p>地址末尾无需添加 /v1，密钥仅在本次运行中使用。</p>
     <p class="error" id="error"></p><div class="actions"><button id="submit" class="primary pill">连接</button></div>
   </form>`,
   );
+  const address = $("url");
+  const exception = $("allowInvalidCertificate");
+  let approvedAddress;
+  address.oninput = () => {
+    approvedAddress = null;
+    exception.checked = false;
+    exception.disabled = !/^https:\/\//i.test(address.value.trim()) || !address.validity.valid;
+  };
+  address.oninput();
+  exception.onchange = () => {
+    approvedAddress = exception.checked ? address.value.trim() : null;
+  };
   $("connect").onsubmit = (e) => {
     e.preventDefault();
     const key = $("key").value.trim();
@@ -580,10 +601,12 @@ function connect(url = lib.server) {
       $("error").textContent = "请输入 64 位十六进制密钥";
       return;
     }
+    const url = address.value.trim();
+    $("connect").querySelector("fieldset").disabled = true;
     $("submit").disabled = true;
     $("submit").textContent = "连接中…";
     $("error").textContent = "";
-    send("connect", { url: $("url").value.trim(), key });
+    send("connect", { url, key, allowInvalidCertificate: approvedAddress === url });
     $("key").value = "";
   };
   if (url) $("key").focus();
@@ -622,7 +645,7 @@ function showListing(msg) {
   dialog(
     "AIOps 音乐",
     `
-    <div class="pref"><span class="ell">${esc(lib.server)}</span><button class="pill" data-action="disconnect">断开连接</button></div>
+    <div class="pref"><span class="label"><span>${esc(lib.server)}</span>${certificateNotice()}</span><button class="pill" data-action="disconnect">断开连接</button></div>
     <div class="crumb">${["工作目录", ...path].map((p, i) => `<button data-action="crumb" data-index="${i}">${esc(p)}</button>`).join(icon("chevron-right"))}</div>
     <div class="files">
     ${folders.map((f, i) => `<button data-action="openDir" data-index="${i}">${icon("folder")}<span class="ell">${esc(f.split("/").pop())}</span>${icon("chevron-right")}</button>`).join("")}
@@ -1254,6 +1277,7 @@ window.receive = (msg) => {
       }
       lib = msg.data;
       connected = msg.connected;
+      certificateException = connected && msg.allowInvalidCertificate === true;
       render(msg.commentDatabase ?? null);
       if (lastMode !== lib.lyrics_by_line && lines.length) {
         describeLyricMode(lines[activeLine] ?? lines[0]);
@@ -1324,6 +1348,7 @@ window.receive = (msg) => {
       break;
     case "browseError":
       if ($("error")) {
+        $("connect").querySelector("fieldset").disabled = false;
         $("error").textContent = msg.text;
         $("submit").disabled = false;
         $("submit").textContent = "重新连接";

@@ -16,6 +16,7 @@
   --ink: #17191d;
   --faded: #686e78;
   --green: #00b85b;
+  --warning: #995100;
   --active: #009c4b;
   --tint: #d9f7e9;
   --accent-ink: white;
@@ -36,6 +37,7 @@
   --faded: #abb6c4;
   --active: #54e699;
   --green: #34d983;
+  --warning: #ffbe69;
   --tint: #173f36;
   --accent-ink: #0d3925;
   --shadow: 0 10px 35px #0005;
@@ -318,6 +320,11 @@ header > button {
 #connection.online svg {
   color: var(--green);
   width: 11px;
+}
+.certificate-warning,
+#connection.certificate-warning svg,
+#connect .pref:has(input:checked) small {
+  color: var(--warning);
 }
 .sep {
   height: 18px;
@@ -863,11 +870,28 @@ dialog p,
   width: 60px;
   color: var(--line);
 }
-dialog form label {
+#connect fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+#connect .pref {
+  padding-top: 0;
+  font-size: 14px;
+}
+#connect .pref:has(input:disabled) {
+  cursor: default;
+  opacity: 0.65;
+}
+#allowInvalidCertificate:checked {
+  background: #cd720a;
+}
+dialog form label:not(.pref) {
   display: block;
   font-size: 14px;
 }
-dialog form input {
+dialog form input:not([type="checkbox"]) {
   display: block;
   margin: 7px 0 18px;
   width: 100%;

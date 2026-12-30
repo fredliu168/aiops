@@ -278,6 +278,7 @@ impl Controller {
     fn snapshot(&self) {
         (self.emit)(json!({
             "event":"library", "data":self.library, "connected":self.client.is_some(),
+            "allowInvalidCertificate":self.client.as_ref().is_some_and(Client::allows_invalid_certificate),
             "folders":self.indexes.status(&self.library.asset_folders),
             "commentDatabase":self.comment_database,
             "coverRevision":self.cover_revision
@@ -1197,9 +1198,10 @@ impl Controller {
             };
             let recursive = !connect && cmd["recursive"].as_bool().unwrap_or(false);
             let result = if connect {
-                Client::new(
+                Client::with_certificate_policy(
                     cmd["url"].as_str().unwrap_or(""),
                     cmd["key"].as_str().unwrap_or(""),
+                    cmd["allowInvalidCertificate"] == true,
                 )
             } else {
                 client.ok_or_else(|| "请先连接星巡服务端".to_owned())
@@ -1322,15 +1324,18 @@ impl Controller {
                 self.browsing = None;
                 match result {
                     Ok((client, listing)) => {
-                        if self.downloading.is_some() && client.url() != self.library.server {
+                        let same_connection = self.client.as_ref().is_some_and(|current| {
+                            current.url() == client.url()
+                                && current.allows_invalid_certificate()
+                                    == client.allows_invalid_certificate()
+                        });
+                        if self.downloading.is_some() && !same_connection {
                             self.stop();
                             self.status();
                         }
-                        let connected =
-                            self.client.is_some() && self.library.server == client.url();
                         self.library.server = client.url().to_owned();
                         self.client = Some(client);
-                        if !connected {
+                        if !same_connection {
                             self.remote_exports = Arc::new(());
                             self.cover_jobs.clear();
                             if self

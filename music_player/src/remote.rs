@@ -28,6 +28,7 @@ pub struct Client {
     url: String,
     secret: [u8; 32],
     http: blocking::Client,
+    allow_invalid_certificate: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -146,6 +147,14 @@ fn post<T: DeserializeOwned>(request: blocking::RequestBuilder, limit: u64) -> R
 
 impl Client {
     pub fn new(url: &str, key: &str) -> Result<Self, String> {
+        Self::with_certificate_policy(url, key, false)
+    }
+
+    pub fn with_certificate_policy(
+        url: &str,
+        key: &str,
+        allow_invalid_certificate: bool,
+    ) -> Result<Self, String> {
         let url = url.trim();
         let invalid = "请输入完整的 HTTP 或 HTTPS 服务器地址，不含凭据、查询参数或片段";
         let authority = url
@@ -169,8 +178,11 @@ impl Client {
         let mut secret = [0; 32];
         hex::decode_to_slice(key.trim(), &mut secret)
             .map_err(|_| "连接密钥必须是 64 位十六进制字符")?;
+        // 例外仅限当前 AIOps 地址。请求始终使用固定根地址，不跟随重定向。
+        let allow_invalid_certificate = allow_invalid_certificate && parsed.scheme() == "https";
         let http = blocking::Client::builder()
             .redirect(Policy::none())
+            .danger_accept_invalid_certs(allow_invalid_certificate)
             .connect_timeout(Duration::from_secs(12))
             .timeout(Duration::from_secs(60))
             .build()
@@ -179,11 +191,16 @@ impl Client {
             url: parsed.as_str().trim_end_matches('/').into(),
             secret,
             http,
+            allow_invalid_certificate,
         })
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    pub fn allows_invalid_certificate(&self) -> bool {
+        self.allow_invalid_certificate
     }
 
     fn call<T: DeserializeOwned>(
@@ -563,6 +580,22 @@ mod tests {
             assert!(Client::new(url, &key).is_err());
         }
         assert!(Client::new("http://localhost", "bad").is_err());
+    }
+
+    #[test]
+    fn certificate_exception_is_explicit_and_scoped_to_one_https_client() {
+        let key = "af".repeat(32);
+        let url = "https://localhost:8443/api";
+        let client = Client::with_certificate_policy(url, &key, true).unwrap();
+        assert!(client.clone().allows_invalid_certificate());
+        assert!(!Client::new(url, &key).unwrap().allows_invalid_certificate());
+        assert!(
+            !Client::with_certificate_policy("http://localhost", &key, true)
+                .unwrap()
+                .allows_invalid_certificate()
+        );
+        assert!(Client::with_certificate_policy(url, "bad", true).is_err());
+        assert!(Client::with_certificate_policy("https://user@host", &key, true).is_err());
     }
 
     #[test]
