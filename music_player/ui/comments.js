@@ -1,6 +1,6 @@
-// 面板不跟随自动切歌。有本地评论库时只在手动切换平台后联网。
+// 面板不跟随自动切歌。AIOps 曲目优先读取同名评论，本地曲目优先查评论库。
 function createComments() {
-  const names = { local: "本地", qq: "QQ 音乐", netease: "网易云音乐" };
+  const names = { aiops: "AIOps", local: "本地", qq: "QQ 音乐", netease: "网易云音乐" };
   const cache = new Map();
   const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
   let songId,
@@ -12,7 +12,7 @@ function createComments() {
     page,
     selected,
     category;
-  function resetLocal() {
+  function resetPage() {
     page = selected = category = undefined;
   }
   function sync(file = database) {
@@ -26,9 +26,9 @@ function createComments() {
     if (songId != null) {
       if (!byId.has(songId)) return closeDrawer();
       $("commentCurrent").hidden = !byId.has(lib.queue.current) || songId === lib.queue.current;
-      if (changed) {
+      if (changed && platform !== "aiops") {
         platform = "local";
-        resetLocal();
+        resetPage();
         load();
       }
     }
@@ -39,7 +39,7 @@ function createComments() {
   }
   function close() {
     cancel();
-    resetLocal();
+    resetPage();
     songId = undefined;
     drawer.replaceChildren();
     if (drawer.parentElement === $("podLibrary")) popup.before(drawer);
@@ -50,8 +50,10 @@ function createComments() {
     if (!song) return toast("请先选择歌曲");
     if (id === songId) return closeDrawer();
     songId = id;
-    resetLocal();
-    if (database) platform = "local";
+    resetPage();
+    if (song.source === "remote") platform = "aiops";
+    else if (database) platform = "local";
+    else if (platform === "aiops") platform = "qq";
     if (lib.portable && !$("podLibrary").hidden) $("podLibrary").append(drawer);
     drawer.dataset.mode = "comments";
     drawer.hidden = false;
@@ -67,6 +69,7 @@ function createComments() {
     </div>
     <div class="comment-sources" role="group" aria-label="评论平台">
       ${Object.entries(names)
+        .filter(([key]) => key !== "aiops" || song.source === "remote")
         .map(
           ([key, name]) =>
             `<button data-action="commentPlatform" data-platform="${key}">${name}</button>`,
@@ -85,28 +88,28 @@ function createComments() {
     const key = JSON.stringify([songId, platform, song.title, song.artist, song.album, song.duration]);
     for (const tab of drawer.querySelectorAll("[data-platform]"))
       tab.setAttribute("aria-pressed", String(tab.dataset.platform === platform));
-    const local = platform === "local";
-    $("commentTitle").textContent = local ? "本地评论" : "热门评论";
-    $("localTools").hidden = !local;
+    const saved = platform === "local" || platform === "aiops";
+    $("commentTitle").textContent = saved ? names[platform] + "评论" : "热门评论";
+    $("localTools").hidden = !saved;
     page = undefined;
-    if (local) tools();
+    if (saved) tools();
     const list = $("commentList");
     list.scrollTop = 0;
     $("commentCount").textContent = "";
     const cached = cache.get(key);
     if (!force && cached && performance.now() - cached.at < 300000) return render(cached.items);
-    if (local && !database)
+    if (platform === "local" && !database)
       return render([], "请选择本地评论库，或将 comments.sqlite 放在歌词或封面文件夹中。");
     if (song.source === "demo") return render([], "试听曲没有对应的评论");
     list.setAttribute("aria-busy", "true");
-    list.innerHTML = `<div class="comment-state loading" role="status">${icon("loader-2")}正在查找${local ? "本地评论" : names[platform] + "热评"}…</div>`;
+    list.innerHTML = `<div class="comment-state loading" role="status">${icon("loader-2")}正在查找${names[platform]}${saved ? "评论" : "热评"}…</div>`;
     drawer.querySelector('[data-action="refreshComments"]').disabled = true;
     pending = { request: ++serial, key };
     send("comments", {
       id: songId,
       platform,
       request: serial,
-      ...(local && selected ? { version: selected } : {}),
+      ...(saved && selected ? { version: selected } : {}),
     });
   }
   function tools(filters = "") {
@@ -121,12 +124,12 @@ function createComments() {
             .join("")
         : "";
     const hint = database ? `更换评论库 · ${database}` : "选择本地评论库";
+    const picker = platform === "local"
+      ? `<button class="local-file" data-action="pickCommentFile" title="${esc(hint)}" aria-label="选择本地评论库">${icon("folder")}${filters ? "" : database ? "更换评论库" : "选择评论库"}</button>
+         ${manual ? `<button data-action="clearCommentFile" aria-label="恢复自动查找评论库" title="恢复自动查找评论库">${icon("x")}</button>` : ""}`
+      : "";
     $("localTools").innerHTML = `
-      <div class="local-bar">
-        ${filters}
-        <button class="local-file" data-action="pickCommentFile" title="${esc(hint)}" aria-label="选择本地评论库">${icon("folder")}${filters ? "" : database ? "更换评论库" : "选择评论库"}</button>
-        ${manual ? `<button data-action="clearCommentFile" aria-label="恢复自动查找评论库" title="恢复自动查找评论库">${icon("x")}</button>` : ""}
-      </div>
+      ${filters || picker ? `<div class="local-bar">${filters}${picker}</div>` : ""}
       ${choices ? `<div class="local-versions" role="group" aria-label="歌曲版本">${choices}</div>` : ""}`;
   }
   function filter(key) {
@@ -193,10 +196,10 @@ function createComments() {
     }
     const local = platform === "local";
     const retry = error && (!local || database) && byId.get(songId)?.source !== "demo";
-    const empty = local
+    const empty = local || platform === "aiops"
       ? page?.versions?.length > 1 && !selected
         ? "找到多个同名版本，请选择上方的歌曲编号"
-        : "这个版本还没有保存的评论"
+        : local ? "这个版本还没有保存的评论" : "AIOps 上还没有这首歌的评论"
       : "这首歌在" + names[platform] + "暂无热评";
     list.innerHTML = `<div class="comment-state" role="status">${icon("message")}
       <p>${esc(error || empty)}</p>
@@ -206,7 +209,7 @@ function createComments() {
   function receive(msg) {
     if (!pending || msg.request !== pending.request || msg.id !== songId || msg.platform !== platform)
       return;
-    if (platform === "local") {
+    if (platform === "local" || platform === "aiops") {
       pending = undefined;
       page = msg;
       selected = msg.versions?.length > 1 ? msg.selected : undefined;
@@ -220,9 +223,10 @@ function createComments() {
     pending = undefined;
     render(msg.items, msg.error);
   }
-  function select(source) {
-    if (platform === source) return;
-    platform = source;
+  function select(next) {
+    if (platform === next || (next === "aiops" && byId.get(songId)?.source !== "remote")) return;
+    resetPage();
+    platform = next;
     load();
   }
   return { open, close, sync, select, receive, filter, version, refresh: () => load(true) };

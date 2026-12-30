@@ -1279,3 +1279,19 @@ dialog:has(#analysisPrompt) {
     margin-top: 14px;
   }
 }
+#uploadFolder, #transferBar {
+  width: 100%;
+  margin: 10px 0 16px;
+  accent-color: var(--active);
+}
+#uploadFolder {
+  color: var(--ink);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  padding: 9px;
+}
+#modal .folder-tools { margin: 0 0 12px; }
+#modal .files .folder-path { padding: 8px 0; text-align: left; }
+#confirmTrash { margin-top: 0; }

@@ -207,6 +207,9 @@ impl Track {
 
 pub const MAX_COVER_BYTES: u64 = 16 * 1024 * 1024;
 
+/// 配套文件使用音频的文件名，只需传递扩展名和原始内容。
+pub type Sidecar = (String, Vec<u8>);
+
 /// 远程音频缓存的文件名与原曲无关，只读取音频中的图片。
 pub fn embedded_cover(path: &Path) -> Option<String> {
     if !path.symlink_metadata().ok()?.is_file() {
@@ -351,9 +354,14 @@ pub(crate) fn ranked_covers<T: AsRef<str>>(
 }
 
 pub fn local_cover(track: &Track) -> Option<String> {
-    if let Some(image) = embedded_cover(&track.path) {
-        return Some(image);
-    }
+    embedded_cover(&track.path).or_else(|| directory_cover(track, read_cover))
+}
+
+pub fn external_cover_file(track: &Track) -> Option<Sidecar> {
+    directory_cover(track, read_cover_file)
+}
+
+fn directory_cover<T>(track: &Track, read: impl Fn(&Path) -> Option<T>) -> Option<T> {
     let parent = track.path.parent()?;
     let parent = if parent.as_os_str().is_empty() {
         Path::new(".")
@@ -367,10 +375,22 @@ pub fn local_cover(track: &Track) -> Option<String> {
         entry.file_name().into_string().ok()
     });
     // 只打开目录中实际存在的普通文件，不用标签内容拼接路径。
-    directory_covers(track, names).find_map(|name| read_cover(&parent.join(name)))
+    directory_covers(track, names).find_map(|name| read(&parent.join(name)))
 }
 
 pub fn read_cover(path: &Path) -> Option<String> {
+    thumbnail(&read_cover_bytes(path)?)
+}
+
+/// 和播放器使用相同的解码限制，上传时保留原图尺寸和编码。
+pub fn read_cover_file(path: &Path) -> Option<Sidecar> {
+    cover_stem(path.file_name()?.to_str()?)?;
+    let bytes = read_cover_bytes(path)?;
+    decode_cover(&bytes)?;
+    Some((path.extension()?.to_str()?.to_ascii_lowercase(), bytes))
+}
+
+fn read_cover_bytes(path: &Path) -> Option<Vec<u8>> {
     let metadata = path.symlink_metadata().ok()?;
     if !metadata.is_file() || metadata.len() > MAX_COVER_BYTES {
         return None;
@@ -380,10 +400,10 @@ pub fn read_cover(path: &Path) -> Option<String> {
     file.take(MAX_COVER_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    thumbnail(&bytes)
+    (bytes.len() as u64 <= MAX_COVER_BYTES).then_some(bytes)
 }
 
-pub fn thumbnail(bytes: &[u8]) -> Option<String> {
+fn decode_cover(bytes: &[u8]) -> Option<image::DynamicImage> {
     if bytes.len() as u64 > MAX_COVER_BYTES {
         return None;
     }
@@ -395,7 +415,11 @@ pub fn thumbnail(bytes: &[u8]) -> Option<String> {
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(96 * 1024 * 1024);
     reader.limits(limits);
-    let mut image = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+pub fn thumbnail(bytes: &[u8]) -> Option<String> {
+    let mut image = decode_cover(bytes)?;
     if image.width().max(image.height()) > 512 {
         image = image.thumbnail(512, 512);
     }

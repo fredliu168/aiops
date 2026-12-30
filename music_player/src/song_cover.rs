@@ -5,7 +5,7 @@ use std::{
     collections::VecDeque,
     fs,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Weak, mpsc},
     thread,
 };
@@ -47,27 +47,60 @@ enum Origin {
     Online,
 }
 
+/// 内嵌封面已包含在原音频里。这里只读取匹配的图片和现有缓存，不请求在线服务。
+pub fn for_upload(
+    song: &Song,
+    library: &Path,
+    preferred: Option<&AssetFolder>,
+) -> Result<Option<media::Sidecar>, String> {
+    if song.source != Source::Local {
+        return Err("只能上传本地歌曲的封面".into());
+    }
+    let track = &song.track;
+    if let Some(file) = preferred.and_then(|folder| folder.cover_file(track)) {
+        return Ok(Some(file));
+    }
+    if media::embedded_cover(&track.path).is_some() {
+        return Ok(None);
+    }
+    if let Some(file) = media::external_cover_file(track) {
+        return Ok(Some(file));
+    }
+    let cached = library
+        .parent()
+        .and_then(|dir| cache_path(&dir.join("covers"), song, Origin::Online))
+        .filter(|path| {
+            path.symlink_metadata()
+                .is_ok_and(|m| m.len() <= 1024 * 1024)
+        })
+        .and_then(|path| media::read_cover_file(&path));
+    Ok(cached)
+}
+
+fn cache_path(dir: &Path, song: &Song, origin: Origin) -> Option<PathBuf> {
+    let track = &song.track;
+    // 服务器目录图和内嵌封面是曲目私有的，公开专辑封面可以在同张专辑内复用。
+    let key = match origin {
+        // 旧版本可能把混放目录中的通用图片存进缓存，不能继续沿用。
+        Origin::Remote => serde_json::to_vec(&("remote-v2", &song.server, &track.path)),
+        Origin::Online if artwork::known_album(track) => {
+            serde_json::to_vec(&("album", &track.artist, &track.album))
+        }
+        Origin::Online => {
+            serde_json::to_vec(&("track", &track.artist, &track.title, track.duration.round()))
+        }
+    }
+    .ok()?;
+    Some(dir.join(format!("{}.jpg", hex::encode(Sha256::digest(key)))))
+}
+
 impl Request {
     fn cancelled(&self) -> bool {
         self.token.strong_count() == 0
     }
 
     fn cache(&self, origin: Origin) -> Option<PathBuf> {
-        let dir = self.directory.as_ref()?;
-        let track = &self.song.track;
-        // 服务器目录图和内嵌封面是曲目私有的，公开专辑封面可以在同张专辑内复用。
-        let key = match origin {
-            // 旧版本可能把混放目录中的通用图片存进缓存，不能继续沿用。
-            Origin::Remote => serde_json::to_vec(&("remote-v2", &self.song.server, &track.path)),
-            Origin::Online if artwork::known_album(track) => {
-                serde_json::to_vec(&("album", &track.artist, &track.album))
-            }
-            Origin::Online => {
-                serde_json::to_vec(&("track", &track.artist, &track.title, track.duration.round()))
-            }
-        }
-        .ok()?;
-        Some(dir.join(format!("{}.jpg", hex::encode(Sha256::digest(key)))))
+        cache_path(self.directory.as_deref()?, &self.song, origin)
     }
 
     fn save(&self, origin: Origin, url: &str) -> Option<()> {
@@ -279,6 +312,43 @@ mod tests {
 
     fn scan(dir: &Path) -> Arc<AssetFolder> {
         Arc::new(AssetFolder::scan(dir, &|| false).unwrap())
+    }
+
+    #[test]
+    fn upload_preserves_original_images_and_uses_only_matching_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library.json");
+        let guard = Arc::new(());
+        let mut req = request(dir.path(), &guard);
+        fs::write(&req.song.track.path, [0; 8]).unwrap();
+        let upload = |folder| for_upload(&req.song, &library, folder).unwrap();
+        let image = image(dir.path(), 40);
+        assert_eq!(upload(None), None);
+        req.save(Origin::Online, &image).unwrap();
+        let cached = fs::read(req.cache(Origin::Online).unwrap()).unwrap();
+        assert_eq!(upload(None), Some(("jpg".into(), cached)));
+
+        let picture = dir.path().join("01.png");
+        named_image(&picture, 640);
+        assert_eq!(
+            upload(None),
+            Some(("png".into(), fs::read(&picture).unwrap()))
+        );
+        let preferred = tempfile::tempdir().unwrap();
+        let picture2 = preferred.path().join("01.png");
+        named_image(&picture2, 60);
+        let folder = scan(preferred.path());
+        assert_eq!(
+            upload(Some(&folder)),
+            Some(("png".into(), fs::read(&picture2).unwrap()))
+        );
+        fs::write(&picture2, b"broken").unwrap();
+        assert_eq!(
+            upload(Some(&folder)),
+            Some(("png".into(), fs::read(&picture).unwrap()))
+        );
+        req.song.source = Source::Remote;
+        assert!(for_upload(&req.song, &library, None).is_err());
     }
 
     #[test]

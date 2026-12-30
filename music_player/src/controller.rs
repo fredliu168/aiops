@@ -1,4 +1,5 @@
 //! 音频和曲库只由控制线程修改。扫描、封面与网络请求在其他线程执行。
+mod transfers;
 use crate::{
     analysis, comments,
     folders::{Indexes, Kind, Scanned},
@@ -41,6 +42,7 @@ type Token = Weak<()>;
 type Download = Result<(NamedTempFile, Option<Track>), String>;
 
 enum Work {
+    Transfer(Token, transfers::Update),
     LocalScan { scan: Scan, refresh: bool },
     Indexed(Scanned),
     Cover(song_cover::Response),
@@ -108,6 +110,7 @@ struct Controller {
     client: Option<Client>,
     remote_exports: Arc<()>,
     browsing: Option<Arc<()>>,
+    transfer: Option<transfers::Job>,
     downloading: Option<Arc<()>>,
     progress: f64,
     cache: Option<(u64, NamedTempFile)>,
@@ -153,6 +156,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             client: None,
             remote_exports: Arc::new(()),
             browsing: None,
+            transfer: None,
             downloading: None,
             progress: 0.0,
             cache: None,
@@ -228,6 +232,7 @@ pub fn start(path: PathBuf, emit: impl Fn(Value) + Send + Sync + 'static) -> mps
             }
         }
         app.browsing = None;
+        app.transfer = None;
         app.stop();
         drop(done);
         app.cache_dir = None;
@@ -537,6 +542,7 @@ impl Controller {
             "comments" => {
                 let platform = match cmd["platform"].as_str() {
                     Some("local") => "local",
+                    Some("aiops") => "aiops",
                     Some("qq") => "qq",
                     Some("netease") => "netease",
                     _ => return Err("请选择评论平台".into()),
@@ -566,9 +572,17 @@ impl Controller {
                     self.cover_jobs.remove(&id);
                 }
             }
-            "connect" | "browse" => self.browse(cmd),
+            "connect" | "browse" | "createFolder" => self.browse(cmd),
+            "uploadMusic" | "trashUploaded" => {
+                if let Err(text) = self.start_transfer(&cmd) {
+                    (self.emit)(json!({"event":"transferError","text":text}));
+                }
+            }
+            "cancelTransfer" => self.cancel_transfer(),
             "cancelBrowse" => self.browsing = None,
             "disconnect" => {
+                self.cancel_transfer();
+                self.comment_job = None;
                 self.client = None;
                 self.remote_exports = Arc::new(());
                 self.browsing = None;
@@ -588,6 +602,11 @@ impl Controller {
             }
             "addRemote" => {
                 let server = self.client.as_ref().ok_or("请先连接星巡服务端")?.url();
+                if let Some(dir) = cmd["folder"].as_str() {
+                    self.library
+                        .remote_folders
+                        .insert(server.into(), dir.into());
+                }
                 let paths = cmd["paths"]
                     .as_array()
                     .ok_or("请选择服务器上的音乐")?
@@ -888,8 +907,8 @@ impl Controller {
             "event":"comments", "id":id, "platform":platform, "request":request,
             "items":[], "error":""
         });
-        let track = match self.library.song(id) {
-            Some(song) if song.source != Source::Demo => song.track.clone(),
+        let song = match self.library.song(id) {
+            Some(song) if song.source != Source::Demo => song,
             song => {
                 reply["error"] = if song.is_some() {
                     json!("试听曲没有对应的平台评论")
@@ -900,24 +919,39 @@ impl Controller {
                 return;
             }
         };
+        let client = self
+            .client
+            .clone()
+            .filter(|c| song.source == Source::Remote && c.url() == song.server);
+        let track = song.track.clone();
         let token = Arc::downgrade(self.comment_job.insert(Arc::new(())));
         let database = self.comment_database.clone();
         let work = self.work.clone();
         thread::spawn(move || {
             let cancelled = || token.strong_count() == 0;
-            let result = if platform == "local" {
-                database
-                    .as_deref()
-                    .ok_or_else(|| "未找到 comments.sqlite，请选择本地评论库".to_owned())
-                    .and_then(|path| {
-                        local_comments::read(path, &track, version.as_deref(), &cancelled)
-                    })
-                    .map(|page| {
-                        reply["versions"] = json!(page.versions);
-                        reply["selected"] = json!(page.selected);
-                        reply["truncated"] = json!(page.truncated);
-                        json!(page.items)
-                    })
+            let result = if matches!(platform, "local" | "aiops") {
+                let page = if platform == "aiops" {
+                    client
+                        .ok_or_else(|| "请先连接这首歌所在的 AIOps 服务器".to_owned())
+                        .and_then(|c| c.song_comments(&track, &cancelled))
+                        .and_then(|data| match data {
+                            Some(bytes) => local_comments::from_archive(&bytes, version.as_deref()),
+                            None => Ok(local_comments::Page::default()),
+                        })
+                } else {
+                    database
+                        .as_deref()
+                        .ok_or_else(|| "未找到 comments.sqlite，请选择本地评论库".to_owned())
+                        .and_then(|path| {
+                            local_comments::read(path, &track, version.as_deref(), &cancelled)
+                        })
+                };
+                page.map(|page| {
+                    reply["versions"] = json!(page.versions);
+                    reply["selected"] = json!(page.selected);
+                    reply["truncated"] = json!(page.truncated);
+                    json!(page.items)
+                })
             } else {
                 comments::lookup(&track, platform, &cancelled).map(|items| json!(items))
             };
@@ -1191,11 +1225,12 @@ impl Controller {
         let client = self.client.clone();
         thread::spawn(move || {
             let connect = cmd["cmd"] == "connect";
-            let dir = if connect {
+            let mut dir = if connect {
                 ""
             } else {
                 cmd["dir"].as_str().unwrap_or("")
-            };
+            }
+            .to_owned();
             let recursive = !connect && cmd["recursive"].as_bool().unwrap_or(false);
             let result = if connect {
                 Client::with_certificate_policy(
@@ -1207,10 +1242,18 @@ impl Controller {
                 client.ok_or_else(|| "请先连接星巡服务端".to_owned())
             }
             .and_then(|client| {
-                let listing = client.list(dir, recursive, &|| token.strong_count() == 0)?;
+                let cancelled = || token.strong_count() == 0;
+                if cmd["cmd"] == "createFolder" {
+                    dir = client.create_folder(
+                        &dir,
+                        cmd["name"].as_str().unwrap_or(""),
+                        &cancelled,
+                    )?;
+                }
+                let listing = client.list(&dir, recursive, &cancelled)?;
                 Ok((client, listing))
             });
-            let _ = work.send(Work::Listing(token, dir.to_owned(), recursive, result));
+            let _ = work.send(Work::Listing(token, dir, recursive, result));
         });
     }
 
@@ -1249,6 +1292,9 @@ impl Controller {
 
     fn result(&mut self, event: Work) {
         match event {
+            Work::Transfer(token, update) if token.strong_count() != 0 => {
+                self.transfer_update(update)
+            }
             Work::Indexed(result) => {
                 if let Some(kind) = self.indexes.complete(result, &self.library.asset_folders) {
                     self.refresh_assets(kind);
@@ -1336,6 +1382,8 @@ impl Controller {
                         self.library.server = client.url().to_owned();
                         self.client = Some(client);
                         if !same_connection {
+                            self.cancel_transfer();
+                            self.comment_job = None;
                             self.remote_exports = Arc::new(());
                             self.cover_jobs.clear();
                             if self

@@ -2,7 +2,7 @@ use crate::media::Track;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -39,6 +39,14 @@ pub struct FolderPaths {
     pub covers: Option<PathBuf>,
 }
 
+/// 只在整首歌曲和所有配套文件回读校验成功后记录。键为本地曲目 ID。
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Upload {
+    pub remote_id: u64,
+    pub audio_sha256: String,
+    pub assets: Vec<(String, String)>,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
@@ -63,6 +71,10 @@ pub struct Library {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_file: Option<PathBuf>,
     pub server: String,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub remote_folders: HashMap<String, String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub uploads: HashMap<u64, Upload>,
     pub queue: Queue,
     next_id: u64,
 }
@@ -87,6 +99,8 @@ impl Default for Library {
             asset_folders: FolderPaths::default(),
             comment_file: None,
             server: String::new(),
+            remote_folders: HashMap::new(),
+            uploads: HashMap::new(),
             queue: Queue::default(),
             next_id: 1,
         };
@@ -183,6 +197,8 @@ impl Library {
         {
             self.excluded_local.insert(song.track.path.clone());
         }
+        self.uploads
+            .retain(|&local, copy| local != id && copy.remote_id != id);
         self.songs.retain(|s| s.id != id);
         self.recent.retain(|&i| i != id);
         self.favorites.retain(|&i| i != id);
@@ -190,6 +206,30 @@ impl Library {
             list.ids.retain(|&i| i != id);
         }
         self.queue.remove(id);
+    }
+
+    /// 本地音频移到废纸篓后，保留歌单、喜欢、最近播放和队列里的位置。
+    pub fn use_remote_copy(&mut self, local: u64, remote: u64) {
+        let replace = |ids: &mut Vec<u64>| {
+            if ids.contains(&local) {
+                ids.retain(|&id| id != remote);
+                for id in ids {
+                    if *id == local {
+                        *id = remote;
+                    }
+                }
+            }
+        };
+        replace(&mut self.favorites);
+        replace(&mut self.recent);
+        replace(&mut self.queue.ids);
+        if self.queue.current == Some(local) {
+            self.queue.current = Some(remote);
+        }
+        for list in &mut self.lists {
+            replace(&mut list.ids);
+        }
+        self.remove(local);
     }
 
     pub fn played(&mut self, id: u64) {
@@ -294,6 +334,42 @@ mod tests {
         q.remove(9);
         q.remove(7);
         assert_eq!(q.advance(false, true), None);
+    }
+
+    #[test]
+    fn verified_copy_keeps_playlist_positions_and_forgets_removed_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.json");
+        let mut lib = Library::default();
+        let local = lib.add(lib.song(1).unwrap().track.clone(), Source::Local, "");
+        let remote = lib.add(
+            lib.song(1).unwrap().track.clone(),
+            Source::Remote,
+            "https://music",
+        );
+        lib.uploads.insert(
+            local,
+            Upload {
+                remote_id: remote,
+                audio_sha256: "abc".into(),
+                assets: vec![],
+            },
+        );
+        lib.queue.replace(vec![1, local, remote], local);
+        lib.favorites = vec![local, remote];
+        lib.new_list("喜欢", Some(local)).unwrap();
+        lib.played(local);
+        lib.save(&path).unwrap();
+        let mut lib = Library::load(&path).unwrap();
+        assert_eq!(lib.uploads[&local].remote_id, remote);
+        lib.use_remote_copy(local, remote);
+        assert_eq!(lib.queue.current, Some(remote));
+        assert_eq!(lib.queue.ids, [1, remote]);
+        assert_eq!(lib.favorites, [remote]);
+        assert_eq!(lib.lists[0].ids, [remote]);
+        assert_eq!(lib.recent, [remote]);
+        assert!(lib.uploads.is_empty());
+        assert!(lib.song(local).is_none());
     }
 
     #[test]

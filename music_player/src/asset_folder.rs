@@ -117,19 +117,39 @@ impl AssetFolder {
     }
 
     pub fn lyrics_except(&self, track: &Track, exported: Option<&[u8]>) -> Vec<Line> {
+        self.match_lyrics(track, exported, |_, _, lines| lines)
+            .unwrap_or_default()
+    }
+
+    pub fn lyrics_file(&self, track: &Track, exported: Option<&[u8]>) -> Option<media::Sidecar> {
+        self.match_lyrics(track, exported, |ext, bytes, _| {
+            (ext.to_ascii_lowercase(), bytes)
+        })
+    }
+
+    fn match_lyrics<T>(
+        &self,
+        track: &Track,
+        exported: Option<&[u8]>,
+        select: impl Fn(&str, Vec<u8>, Vec<Line>) -> T,
+    ) -> Option<T> {
         self.find(track, false, |path| {
             let bytes = lyrics::read_bytes(path)?;
             if exported == Some(&bytes) {
                 return None;
             }
+            let ext = path.extension()?.to_str()?;
             let lines = lyrics::decode(&bytes);
-            (!lines.is_empty()).then_some(lines)
+            (!lines.is_empty()).then(|| select(ext, bytes, lines))
         })
-        .unwrap_or_default()
     }
 
     pub fn cover(&self, track: &Track) -> Option<String> {
         self.find(track, true, media::read_cover)
+    }
+
+    pub fn cover_file(&self, track: &Track) -> Option<media::Sidecar> {
+        self.find(track, true, media::read_cover_file)
     }
 
     fn find<T>(&self, track: &Track, cover: bool, read: impl Fn(&Path) -> Option<T>) -> Option<T> {

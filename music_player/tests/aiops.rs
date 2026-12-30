@@ -133,6 +133,7 @@ fn check_music(https: bool) {
         .unwrap();
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     assert_eq!(fs::read(file.path()).unwrap(), wav);
+    check_upload(&client, &root, &wav);
     let track = media::read_track_as(file.path(), name.as_ref()).unwrap();
     assert!(track.duration > 260.0);
 
@@ -315,4 +316,48 @@ fn check_lrc_upload(client: &Client, root: &std::path::Path, track: &media::Trac
         "父目录占位"
     );
     fs::remove_file(sidecar).unwrap();
+}
+
+fn check_upload(client: &Client, root: &std::path::Path, wav: &[u8]) {
+    use std::io::Cursor;
+    let dir = client.create_folder("", "上传", &|| false).unwrap();
+    assert!(client.create_folder("", "../非法", &|| false).is_err());
+    let path = format!("{dir}/音乐.wav");
+    let progress = |_: &str, _: u64, _: u64| true;
+    assert!(
+        client
+            .upload_verified(&path, &mut Cursor::new(wav), &|stage, n, _| stage != "上传"
+                || n == 0)
+            .is_err()
+    );
+    let hash = client
+        .upload_verified(&path, &mut Cursor::new(wav), &progress)
+        .unwrap();
+    assert_eq!(
+        client
+            .upload_verified(&path, &mut Cursor::new(wav), &progress)
+            .unwrap(),
+        hash
+    );
+    assert!(
+        client
+            .upload_verified(&path, &mut Cursor::new(vec![42; wav.len()]), &progress)
+            .is_err()
+    );
+    assert_eq!(fs::read(root.join(&path)).unwrap(), wav);
+    assert!(
+        client
+            .verify_remote(&path, &"00".repeat(32), &progress)
+            .is_err()
+    );
+    let track = media::read_track_as(&root.join(&path), path.as_ref()).unwrap();
+    let data = b"{}";
+    client
+        .upload_verified("上传/音乐.comments.json", &mut Cursor::new(data), &progress)
+        .unwrap();
+    assert_eq!(
+        client.song_comments(&track, &|| false).unwrap().unwrap(),
+        data
+    );
+    fs::remove_dir_all(root.join(dir)).unwrap();
 }

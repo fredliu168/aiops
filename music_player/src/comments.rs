@@ -5,7 +5,7 @@ use reqwest::{
     header::RETRY_AFTER,
     redirect::Policy,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     io::Read,
@@ -28,7 +28,7 @@ static HTTP: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| {
         .build()
 });
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Comment {
     pub author: String,
     pub text: String,

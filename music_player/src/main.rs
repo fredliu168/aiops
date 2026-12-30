@@ -44,6 +44,7 @@ fn page() -> String {
         .replace("<!--HEADSET-->", include_str!("../ui/headset.svg"))
         .replace("<!--ICONS-->", include_str!("../ui/tabler.svg"))
         .replace("/*APP*/", include_str!("../ui/app.js"))
+        .replace("/*TRANSFERS*/", include_str!("../ui/transfers.js"))
         .replace("/*KARAOKE*/", include_str!("../ui/karaoke.js"))
         .replace(
             "<!--LOGO-->",

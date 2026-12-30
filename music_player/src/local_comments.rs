@@ -1,8 +1,14 @@
 //! 只读打开已保存的 SQLite 评论库。一次请求使用同一份快照，刷新时可看到 WAL 的新提交。
 use crate::comments::Comment;
 use rusqlite::{Connection, OpenFlags, Row};
-use serde::Serialize;
-use std::{collections::HashMap, path::Path, time::Duration};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::{self, Read},
+    path::Path,
+    time::Duration,
+};
 use xingxun_music::media::Track;
 
 const INVALID: &str = "评论库格式不兼容，请选择包含歌曲和评论的 SQLite 文件";
@@ -12,6 +18,10 @@ const MAX_VERSIONS: usize = 100;
 const MAX_ITEMS: usize = 500;
 const MAX_REPLIES: usize = 1000;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+const ARCHIVE_LIMIT: usize = 4 * 1024 * 1024;
+const FORMAT: &str = "xingxun-comments-v1";
+const INVALID_ARCHIVE: &str = "歌曲评论文件格式无效";
+const TOO_LARGE: &str = "这首歌的评论超过 4 MiB，未上传评论";
 
 #[derive(Serialize, Debug)]
 pub struct Version {
@@ -19,7 +29,7 @@ pub struct Version {
     pub count: u64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Item {
     #[serde(flatten)]
     pub comment: Comment,
@@ -34,6 +44,22 @@ pub struct Page {
     pub versions: Vec<Version>,
     pub selected: String,
     pub truncated: bool,
+}
+
+impl Page {
+    fn choose(versions: Vec<Version>, version: Option<&str>) -> Result<Self, String> {
+        let selected = match version.filter(|v| !v.is_empty()) {
+            Some(id) if versions.iter().any(|v| v.id == id) => id.to_owned(),
+            Some(_) => return Err("未找到所选歌曲版本，请重新选择".into()),
+            None if versions.len() == 1 => versions[0].id.clone(),
+            None => String::new(),
+        };
+        Ok(Self {
+            versions,
+            selected,
+            ..Self::default()
+        })
+    }
 }
 
 fn open(path: &Path) -> Result<Connection, String> {
@@ -115,9 +141,6 @@ fn candidates(
         }
     }
     let ids = if tags.is_empty() { filenames } else { tags };
-    if ids.is_empty() {
-        return Err("本地评论库里没有找到这首歌的匹配版本".into());
-    }
     if ids.len() > MAX_VERSIONS {
         return Err("匹配的歌曲版本过多，请检查评论库".into());
     }
@@ -166,17 +189,29 @@ pub fn read(
     }
     let mut db = open(path)?;
     let tx = db.transaction().map_err(|_| FAILED)?;
-    let mut page = Page {
-        versions: candidates(&tx, track, cancelled)?,
-        ..Page::default()
+    let versions = candidates(&tx, track, cancelled)?;
+    if versions.is_empty() {
+        return Err("本地评论库里没有找到这首歌的匹配版本".into());
+    }
+    let mut page = Page::choose(versions, version)?;
+    if !page.selected.is_empty() {
+        read_items(&tx, &mut page, cancelled, false)?;
+    }
+    Ok(page)
+}
+
+fn read_items(
+    tx: &Connection,
+    page: &mut Page,
+    cancelled: &dyn Fn() -> bool,
+    exporting: bool,
+) -> Result<(), String> {
+    // 导出不按面板显示条数截断。单条评论或回复的 JSON 至少占 32 字节。
+    let (item_limit, reply_limit, byte_limit) = if exporting {
+        (ARCHIVE_LIMIT / 32, ARCHIVE_LIMIT / 32, ARCHIVE_LIMIT)
+    } else {
+        (MAX_ITEMS, MAX_REPLIES, MAX_BYTES)
     };
-    let selected = match version.filter(|v| !v.is_empty()) {
-        Some(id) if page.versions.iter().any(|v| v.id == id) => id.to_owned(),
-        Some(_) => return Err("未找到所选歌曲版本，请重新选择".into()),
-        None if page.versions.len() == 1 => page.versions[0].id.clone(),
-        None => return Ok(page),
-    };
-    page.selected = selected;
     let mut parents = HashMap::new();
     let mut bytes = 0;
     // 热门和最新可以是同一条评论。直接读取主表，避免按两类拼接时重复。
@@ -189,7 +224,7 @@ pub fn read(
         )
         .map_err(|_| INVALID)?;
     let mut rows = query
-        .query(rusqlite::params![page.selected, MAX_ITEMS + 1])
+        .query(rusqlite::params![page.selected, item_limit + 1])
         .map_err(|_| FAILED)?;
     while let Some(row) = rows.next().map_err(|_| FAILED)? {
         if cancelled() {
@@ -197,7 +232,7 @@ pub fn read(
         }
         let value = comment(row).map_err(|_| INVALID)?;
         bytes += value.author.len() + value.text.len();
-        if page.items.len() == MAX_ITEMS || bytes > MAX_BYTES {
+        if page.items.len() == item_limit || bytes > byte_limit {
             page.truncated = true;
             break;
         }
@@ -227,7 +262,7 @@ pub fn read(
             )
             .map_err(|_| INVALID)?;
         let mut rows = query
-            .query(rusqlite::params![page.selected, MAX_REPLIES + 1])
+            .query(rusqlite::params![page.selected, reply_limit + 1])
             .map_err(|_| FAILED)?;
         let mut scanned = 0;
         while let Some(row) = rows.next().map_err(|_| FAILED)? {
@@ -235,7 +270,7 @@ pub fn read(
                 return Err(CANCELLED.into());
             }
             scanned += 1;
-            if scanned > MAX_REPLIES {
+            if scanned > reply_limit {
                 page.truncated = true;
                 break;
             }
@@ -243,13 +278,161 @@ pub fn read(
             if let Some(&index) = parents.get(&parent) {
                 let value = comment(row).map_err(|_| INVALID)?;
                 bytes += value.author.len() + value.text.len();
-                if bytes > MAX_BYTES {
+                if bytes > byte_limit {
                     page.truncated = true;
                     break;
                 }
                 page.items[index].replies.push(value);
             }
         }
+    }
+    Ok(())
+}
+
+// 同名 .comments.json 只包含单曲数据，不携带数据库路径、其他歌曲或查询结果缓存。
+#[derive(Serialize, Deserialize)]
+struct Archive {
+    format: String,
+    versions: Vec<Discussion>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Discussion {
+    id: String,
+    items: Vec<Item>,
+}
+
+impl Archive {
+    fn decode(data: &[u8]) -> Result<Self, String> {
+        if data.len() > ARCHIVE_LIMIT {
+            return Err("歌曲评论文件超过 4 MiB".into());
+        }
+        let archive: Self = serde_json::from_slice(data).map_err(|_| INVALID_ARCHIVE)?;
+        archive.validate()?;
+        Ok(archive)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        if self.format != FORMAT
+            || !(1..=MAX_VERSIONS).contains(&self.versions.len())
+            || self.versions.iter().any(|v| {
+                v.id.trim().is_empty()
+                    || v.id.chars().count() > 256
+                    || v.id.contains(['/', '\\'])
+                    || v.id.chars().any(char::is_control)
+                    || !ids.insert(v.id.as_str())
+            })
+        {
+            return Err(INVALID_ARCHIVE.into());
+        }
+        Ok(())
+    }
+
+    fn encode(&self) -> Result<Vec<u8>, String> {
+        let bytes = serde_json::to_vec(self).map_err(|_| INVALID_ARCHIVE)?;
+        if bytes.len() > ARCHIVE_LIMIT {
+            return Err(TOO_LARGE.into());
+        }
+        Ok(bytes)
+    }
+}
+
+pub fn export(
+    database: Option<&Path>,
+    track: &Track,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Vec<u8>>, String> {
+    if cancelled() {
+        return Err(CANCELLED.into());
+    }
+    if let Some(path) = database.filter(|p| p.exists()) {
+        // 选版本和提取各版本的正文使用同一份快照。
+        let mut db = open(path)?;
+        let tx = db.transaction().map_err(|_| FAILED)?;
+        let mut archive = Archive {
+            format: FORMAT.into(),
+            versions: Vec::new(),
+        };
+        let mut bytes = 0;
+        for version in candidates(&tx, track, cancelled)? {
+            if version.count == 0 {
+                continue;
+            }
+            let mut page = Page {
+                selected: version.id,
+                ..Page::default()
+            };
+            read_items(&tx, &mut page, cancelled, true)?;
+            if page.truncated {
+                return Err(TOO_LARGE.into());
+            }
+            let discussion = Discussion {
+                id: page.selected,
+                items: page.items,
+            };
+            bytes += serde_json::to_vec(&discussion)
+                .map_err(|_| INVALID_ARCHIVE)?
+                .len();
+            if bytes > ARCHIVE_LIMIT {
+                return Err(TOO_LARGE.into());
+            }
+            archive.versions.push(discussion);
+        }
+        if !archive.versions.is_empty() {
+            archive.validate()?;
+            return archive.encode().map(Some);
+        }
+    }
+    let path = track.path.with_extension("comments.json");
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(meta) if !meta.is_file() => return Ok(None),
+        Ok(meta) if meta.len() > ARCHIVE_LIMIT as u64 => return Err(TOO_LARGE.into()),
+        Err(_) => return Err(FAILED.into()),
+        Ok(_) => {}
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(ARCHIVE_LIMIT as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| FAILED)?;
+    // 只重新编码已知字段，不能把同名的其他 JSON 文件原样上传。
+    Archive::decode(&bytes)?.encode().map(Some)
+}
+
+pub fn from_archive(data: &[u8], version: Option<&str>) -> Result<Page, String> {
+    let archive = Archive::decode(data)?;
+    let versions = archive
+        .versions
+        .iter()
+        .map(|v| Version {
+            id: v.id.clone(),
+            count: v.items.len() as u64,
+        })
+        .collect();
+    let mut page = Page::choose(versions, version)?;
+    let Some(discussion) = archive.versions.into_iter().find(|v| v.id == page.selected) else {
+        return Ok(page);
+    };
+    let mut bytes = 0;
+    let mut replies = 0;
+    for mut item in discussion.items {
+        bytes += item.comment.author.len() + item.comment.text.len();
+        if page.items.len() == MAX_ITEMS || bytes > MAX_BYTES {
+            page.truncated = true;
+            break;
+        }
+        item.replies.retain(|reply| {
+            let size = reply.author.len() + reply.text.len();
+            if replies == MAX_REPLIES || bytes + size > MAX_BYTES {
+                page.truncated = true;
+                return false;
+            }
+            replies += 1;
+            bytes += size;
+            true
+        });
+        page.items.push(item);
     }
     Ok(page)
 }
@@ -285,6 +468,73 @@ pub(crate) mod tests {
                 ('d','2','戊','丁',4,1600000000,1,0,1);",
         ).unwrap();
         (dir, db)
+    }
+
+    #[test]
+    fn song_archive_keeps_versions_and_replies_without_other_songs_or_paths() {
+        let (dir, db) = fixture();
+        let path = dir.path().join("comments.sqlite");
+        let mut song = track();
+        song.path = dir.path().join("私有目录/歌曲.flac");
+        db.execute_batch(
+            "CREATE TABLE comment_replies(parent_cmid TEXT, song_id TEXT, author TEXT,
+                 content TEXT, liked_count INTEGER, published_at INTEGER);
+             INSERT INTO comment_replies VALUES ('b','1','匿名','当前回复',2,12),
+                 ('b','2','匿名','无关回复',3,12);
+             UPDATE comments SET content = '其他歌曲' WHERE song_id='2';
+             INSERT INTO songs VALUES('3','样例','甲');
+             INSERT INTO comments VALUES ('e','3','乙','另一个版本',1,12,1,0,2);",
+        )
+        .unwrap();
+        let bytes = export(Some(&path), &song, &|| false).unwrap().unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        for private in ["其他歌曲", "无关回复", "私有目录", "comments.sqlite"] {
+            assert!(!text.contains(private));
+        }
+        let choices = from_archive(&bytes, None).unwrap();
+        assert!(choices.items.is_empty());
+        assert_eq!(choices.versions.len(), 2);
+        for id in ["1", "3"] {
+            let local = read(&path, &song, Some(id), &|| false).unwrap();
+            let remote = from_archive(&bytes, Some(id)).unwrap();
+            assert_eq!(
+                serde_json::to_value(local).unwrap(),
+                serde_json::to_value(remote).unwrap()
+            );
+        }
+        assert!(from_archive(&bytes, Some("2")).is_err());
+        song.title = "新歌".into();
+        assert!(export(Some(&path), &song, &|| false).unwrap().is_none());
+        assert_eq!(export(Some(&path), &song, &|| true).unwrap_err(), CANCELLED);
+    }
+
+    #[test]
+    fn only_reencode_known_comment_fields_from_sidecars() {
+        let (dir, _db) = fixture();
+        let mut song = track();
+        song.path = dir.path().join("样例.opus");
+        assert!(export(None, &song, &|| false).unwrap().is_none());
+        let bytes = export(Some(&dir.path().join("comments.sqlite")), &song, &|| false)
+            .unwrap()
+            .unwrap();
+        let sidecar = song.path.with_extension("comments.json");
+        let mut data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        data["private"] = "其他内容".into();
+        data["versions"][0]["items"][0]["location"] = "本地路径".into();
+        fs::write(&sidecar, data.to_string()).unwrap();
+        assert_eq!(export(None, &song, &|| false).unwrap().unwrap(), bytes);
+        let version = data["versions"][0].clone();
+        data["versions"].as_array_mut().unwrap().push(version);
+        assert!(from_archive(data.to_string().as_bytes(), None).is_err());
+        fs::write(&sidecar, r#"{"other":"irrelevant"}"#).unwrap();
+        assert!(export(None, &song, &|| false).is_err());
+        assert!(from_archive(&vec![0; ARCHIVE_LIMIT + 1], None).is_err());
+        #[cfg(unix)]
+        {
+            fs::remove_file(&sidecar).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("comments.sqlite"), sidecar).unwrap();
+            assert!(export(None, &song, &|| false).unwrap().is_none());
+        }
     }
 
     #[test]
@@ -364,6 +614,20 @@ pub(crate) mod tests {
         let page = read(&path, &track(), None, &|| false).unwrap();
         assert_eq!(page.items.len(), MAX_ITEMS);
         assert!(page.truncated);
+        let data = export(Some(&path), &track(), &|| false).unwrap().unwrap();
+        let remote = from_archive(&data, None).unwrap();
+        assert_eq!(remote.versions[0].count, 503);
+        assert_eq!(remote.items.len(), MAX_ITEMS);
+        assert!(remote.truncated);
+        db.execute(
+            "UPDATE comments SET content=?1 WHERE cmid='b'",
+            ["x".repeat(ARCHIVE_LIMIT)],
+        )
+        .unwrap();
+        assert_eq!(
+            export(Some(&path), &track(), &|| false).unwrap_err(),
+            TOO_LARGE
+        );
         db.execute("DROP TABLE comments", []).unwrap();
         assert!(validate(&path).is_err());
     }

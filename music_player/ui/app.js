@@ -215,6 +215,7 @@ function renderMusic() {
   <button class="pill primary" data-action="playAll" ${visible.length ? "" : "disabled"}>${icon("player-play-fill")}播放全部</button>
   ${list && !searching ? '<button class="plain" title="删除歌单" data-action="deleteList">' + icon("trash") + "</button>" : ""}
   <button class="pill end" data-action="${view === "remote" && !searching ? "server" : "add"}">${icon("plus")}${addLabel}</button>
+  ${view === "local" && !searching && visible.length ? '<button class="pill" data-action="uploadMusic">上传到 AIOps</button>' : ""}
   ${view === "local" && !searching ? '<button class="pill" id="refreshLocal"></button>' : ""}`;
   renderLocalRefresh();
   if (!visible.length) {
@@ -447,6 +448,8 @@ function more(anchor, id) {
       `${attrs} data-index="${i}"`,
     ]),
     ...(byId.get(id)?.source === "demo" ? [] : [["refreshCover", "重新获取封面", "disc", attrs]]),
+    ...(byId.get(id)?.source === "local" ? [["uploadOne", "上传到 AIOps", "cloud-plus", attrs]] : []),
+    ...(lib.uploads?.[id] ? [["cleanOne", "清理本地音频…", "trash", attrs]] : []),
     ["remove", "从曲库移除", "trash", attrs],
   ];
   menu(anchor, entries);
@@ -567,6 +570,7 @@ function renderFolderSettings() {
     row("covers", "封面", "disc", "JPG · PNG · WebP");
   $("rescanFolders").disabled = !configured || !!busy;
 }
+/*TRANSFERS*/
 let listing, pending;
 function connect(url = lib.server) {
   dialog(
@@ -628,11 +632,12 @@ function showListing(msg) {
     pending = null;
     return;
   }
+  if ($("connect") && musicFolder()) return browse(musicFolder());
   listing = msg;
   const { dir, folders, songs, recursive } = msg;
   if (recursive) {
     if (songs.length) {
-      send("addRemote", { paths: songs });
+      send("addRemote", { paths: songs, folder: dir });
       modal.close();
     } else
       dialog(
@@ -642,11 +647,13 @@ function showListing(msg) {
     return;
   }
   const path = dir.split("/").filter(Boolean);
-  dialog(
-    "AIOps 音乐",
-    `
+  const navigation = `
     <div class="pref"><span class="label"><span>${esc(lib.server)}</span>${certificateNotice()}</span><button class="pill" data-action="disconnect">断开连接</button></div>
     <div class="crumb">${["工作目录", ...path].map((p, i) => `<button data-action="crumb" data-index="${i}">${esc(p)}</button>`).join(icon("chevron-right"))}</div>
+    `;
+  if (uploadSelection) return destination(msg, navigation);
+  dialog("AIOps 音乐", navigation + `
+    <div class="actions folder-tools"><button id="createDir">${icon("folder-plus")}新建文件夹</button><button class="pill end" data-action="recursive" title="记住此目录并添加所有子目录中的音乐">加载此目录及子目录</button></div>
     <div class="files">
     ${folders.map((f, i) => `<button data-action="openDir" data-index="${i}">${icon("folder")}<span class="ell">${esc(f.split("/").pop())}</span>${icon("chevron-right")}</button>`).join("")}
     ${songs.map((f, i) => `<label><input type="checkbox" value="${i}" checked>${icon("file-music")}<span class="ell">${esc(f.split("/").pop())}</span></label>`).join("")}
@@ -655,6 +662,7 @@ function showListing(msg) {
     ${folders.length ? `<button class="pill end" data-action="recursive">添加含子目录的全部歌曲</button>` : ""}
     <button id="addSelected" class="primary pill" ${songs.length ? "" : "disabled"}>添加 ${songs.length} 首</button></div>`,
   );
+  $("createDir").onclick = newRemoteFolder;
   const selected = () => all(".files input:checked").map((el) => songs[+el.value]);
   modal.onchange = () => {
     const n = selected().length;
@@ -663,11 +671,14 @@ function showListing(msg) {
     if ($("selectAll")) $("selectAll").textContent = n === songs.length ? "取消全选" : "全选";
   };
   $("addSelected").onclick = () => {
-    send("addRemote", { paths: selected() });
+    send("addRemote", { paths: selected(), folder: dir });
     modal.close();
   };
 }
 modal.onclose = () => {
+  uploadSelection = null;
+  if (transfer) send("cancelTransfer");
+  transfer = null;
   send("cancelBrowse");
   modal.onchange = null;
   modal.innerHTML = "";
@@ -1020,18 +1031,31 @@ function activate(el) {
         ["file", "添加本地文件", "file-music"],
         ["folder", "添加本地文件夹", "folder-plus"],
         ["server", "添加 AIOps 音乐", "cloud-plus"],
+        ["uploadMusic", "上传到 AIOps", "cloud"],
       ]);
       break;
     case "file":
     case "folder":
       send("pick", { folder: action === "folder" });
       break;
+    case "uploadOne":
+      chooseDestination([id]);
+      break;
+    case "uploadMusic":
+      selectUploads();
+      break;
+    case "cleanOne":
+      confirmCleanup([id]);
+      break;
     case "server":
-      connected ? browse() : connect();
+      connected ? browse(musicFolder()) : connect();
       break;
     case "disconnect":
       send("disconnect");
       modal.close();
+      break;
+    case "rootFolder":
+      browse();
       break;
     case "crumb":
       browse(listing.dir.split("/").slice(0, +index).join("/"));
@@ -1339,6 +1363,11 @@ window.receive = (msg) => {
     case "comments":
       comments.receive(msg);
       break;
+    case "transferProgress":
+    case "transferDone":
+    case "transferError":
+      transferEvent(msg);
+      break;
     case "listing":
       showListing(msg);
       break;
@@ -1355,7 +1384,7 @@ window.receive = (msg) => {
       } else if (modal.open)
         dialog(
           "读取失败",
-          `<p>${esc(msg.text)}</p><div class="actions"><button class="pill" data-action="disconnect">断开连接</button><button class="pill primary" data-action="server">返回工作目录</button></div>`,
+          `<p>${esc(msg.text)}</p><div class="actions"><button class="pill" data-action="disconnect">断开连接</button><button class="pill primary" data-action="rootFolder">返回工作目录</button></div>`,
         );
       break;
     case "localRefresh":

@@ -44,8 +44,64 @@ function fixture() {
     const items = error ? [] : [{ author: "听众", text, likes: 100, time: 44057639000 }];
     view.receive({ ...request, items, error });
   }
-  return { view, queue, sent, list, reply, tools: elements.localTools, expire: () => (now += 300001) };
+  return { view, byId, drawer, queue, sent, list, reply, tools: elements.localTools, expire: () => (now += 300001) };
 }
+
+test("远程歌曲优先读 AIOps 评论，支持版本、筛选和回复，切换本地库时不沿用远程编号", () => {
+  const { view, byId, drawer, sent, list, tools } = fixture();
+  byId.get(2).source = "remote";
+  view.sync("/test/comments.sqlite");
+  view.open(2);
+  assert.deepEqual(sent[0], { cmd: "comments", id: 2, platform: "aiops", request: 1 });
+  assert.match(drawer.innerHTML, /data-platform="aiops"/);
+  const versions = [{ id: "3", count: 2 }, { id: "4", count: 1 }];
+  view.receive({ ...sent[0], items: [], versions, selected: "" });
+  assert.match(list.innerHTML, /选择/);
+  assert.match(tools.innerHTML, /编号 3/);
+  assert.doesNotMatch(tools.innerHTML, /pickCommentFile/);
+  view.version("3");
+  assert.equal(sent[1].version, "3");
+  assert.equal(sent[1].platform, "aiops");
+  const row = { author: "<听众>", likes: 1, time: 0 };
+  const items = [
+    { ...row, text: "热门", hot: true, replies: [{ ...row, text: "<回复>" }] },
+    { ...row, text: "最新", latest: true },
+  ];
+  view.receive({ ...sent[1], items, versions, selected: "3" });
+  assert.match(list.innerHTML, /&lt;回复>/);
+  assert.doesNotMatch(list.innerHTML, /最新/);
+  view.filter("latest");
+  assert.match(list.innerHTML, /最新/);
+  assert.equal(sent.length, 2);
+  view.select("local");
+  assert.equal(sent[2].platform, "local");
+  assert.equal(sent[2].version, undefined);
+  assert.match(tools.innerHTML, /pickCommentFile/);
+  view.close();
+  view.open(1);
+  assert.doesNotMatch(drawer.innerHTML, /data-platform="aiops"/);
+  assert.equal(sent.at(-1).platform, "local");
+});
+
+test("没有本地评论库时远程空页不自动查询第三方，刷新后可以主动切换在线平台", () => {
+  const { view, byId, sent, list, reply } = fixture();
+  byId.get(1).source = "remote";
+  view.sync();
+  view.open(1);
+  assert.equal(sent[0].platform, "aiops");
+  view.receive({ ...sent[0], items: [], versions: [] });
+  assert.match(list.innerHTML, /AIOps/);
+  assert.equal(sent.length, 1);
+  view.refresh();
+  assert.equal(sent[1].platform, "aiops");
+  view.select("qq");
+  assert.equal(sent[2].cmd, "cancelComments");
+  assert.equal(sent[3].platform, "qq");
+  reply(sent[3], "平台评论");
+  reply(sent[1], "过期评论");
+  assert.match(list.innerHTML, /平台评论/);
+  assert.doesNotMatch(list.innerHTML, /过期评论/);
+});
 
 test("本地优先，筛选不重复读库，回复按纯文本显示，刷新与重新打开均读新数据", () => {
   const { view, sent, list, tools } = fixture();

@@ -15,7 +15,7 @@ use xingxun_music::{
     asset_folder::AssetFolder,
     library::{Song, Source},
     lyrics::{self, Line},
-    media::Track,
+    media::{Sidecar, Track},
     online,
     remote::Client,
 };
@@ -25,6 +25,54 @@ pub struct Store {
     online: PathBuf,
     analysis: PathBuf,
     local: Option<PathBuf>,
+}
+
+/// 按播放时的优先级寻找本机已有的歌词。保留原始编码、字词时间及标记，不联网。
+pub fn for_upload(
+    song: &Song,
+    library: &Path,
+    preferred: Option<&AssetFolder>,
+) -> Result<Option<Sidecar>, String> {
+    if song.source != Source::Local {
+        return Err("只能上传本地歌曲的歌词".into());
+    }
+    let store = Store::new(library, song).ok_or("无法定位歌词缓存")?;
+    let cached_file = |path: &Path| {
+        lyrics::read_bytes(path)
+            .filter(|data| !lyrics::decode(data).is_empty())
+            .map(|data| ("lrc".to_owned(), data))
+    };
+    if let Some(linked) = cached_file(&store.manual) {
+        return Ok(Some(linked));
+    }
+    let cached = store.cached();
+    if cached.automatic || cached.lines.is_empty() {
+        let track = &song.track;
+        // 和播放一样，跳过逐行自动导出副本，优先保留缓存中的逐字时间。
+        let exported = lrc::render(&cached.lines);
+        if let Some(file) = preferred.and_then(|f| f.lyrics_file(track, exported.as_deref())) {
+            return Ok(Some(file));
+        }
+        if let Some(file) = lyrics::sidecar_file(track, exported.as_deref())
+            && !lyrics::decode(&file.1).is_empty()
+        {
+            return Ok(Some(file));
+        }
+        let online = cached_file(&store.online);
+        if (online.is_none() && cached.lines.is_empty())
+            || !lyrics::embedded(&track.path).is_empty()
+        {
+            // 音频本身已包含的歌词不需要再上传副本。
+            return Ok(None);
+        }
+        if online.is_some() {
+            return Ok(online);
+        }
+    }
+    let enhanced = cached.lines.iter().any(|line| !line.words.is_empty());
+    let ext = if enhanced { "elrc" } else { "lrc" };
+    let data = lrc::render_for_upload(&cached.lines, enhanced).ok_or("无法导出识别歌词")?;
+    Ok(Some((ext.into(), data)))
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -438,6 +486,60 @@ mod tests {
             tempo,
             ..Output::default()
         }
+    }
+
+    #[test]
+    fn upload_preserves_the_matched_lyrics_and_does_not_fetch_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library.json");
+        let mut req = request(dir.path());
+        let store = req.store.as_ref().unwrap();
+        let entry =
+            |extension: &str, text: &str| Some((extension.into(), text.as_bytes().to_vec()));
+        let upload = |folder| for_upload(&req.song, &library, folder).unwrap();
+        fs::write(&req.song.track.path, [0; 8]).unwrap();
+        fs::write(dir.path().join("无关.lrc"), "无关").unwrap();
+        assert_eq!(upload(None), None);
+        Store::write(&store.online, "缓存".as_bytes()).unwrap();
+        assert_eq!(upload(None), entry("lrc", "缓存"));
+        let local = "[1200,220](1200,220,0)词";
+        fs::write(dir.path().join("录音.YRC"), local).unwrap();
+        assert_eq!(upload(None), entry("yrc", local));
+        let preferred = tempfile::tempdir().unwrap();
+        let enhanced = "[00:02]<00:02>首<00:02.56>选<00:03>";
+        fs::write(preferred.path().join("录音.ELRC"), enhanced).unwrap();
+        let folder = scan(preferred.path());
+        assert_eq!(upload(Some(&folder)), entry("elrc", enhanced));
+        store.link("手动关联".as_bytes()).unwrap();
+        assert_eq!(upload(Some(&folder)), entry("lrc", "手动关联"));
+        req.song.source = Source::Remote;
+        assert!(for_upload(&req.song, &library, None).is_err());
+    }
+
+    #[test]
+    fn upload_preserves_ai_word_gaps_and_skips_the_generated_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library.json");
+        let req = request(dir.path());
+        let store = req.store.as_ref().unwrap();
+        fs::write(&req.song.track.path, [0; 8]).unwrap();
+        let lines =
+            lyrics::parse("[00:01.123]<00:01.127>甲<00:01.65><00:02.01>乙<00:03>\n[00:04]尾行");
+        let expected = json!(lines);
+        assert!(
+            store
+                .save_analysis(output(store.stamp(), lines, None), true)
+                .unwrap()
+        );
+        assert!(store.export_lrc(&req.song, None, &|| false).unwrap());
+        let (ext, bytes) = for_upload(&req.song, &library, None).unwrap().unwrap();
+        assert_eq!(ext, "elrc");
+        assert_eq!(json!(lyrics::decode(&bytes)), expected);
+        fs::write(req.song.track.path.with_extension("lrc"), "已校对").unwrap();
+        assert_eq!(
+            for_upload(&req.song, &library, None).unwrap().unwrap().1,
+            "已校对".as_bytes()
+        );
     }
 
     #[test]

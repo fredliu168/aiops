@@ -139,26 +139,24 @@ pub fn sidecar(track: &Track) -> Vec<Line> {
 
 /// 自动导出的副本与缓存完全一致时继续寻找其他来源，用户修改过的 LRC 照常读取。
 pub fn sidecar_except(track: &Track, exported: Option<&[u8]>) -> Vec<Line> {
+    sidecar_file(track, exported).map_or_else(Vec::new, |(_, bytes)| decode(&bytes))
+}
+
+pub fn sidecar_file(track: &Track, exported: Option<&[u8]>) -> Option<media::Sidecar> {
     let exact = track.path.with_extension("lrc");
     if exact.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        let Some(bytes) = read_bytes(&exact) else {
-            return vec![];
-        };
+        let bytes = read_bytes(&exact)?;
         if exported != Some(&bytes) {
-            return decode(&bytes);
+            return Some(("lrc".into(), bytes));
         }
     }
-    let Some(parent) = track.path.parent() else {
-        return vec![];
-    };
+    let parent = track.path.parent()?;
     let directory = if parent.as_os_str().is_empty() {
         Path::new(".")
     } else {
         parent
     };
-    let Ok(entries) = directory.read_dir() else {
-        return vec![];
-    };
+    let entries = directory.read_dir().ok()?;
     let names: Vec<_> = entries
         .flatten()
         .filter_map(|entry| {
@@ -170,13 +168,9 @@ pub fn sidecar_except(track: &Track, exported: Option<&[u8]>) -> Vec<Line> {
             entry.file_type().ok()?.is_file().then_some(name)
         })
         .collect();
-    best_sidecar(track, names.iter().map(String::as_str))
-        .map(|name| read_sidecar(&directory.join(name)))
-        .unwrap_or_default()
-}
-
-fn read_sidecar(path: &Path) -> Vec<Line> {
-    read_bytes(path).map_or_else(Vec::new, |bytes| decode(&bytes))
+    let name = best_sidecar(track, names.iter().map(String::as_str))?;
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some((ext, read_bytes(&directory.join(name))?))
 }
 
 pub fn read_bytes(path: &Path) -> Option<Vec<u8>> {

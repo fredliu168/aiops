@@ -1,4 +1,5 @@
-//! 星巡文件接口。通过 page、range 读取音乐，upload 仅用于新建同名歌词。
+//! 星巡文件接口。通过 page、range 读取曲目和配套文件，上传只新建文件。
+mod transfer;
 use crate::{
     lyrics,
     media::{self, EXTENSIONS, Track},
