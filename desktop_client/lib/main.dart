@@ -129,6 +129,7 @@ part 'local_mcp_controller.dart';
 part 'local_mcp_panel.dart';
 part 'lan_panel.dart';
 part 'system_panel.dart';
+part 'linux_network_settings.dart';
 part 'desktop_layout.dart';
 part 'dock_apps.dart';
 part 'desktop_calendar.dart';

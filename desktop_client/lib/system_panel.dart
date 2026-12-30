@@ -9,6 +9,7 @@ enum _SettingsPage {
   cinema('影院协同', Icons.movie_filter_rounded, Color(0xffd9741c)),
   lan('异地组网', Icons.hub_rounded, Color(0xff05877b)),
   ports('SSH 与端口', Icons.terminal_rounded, Color(0xff41414a)),
+  linuxNetwork('Linux 网络', Icons.settings_ethernet_rounded, Color(0xff3975bd)),
   mappings('端口映射', Icons.swap_horiz_rounded, Color(0xff087af0)),
   about('关于', Icons.info_outline_rounded, Color(0xff8171dc));
 
@@ -179,6 +180,7 @@ class _SystemPanelState extends State<_SystemPanel> {
       padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
       child: PortsPanel(api: widget.api!),
     ),
+    _SettingsPage.linuxNetwork => _LinuxNetworkSettings(api: widget.api),
   };
 
   late bool local =
@@ -341,7 +343,9 @@ class _SettingsNavigation extends StatelessWidget {
       final active = dest == page;
       final enabled =
           connected ||
-          (dest != _SettingsPage.ports && dest != _SettingsPage.mappings);
+          (dest != _SettingsPage.ports &&
+              dest != _SettingsPage.mappings &&
+              dest != _SettingsPage.linuxNetwork);
       final label = _ui(context, dest.label);
       final color = active ? Colors.white : theme.colorScheme.onSurface;
       final glyph = Container(
@@ -372,6 +376,8 @@ class _SettingsNavigation extends StatelessWidget {
                   context,
                   dest == _SettingsPage.mappings
                       ? '连接服务器后可查看端口映射'
+                      : dest == _SettingsPage.linuxNetwork
+                      ? '连接服务器后可设置 Linux 网络'
                       : '连接服务器后可查看 SSH 与端口',
                 )
               : compact
@@ -487,6 +493,7 @@ class _SettingsNavigation extends StatelessWidget {
                 item(_SettingsPage.mcp),
                 item(_SettingsPage.cinema),
                 item(_SettingsPage.ports),
+                item(_SettingsPage.linuxNetwork),
                 item(_SettingsPage.mappings),
               ],
             ),
