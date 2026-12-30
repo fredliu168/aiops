@@ -67,7 +67,9 @@ jobs:
           powershell.exe -NoProfile -File ../dist/windows-lan/lan/Manage.ps1 -Action Check
       - name: Build macOS Release application
         if: matrix.platform == 'macos'
-        run: flutter build macos --release --no-pub
+        run: |
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          flutter build macos --release --no-pub
       - name: Build Windows Release application
         if: matrix.platform == 'windows'
         shell: pwsh
