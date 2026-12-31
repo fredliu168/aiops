@@ -74,6 +74,8 @@ pub struct Library {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub remote_folders: HashMap<String, String>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub mounted_folders: HashMap<String, String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub uploads: HashMap<u64, Upload>,
     pub queue: Queue,
     next_id: u64,
@@ -100,6 +102,7 @@ impl Default for Library {
             comment_file: None,
             server: String::new(),
             remote_folders: HashMap::new(),
+            mounted_folders: HashMap::new(),
             uploads: HashMap::new(),
             queue: Queue::default(),
             next_id: 1,
@@ -334,6 +337,21 @@ mod tests {
         q.remove(9);
         q.remove(7);
         assert_eq!(q.advance(false, true), None);
+    }
+
+    #[test]
+    fn mounts_survive_without_any_remote_songs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.json");
+        let mut lib = Library::default();
+        lib.mounted_folders
+            .insert("https://one".into(), "音乐/空目录".into());
+        lib.mounted_folders
+            .insert("https://two".into(), String::new());
+        lib.save(&path).unwrap();
+        let saved = Library::load(&path).unwrap();
+        assert_eq!(saved.mounted_folders, lib.mounted_folders);
+        assert!(saved.paths(Source::Remote, "https://one").is_empty());
     }
 
     #[test]

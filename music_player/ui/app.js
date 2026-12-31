@@ -642,7 +642,7 @@ function showListing(msg) {
     } else
       dialog(
         "AIOps 音乐",
-        `<p>此目录和子目录中没有可添加的音频。</p><div class="actions"><button class="pill" data-action="crumb" data-index="${dir ? dir.split("/").length : 0}">返回目录</button></div>`,
+        `<p>此目录及子目录暂无音乐。挂载后可从本地上传歌曲。</p><div class="actions"><button class="pill" data-action="crumb" data-index="${dir ? dir.split("/").length : 0}">返回目录</button>${mountButton(dir)}</div>`,
       );
     return;
   }
@@ -657,18 +657,20 @@ function showListing(msg) {
     <div class="files">
     ${folders.map((f, i) => `<button data-action="openDir" data-index="${i}">${icon("folder")}<span class="ell">${esc(f.split("/").pop())}</span>${icon("chevron-right")}</button>`).join("")}
     ${songs.map((f, i) => `<label><input type="checkbox" value="${i}" checked>${icon("file-music")}<span class="ell">${esc(f.split("/").pop())}</span></label>`).join("")}
-    ${!songs.length && !folders.length ? "<p>此文件夹没有可用的音乐</p>" : ""}</div>
-    <div class="actions">${songs.length ? `<button data-action="selectAll" id="selectAll">取消全选</button>` : ""}
-    ${folders.length ? `<button class="pill end" data-action="recursive">添加含子目录的全部歌曲</button>` : ""}
-    <button id="addSelected" class="primary pill" ${songs.length ? "" : "disabled"}>添加 ${songs.length} 首</button></div>`,
+    ${!songs.length && !folders.length ? "<p>暂无音乐，挂载后可从本地上传歌曲。</p>" : ""}</div>
+    <div class="actions">${songs.length ? '<button data-action="selectAll" id="selectAll">取消全选</button>' : ""}
+    ${mountButton(dir)}
+    ${songs.length ? `<button id="addSelected" class="primary pill">添加 ${songs.length} 首</button>` : ""}</div>`,
   );
   $("createDir").onclick = newRemoteFolder;
+  modal.onchange = null;
+  if (!songs.length) return;
   const selected = () => all(".files input:checked").map((el) => songs[+el.value]);
   modal.onchange = () => {
     const n = selected().length;
     $("addSelected").disabled = !n;
     $("addSelected").textContent = `添加 ${n} 首`;
-    if ($("selectAll")) $("selectAll").textContent = n === songs.length ? "取消全选" : "全选";
+    $("selectAll").textContent = n === songs.length ? "取消全选" : "全选";
   };
   $("addSelected").onclick = () => {
     send("addRemote", { paths: selected(), folder: dir });
@@ -1052,6 +1054,10 @@ function activate(el) {
       break;
     case "disconnect":
       send("disconnect");
+      modal.close();
+      break;
+    case "mountFolder":
+      send("mountFolder", { server: lib.server, dir: listing.dir });
       modal.close();
       break;
     case "rootFolder":

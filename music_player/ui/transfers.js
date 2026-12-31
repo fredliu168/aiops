@@ -1,6 +1,10 @@
 // 每次只交给控制器一首，取消后不会继续提交剩余歌曲。
 let uploadSelection, transfer;
-const musicFolder = () => lib.remote_folders?.[lib.server] || "";
+const musicFolder = () => lib.mounted_folders?.[lib.server] ?? lib.remote_folders?.[lib.server] ?? "";
+function mountButton(dir) {
+  const mounted = lib.mounted_folders?.[lib.server] === dir;
+  return `<button class="pill ${mounted || listing.songs.length ? "" : "primary"}" data-action="mountFolder">${mounted ? "取消挂载" : "挂载此目录"}</button>`;
+}
 function selectUploads() {
   const songs = lib.songs.filter((s) => s.source === "local");
   if (!songs.length) return toast("请先添加本地音乐或音乐文件夹");

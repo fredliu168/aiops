@@ -600,6 +600,31 @@ impl Controller {
                 }
                 self.snapshot();
             }
+            "mountFolder" => {
+                let server = self.client.as_ref().ok_or("请先连接 AIOps")?.url();
+                if cmd["server"] != server {
+                    return Err("服务器已切换，请重新选择目录".into());
+                }
+                let dir = cmd["dir"].as_str().ok_or("请选择目录")?;
+                let mounted = self
+                    .library
+                    .mounted_folders
+                    .get(server)
+                    .is_some_and(|d| d == dir);
+                if mounted {
+                    self.library.mounted_folders.remove(server);
+                } else {
+                    self.library
+                        .mounted_folders
+                        .insert(server.into(), dir.into());
+                }
+                self.changed();
+                self.toast(if mounted {
+                    "已取消挂载，保留歌曲和服务器文件"
+                } else {
+                    "已挂载，本地上传时默认打开此目录"
+                });
+            }
             "addRemote" => {
                 let server = self.client.as_ref().ok_or("请先连接星巡服务端")?.url();
                 if let Some(dir) = cmd["folder"].as_str() {
