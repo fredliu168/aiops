@@ -1,0 +1,56 @@
+name: Publish desktop fced11d
+on:
+  push:
+    branches: [release/desktop-fced11d]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: fced11d8df275ee840ab731f2bc962a765aedf15
+      TAG: desktop-fced11d
+      RUN: '52874869969'
+    steps:
+      - name: Verify original build and package digests
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/desktop.yml"'
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          gh api "repos/$GH_REPO/actions/artifacts/18293795857/zip" > macos.zip
+          gh api "repos/$GH_REPO/actions/artifacts/18293507506/zip" > windows.zip
+          echo '36f7419b923bd24b2ad32b5aec1aae4d477d490d48629a780ac7d9e0e21b562c  macos.zip' | sha256sum -c -
+          echo 'aae6c2d1a0ab5696195685e8c274924f862c9cfba048cf1f3bbb1c06265fe2aa  windows.zip' | sha256sum -c -
+          mkdir assets
+          for platform in macos-universal.dmg windows-x64.zip; do
+            package="xingxun-desktop-$platform"
+            unzip -j "${platform%%-*}.zip" "$package" "$package.sha256" -d assets
+            (cd assets && test -s "$package" && sha256sum -c "$package.sha256" && sha256sum "$package")
+          done
+      - name: Publish both installers as the latest stable release
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          星巡桌面端，构建自提交 `fced11d`。
+
+          - **macOS Universal** 支持 Apple Silicon 和 Intel。打开 DMG，将应用拖到「应用程序」。使用临时签名，未经 Apple 公证。
+          - **Windows x64** 请完整解压 ZIP 后运行 `xingxun_desktop.exe`，保留同目录下的运行库和资源文件。应用未做代码签名。
+          - 下载对应的 `.sha256` 文件后，macOS 可用 `shasum -a 256 -c xingxun-desktop-macos-universal.dmg.sha256`，Windows 可用 PowerShell 的 `Get-FileHash .\xingxun-desktop-windows-x64.zip -Algorithm SHA256` 与校验文件比对。
+
+          [原始构建与测试记录](https://github.com/fredliu168/aiops/actions/runs/52874869969)
+          EOF
+          gh release create "$TAG" --verify-tag --latest --title '星巡桌面端 · macOS Universal / Windows x64 · fced11d' --notes-file notes.md assets/*
+      - name: Check published assets against the original files
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets | tee release.json
+          jq -e '(.isDraft == false) and (.isPrerelease == false) and (.assets | length == 4)' release.json
+          for file in assets/*; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg name "${file##*/}" --arg digest "$digest" 'any(.assets[]; .name == $name and .digest == $digest and .state == "uploaded")' release.json
+          done
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
