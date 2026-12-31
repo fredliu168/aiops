@@ -3,6 +3,7 @@ name: Build and publish Linux server image
 on:
   push:
     branches: [v1.1, codex/image-browser]
+    tags: ['server-linux-*']
     paths:
       - '.github/workflows/server-image.yml'
       - '.dockerignore'
@@ -22,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      IMAGE_TAG: ${{ github.ref == 'refs/heads/v1.1' && '1.1' || github.sha }}
+      IMAGE_TAG: ${{ github.ref == 'refs/heads/v1.1' && '1.1' || startsWith(github.ref, 'refs/tags/server-linux-') && github.ref_name || github.sha }}
       ARCHIVE: ${{ github.ref == 'refs/heads/v1.1' && 'xingxun-aiops-v1.1.tar.gz' || 'xingxun-aiops-linux-amd64.tar.gz' }}
     steps:
       - name: Check out the triggering commit
@@ -42,6 +43,30 @@ jobs:
             echo "$encoders" | grep -qw aac
           '
 
+      - name: Verify the documented Linux deployment
+        if: startsWith(github.ref, 'refs/tags/server-linux-')
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_TAG" =~ ^server-linux-[0-9]{8}\.[0-9]+$ ]]
+          sed -E "s/server-linux-[0-9]{8}\.[0-9]+/$IMAGE_TAG/g" docs/linux-image.md > linux-image.md
+          image="xingxun-aiops:$IMAGE_TAG"
+          grep -Fx "image=$image" linux-image.md
+          test "$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+          instance="$RUNNER_TEMP/instance"
+          mkdir -p "$instance/data"
+          openssl rand -hex 32 > "$instance/key"
+          chmod 600 "$instance/key"
+          sudo chown 65532:65532 "$instance/data" "$instance/key"
+          trap 'docker rm -f xingxun-aiops || true' EXIT
+          docker run -d --name xingxun-aiops \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+            -p 127.0.0.1:8010:8010 \
+            --mount "type=bind,src=$instance/data,dst=/data" \
+            --mount "type=bind,src=$instance/key,dst=/run/secrets/api-key,readonly" \
+            "$image"
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8010/health | grep -Fx ok
+
       - name: Export compressed image and checksum
         run: |
           set -o pipefail
@@ -57,13 +82,14 @@ jobs:
           path: |
             ${{ env.ARCHIVE }}
             ${{ env.ARCHIVE }}.sha256
+            linux-image.md
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
 
   release:
     needs: build
-    if: github.ref == 'refs/heads/v1.1'
+    if: github.ref == 'refs/heads/v1.1' || startsWith(github.ref, 'refs/tags/server-linux-')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -74,7 +100,24 @@ jobs:
         with:
           name: xingxun-server-linux-amd64-${{ github.sha }}
 
+      - name: Publish versioned Linux image and usage guide
+        if: startsWith(github.ref, 'refs/tags/server-linux-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          archive=xingxun-aiops-linux-amd64.tar.gz
+          sha256sum --check "$archive.sha256"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
+            --title "星巡 AIOps 服务端 · Linux amd64 · ${GITHUB_REF_NAME#server-linux-}" \
+            --notes-file linux-image.md "$archive" "$archive.sha256" linux-image.md
+          gh release view "$GITHUB_REF_NAME" --json url,assets,isDraft | tee release.json
+          jq -e '.isDraft == false and (.assets | length == 3) and all(.assets[]; .size > 0)' release.json
+          jq -r .url release.json >> "$GITHUB_STEP_SUMMARY"
+
       - name: Publish release assets
+        if: github.ref == 'refs/heads/v1.1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
