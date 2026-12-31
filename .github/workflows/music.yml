@@ -48,7 +48,7 @@ jobs:
         run: |
           ./package-macos.sh
           cd ../dist
-          lipo -verify_arch arm64 星巡音乐.app/Contents/MacOS/xingxun-music
+          lipo 星巡音乐.app/Contents/MacOS/xingxun-music -verify_arch arm64
           mkdir staging
           mv 星巡音乐.app staging/
           cp ../music_player/ui/tabler-LICENSE staging/
