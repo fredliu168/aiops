@@ -6,7 +6,7 @@
 
 ## Docker 部署
 
-**按日期发布的 Linux amd64 镜像**可从[发布页](https://github.com/fredliu168/aiops/releases/tag/server-linux-20261231.1)下载。请按[随包使用说明](linux-image.md)导入、启动或回滚。下方命令适用于原有 v1.1 包和本地构建。
+**按日期发布的 Linux amd64 镜像**可从[发布页](https://github.com/fredliu168/aiops/releases/tag/server-linux-20261231.2)下载。请按[随包使用说明](linux-image.md)导入、启动或回滚。下方命令适用于原有 v1.1 包和本地构建。
 
 ### 1. 准备镜像
 

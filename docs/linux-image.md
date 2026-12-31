@@ -1,6 +1,6 @@
 # 星巡 AIOps 服务端 · Linux amd64
 
-适用于 x86_64 Linux 主机和标准 Docker Engine。下载同一版本的 `xingxun-aiops-linux-amd64.tar.gz` 和 `.sha256` 文件，放在同一目录。无需安装 Rust、Node.js 或 FFmpeg。以下命令在服务器的同一个 Bash 终端中执行，需要 Docker 权限、OpenSSL、curl 和 sudo。
+适用于 x86_64 Linux 主机和标准 Docker Engine。下载同一版本的 `xingxun-aiops-linux-amd64.tar.gz` 和 `.sha256` 文件，放在同一目录。无需安装 Rust、Node.js 或 FFmpeg。以下命令在服务器的同一个 Bash 终端中执行，需要 Docker 权限、OpenSSL、curl 7.71 或更新版本及 sudo。
 
 ## 1. 校验并导入
 
@@ -12,7 +12,7 @@ sha256sum --check "$archive.sha256" && docker load -i "$archive"
 确认显示 `OK`。把下一行的版本改成发布页标签，核对它与导入输出的镜像名称一致。校验失败请停止并重新下载。
 
 ```bash
-image=xingxun-aiops:server-linux-20261231.1
+image=xingxun-aiops:server-linux-20261231.2
 instance="$HOME/.local/share/xingxun"
 docker image inspect "$image" --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
 ```
@@ -44,7 +44,7 @@ docker run -d --name xingxun-aiops \
   --mount "type=bind,src=$instance/data,dst=/data" \
   --mount "type=bind,src=$instance/key,dst=/run/secrets/api-key,readonly" \
   "$image"
-curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8010/health
+curl -fsS --retry 15 --retry-delay 1 --retry-all-errors --max-time 3 http://127.0.0.1:8010/health
 ```
 
 返回 `ok` 表示服务就绪。若失败，运行 `docker logs --tail 80 xingxun-aiops`，检查端口占用、密钥格式及 UID 65532 对数据目录的写权限。容器内的工作目录为 `/data`，文件保存在宿主机的 `$instance/data`。
@@ -75,5 +75,5 @@ docker rename xingxun-aiops xingxun-aiops-previous
 
 ```bash
 docker rename xingxun-aiops-previous xingxun-aiops && docker start xingxun-aiops
-curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8010/health
+curl -fsS --retry 15 --retry-delay 1 --retry-all-errors --max-time 3 http://127.0.0.1:8010/health
 ```

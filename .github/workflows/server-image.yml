@@ -65,7 +65,14 @@ jobs:
             --mount "type=bind,src=$instance/data,dst=/data" \
             --mount "type=bind,src=$instance/key,dst=/run/secrets/api-key,readonly" \
             "$image"
-          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8010/health | grep -Fx ok
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 3 http://127.0.0.1:8010/health | grep -Fx ok; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs --tail 80 xingxun-aiops
+          exit 1
 
       - name: Export compressed image and checksum
         run: |
