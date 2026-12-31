@@ -1,0 +1,81 @@
+name: Music client builds
+
+on:
+  push:
+    branches: [main, codex/image-browser]
+    paths:
+      - '.github/workflows/music.yml'
+      - 'music_player/**'
+      - 'desktop_client/assets/music/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  music:
+    name: Music ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+          - os: windows-latest
+            platform: windows-x64
+    defaults:
+      run:
+        working-directory: music_player
+    env:
+      PACKAGE: xingxun-music-${{ matrix.platform }}
+      GGML_NATIVE: 'OFF'
+      WHISPER_DONT_GENERATE_BINDINGS: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Test player UI
+        shell: bash
+        run: node --test tests/*.cjs
+      - name: Configure macOS SDK
+        if: runner.os == 'macOS'
+        run: |
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
+      - name: Test release build
+        run: cargo test --release --locked
+      - name: Package macOS application
+        if: runner.os == 'macOS'
+        run: |
+          ./package-macos.sh
+          cd ../dist
+          lipo -verify_arch arm64 星巡音乐.app/Contents/MacOS/xingxun-music
+          mkdir staging
+          mv 星巡音乐.app staging/
+          cp ../music_player/ui/tabler-LICENSE staging/
+          ln -s /Applications staging/Applications
+          hdiutil create -srcfolder staging -volname 星巡音乐 -format UDZO "$PACKAGE.dmg"
+          hdiutil verify "$PACKAGE.dmg"
+          shasum -a 256 "$PACKAGE.dmg" > "$PACKAGE.dmg.sha256"
+      - name: Package Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          $zip = "$env:PACKAGE.zip"
+          Compress-Archive -Path target/release/xingxun-music.exe, Hanconv-LICENSE, Spleeter-LICENSE, ui/tabler-LICENSE -DestinationPath "../dist/$zip"
+          Set-Location ../dist
+          Expand-Archive $zip -DestinationPath check
+          if ((Get-FileHash check/xingxun-music.exe).Hash -ne (Get-FileHash ../music_player/target/release/xingxun-music.exe).Hash) {
+            throw "Executable checksum mismatch"
+          }
+          "$((Get-FileHash $zip).Hash.ToLowerInvariant())  $zip" | Set-Content "$zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ env.PACKAGE }}-${{ github.sha }}
+          path: dist/${{ env.PACKAGE }}.*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
