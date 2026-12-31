@@ -1,0 +1,4 @@
+interface:
+  display_name: "星巡服务端部署"
+  short_description: "部署和升级星巡 Linux Docker 服务端，检查连接并处理回滚"
+  default_prompt: "使用 $xingxun-server-deploy 检查目标主机并部署星巡服务端，验证健康状态并给出客户端连接方式。"
